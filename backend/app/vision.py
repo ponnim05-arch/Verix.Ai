@@ -1,4 +1,7 @@
-"""Vision-model plug-in (OpenRouter Responses API). Any failure returns None, never a guess."""
+"""Vision-model plug-ins (OpenRouter Responses API, NVIDIA chat completions).
+
+Any failure returns None, never a guess. API keys come only from the environment.
+"""
 
 import base64
 from collections.abc import Mapping
@@ -13,6 +16,8 @@ from app.money import parse_amount
 from app.recovery import NullVisionProvider, VisionProvider
 
 DEFAULT_MODEL = "openai/gpt-6.1-terra"
+NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-nano-12b-v2-vl"
+NVIDIA_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
 RESPONSES_URL = "https://openrouter.ai/api/v1/responses"
 MAX_REPLY_CHARS = 64
 PROMPT = (
@@ -20,6 +25,21 @@ PROMPT = (
     "Reply with ONLY the value exactly as printed, nothing else. "
     "If you cannot read it with certainty, reply with exactly UNKNOWN. Do not guess."
 )
+
+
+def _data_url(image: np.ndarray) -> str | None:
+    ok, png = cv2.imencode(".png", image)
+    if not ok:
+        return None
+    return "data:image/png;base64," + base64.b64encode(png.tobytes()).decode()
+
+
+def _usable(text: str | None) -> str | None:
+    """A reply is a reading only if it is short, non-empty and not UNKNOWN."""
+    text = (text or "").strip()
+    if not text or text.upper() == "UNKNOWN" or len(text) > MAX_REPLY_CHARS:
+        return None
+    return text
 
 
 class OpenRouterVisionProvider:
@@ -42,10 +62,9 @@ class OpenRouterVisionProvider:
 
     def read_region(self, image: np.ndarray, field: str) -> str | None:
         try:
-            ok, png = cv2.imencode(".png", image)
-            if not ok:
+            data_url = _data_url(image)
+            if data_url is None:
                 return None
-            data_url = "data:image/png;base64," + base64.b64encode(png.tobytes()).decode()
             body: dict = {
                 "model": self.model,
                 "input": [
@@ -71,10 +90,58 @@ class OpenRouterVisionProvider:
             text = _reply_text(response.json())
         except Exception:  # network, HTTP, JSON or shape errors all mean "no reading"
             return None
-        text = text.strip()
-        if not text or text.upper() == "UNKNOWN" or len(text) > MAX_REPLY_CHARS:
+        return _usable(text)
+
+
+class NvidiaVisionProvider:
+    """NVIDIA API catalog (OpenAI-style chat completions) with the crop sent inline as base64."""
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str = NVIDIA_DEFAULT_MODEL,
+        client: httpx.Client | None = None,
+        timeout: float = 10.0,
+    ):
+        self._api_key = api_key
+        self.model = model
+        self.timeout = timeout
+        self._client = client or httpx.Client()
+
+    def __repr__(self) -> str:
+        return f"NvidiaVisionProvider(model={self.model!r})"
+
+    def read_region(self, image: np.ndarray, field: str) -> str | None:
+        try:
+            data_url = _data_url(image)
+            if data_url is None:
+                return None
+            body = {
+                "model": self.model,
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": PROMPT.format(label=field.replace("_", " "))},
+                            {"type": "image_url", "image_url": {"url": data_url}},
+                        ],
+                    }
+                ],
+                "max_tokens": 64,
+                "temperature": 0,
+                "stream": False,
+            }
+            response = self._client.post(
+                NVIDIA_URL,
+                json=body,
+                headers={"Authorization": f"Bearer {self._api_key}", "Accept": "application/json"},
+                timeout=self.timeout,
+            )
+            response.raise_for_status()
+            text = response.json()["choices"][0]["message"]["content"]
+        except Exception:  # network, HTTP, JSON or shape errors all mean "no reading"
             return None
-        return text
+        return _usable(text) if isinstance(text, str) else None
 
 
 def _reply_text(payload: dict) -> str:
@@ -89,9 +156,17 @@ def _reply_text(payload: dict) -> str:
 
 
 def make_provider(env: Mapping[str, str], client: httpx.Client | None = None) -> VisionProvider:
-    """OpenRouter only when explicitly selected AND a key is set; otherwise no vision at all."""
+    """A provider only when explicitly selected AND its own key is set; otherwise no vision."""
+    choice = env.get("VERIX_VISION_PROVIDER", "none").lower()
+    if choice == "nvidia":
+        key = env.get("NVIDIA_API_KEY")
+        if not key:
+            return NullVisionProvider()
+        return NvidiaVisionProvider(
+            api_key=key, model=env.get("VERIX_VISION_MODEL") or NVIDIA_DEFAULT_MODEL, client=client
+        )
     key = env.get("OPENROUTER_API_KEY")
-    if env.get("VERIX_VISION_PROVIDER", "none").lower() != "openrouter" or not key:
+    if choice != "openrouter" or not key:
         return NullVisionProvider()
     effort = env.get("VERIX_VISION_REASONING_EFFORT", "none")
     return OpenRouterVisionProvider(

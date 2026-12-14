@@ -1,11 +1,15 @@
 """Compare candidate vision models on blurred invoice totals.
 
-Needs a real OPENROUTER_API_KEY, so run it on your own computer:
+Needs a real key in the environment (OPENROUTER_API_KEY, or NVIDIA_API_KEY with
+--provider nvidia), so run it on your own computer:
 
     OPENROUTER_API_KEY=... python backend/scripts/compare_vision_models.py \
         --models openai/gpt-6.1-terra,moonshotai/kimi-k3.1-pro,google/gemini-4-hydrogen
 
 Pick the model with the lowest wrong-answer rate first, then the highest match rate, then price.
+For NVIDIA: NVIDIA_API_KEY=... python backend/scripts/compare_vision_models.py \
+        --provider nvidia --models nvidia/nemotron-nano-12b-v2-vl
+
 A wrong answer is worse than UNKNOWN (the rules check would still catch it, but a model that
 admits it cannot read is safer).
 """
@@ -24,7 +28,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 from app.loader import load_first_page  # noqa: E402
 from app.money import parse_amount  # noqa: E402
-from app.vision import OpenRouterVisionProvider, classify_reply  # noqa: E402
+from app.vision import NvidiaVisionProvider, OpenRouterVisionProvider, classify_reply  # noqa: E402
 from make_fixtures import LAYOUT, make_invoice  # noqa: E402
 
 AMOUNTS = [
@@ -37,14 +41,16 @@ PAD = 12
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    parser.add_argument("--models", required=True, help="comma-separated OpenRouter model ids")
+    parser.add_argument("--provider", choices=["openrouter", "nvidia"], default="openrouter")
+    parser.add_argument("--models", required=True, help="comma-separated model ids for that provider")
     parser.add_argument("--samples", type=int, default=10)
     parser.add_argument("--reasoning-effort", default="none", help="'omit' to leave it out")
     args = parser.parse_args()
 
-    key = os.environ.get("OPENROUTER_API_KEY")
+    key_name = "NVIDIA_API_KEY" if args.provider == "nvidia" else "OPENROUTER_API_KEY"
+    key = os.environ.get(key_name)
     if not key:
-        print("OPENROUTER_API_KEY is not set. Export it and run again.", file=sys.stderr)
+        print(f"{key_name} is not set. Export it and run again.", file=sys.stderr)
         return 2
 
     effort = None if args.reasoning_effort == "omit" else args.reasoning_effort
@@ -60,7 +66,10 @@ def main() -> int:
 
     print(f"{'model':<34}{'match':>8}{'unknown':>9}{'wrong':>8}{'mean s':>9}")
     for model in args.models.split(","):
-        provider = OpenRouterVisionProvider(key, model=model, reasoning_effort=effort)
+        if args.provider == "nvidia":
+            provider = NvidiaVisionProvider(key, model=model)
+        else:
+            provider = OpenRouterVisionProvider(key, model=model, reasoning_effort=effort)
         counts = {"match": 0, "unknown": 0, "wrong": 0}
         elapsed = 0.0
         for crop, expected in samples:

@@ -8,6 +8,8 @@ import pytest
 from app.recovery import NullVisionProvider
 from app.vision import (
     DEFAULT_MODEL,
+    NVIDIA_DEFAULT_MODEL,
+    NvidiaVisionProvider,
     OpenRouterVisionProvider,
     classify_reply,
     make_provider,
@@ -138,3 +140,86 @@ def test_reasoning_effort_can_be_overridden_or_omitted():
 )
 def test_classify_reply(reply, expected):
     assert classify_reply(Decimal("25000"), reply) == expected
+
+
+# --- NVIDIA hosted API (OpenAI-style chat completions) ---
+
+NVIDIA_KEY = "nvapi-test-secret"
+
+
+def chat_json(text):
+    return {"choices": [{"message": {"role": "assistant", "content": text}}]}
+
+
+def nvidia_with(handler, **kwargs):
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    return NvidiaVisionProvider(api_key=NVIDIA_KEY, client=client, **kwargs)
+
+
+def test_nvidia_sends_a_chat_completions_request_with_the_image_inline():
+    seen = {}
+
+    def handler(request):
+        seen["url"] = str(request.url)
+        seen["auth"] = request.headers["authorization"]
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json=chat_json(" 25,000.00 "))
+
+    assert nvidia_with(handler).read_region(IMAGE, "total") == "25,000.00"
+    assert seen["url"] == "https://integrate.api.nvidia.com/v1/chat/completions"
+    assert seen["auth"] == f"Bearer {NVIDIA_KEY}"
+    assert seen["body"]["model"] == NVIDIA_DEFAULT_MODEL == "nvidia/nemotron-nano-12b-v2-vl"
+    assert seen["body"]["stream"] is False
+    parts = seen["body"]["messages"][0]["content"]
+    assert [p["type"] for p in parts] == ["text", "image_url"]
+    assert parts[1]["image_url"]["url"].startswith("data:image/png;base64,")
+    assert "UNKNOWN" in parts[0]["text"] and "total" in parts[0]["text"]
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(500, text="boom"),
+        httpx.Response(200, text="not json"),
+        httpx.Response(200, json={"choices": []}),
+        httpx.Response(200, json=chat_json(None)),
+        httpx.Response(200, json=chat_json("UNKNOWN")),
+        httpx.Response(200, json=chat_json("I think it is " + "x" * 200)),
+    ],
+)
+def test_nvidia_failures_and_junk_return_none(response):
+    assert nvidia_with(lambda r: response).read_region(IMAGE, "total") is None
+
+
+def test_nvidia_timeout_returns_none():
+    def handler(request):
+        raise httpx.ReadTimeout("slow", request=request)
+
+    assert nvidia_with(handler).read_region(IMAGE, "total") is None
+
+
+def test_nvidia_repr_never_contains_the_key():
+    assert NVIDIA_KEY not in repr(nvidia_with(lambda r: httpx.Response(200)))
+
+
+def test_make_provider_selects_nvidia_only_when_chosen_and_keyed():
+    assert isinstance(make_provider({"VERIX_VISION_PROVIDER": "nvidia"}), NullVisionProvider)
+    assert isinstance(make_provider({"NVIDIA_API_KEY": NVIDIA_KEY}), NullVisionProvider)
+    chosen = make_provider({"VERIX_VISION_PROVIDER": "nvidia", "NVIDIA_API_KEY": NVIDIA_KEY})
+    assert isinstance(chosen, NvidiaVisionProvider)
+    # the other provider's key must not be picked up
+    wrong_key = {"VERIX_VISION_PROVIDER": "nvidia", "OPENROUTER_API_KEY": KEY}
+    assert isinstance(make_provider(wrong_key), NullVisionProvider)
+
+
+def test_make_provider_nvidia_reads_model_from_env():
+    bodies = []
+
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json=chat_json("1"))
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    env = {"VERIX_VISION_PROVIDER": "nvidia", "NVIDIA_API_KEY": NVIDIA_KEY}
+    make_provider({**env, "VERIX_VISION_MODEL": "meta/llama-4-maverick-17b-128e-instruct"}, client=client).read_region(IMAGE, "total")
+    assert bodies[0]["model"] == "meta/llama-4-maverick-17b-128e-instruct"

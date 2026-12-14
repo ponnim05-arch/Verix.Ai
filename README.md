@@ -61,15 +61,18 @@ Put these in your environment (never in code, and never commit a key):
 
 | Variable | Purpose | Default |
 |---|---|---|
-| `VERIX_VISION_PROVIDER` | `openrouter` to enable the vision step | `none` |
-| `OPENROUTER_API_KEY` | Your OpenRouter key | unset (vision off) |
-| `VERIX_VISION_MODEL` | Vision model id | `openai/gpt-6.1-terra` |
-| `VERIX_VISION_REASONING_EFFORT` | Reasoning effort sent to the model; `omit` leaves it out (some models reject `none`) | `none` |
+| `VERIX_VISION_PROVIDER` | `openrouter` or `nvidia` to enable the vision step | `none` |
+| `OPENROUTER_API_KEY` | Your OpenRouter key (used when the provider is `openrouter`) | unset (vision off) |
+| `NVIDIA_API_KEY` | Your NVIDIA API catalog key (used when the provider is `nvidia`) | unset (vision off) |
+| `VERIX_VISION_MODEL` | Vision model id for the chosen provider | `openai/gpt-6.1-terra` (OpenRouter), `nvidia/nemotron-nano-12b-v2-vl` (NVIDIA) |
+| `VERIX_VISION_REASONING_EFFORT` | OpenRouter only: reasoning effort sent to the model; `omit` leaves it out (some models reject `none`) | `none` |
 | `VERIX_DATA_DIR` | Where results and page images are stored | `./data` |
 
 Uploaded originals are deleted after processing; only the page image and the result are kept.
 
 ## Choosing the vision model
+
+Only one vision provider is active at a time. The NVIDIA request format follows NVIDIA's documented chat-completions API; it has not been run against the live service from this workspace, and its default model is untested on blurred digits.
 
 The default model has **not** been tested on blurred digits yet. Compare the candidates with your own key:
 
