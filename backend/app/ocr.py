@@ -1,0 +1,56 @@
+"""Thin Tesseract wrapper returning words with 0..1 confidence and page coordinates."""
+
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+import pytesseract
+from pytesseract import Output
+
+BBox = tuple[int, int, int, int]
+REGION_PAD = 4
+
+
+@dataclass(frozen=True)
+class Word:
+    text: str
+    conf: float
+    bbox: BBox
+
+
+def ocr_words(image: np.ndarray, psm: int = 6) -> list[Word]:
+    rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    data = pytesseract.image_to_data(rgb, config=f"--psm {psm}", output_type=Output.DICT)
+    words = []
+    for i, raw in enumerate(data["text"]):
+        text = raw.strip()
+        conf = float(data["conf"][i])
+        if not text or conf < 0:
+            continue
+        x, y, w, h = data["left"][i], data["top"][i], data["width"][i], data["height"][i]
+        words.append(Word(text, conf / 100.0, (x, y, x + w, y + h)))
+    return words
+
+
+def ocr_region(image: np.ndarray, bbox: BBox, psm: int = 7) -> Word | None:
+    """Read one cropped region as a single line; coordinates are returned in page space."""
+    height, width = image.shape[:2]
+    x0 = max(bbox[0] - REGION_PAD, 0)
+    y0 = max(bbox[1] - REGION_PAD, 0)
+    x1 = min(bbox[2] + REGION_PAD, width)
+    y1 = min(bbox[3] + REGION_PAD, height)
+    if x1 <= x0 or y1 <= y0:
+        return None
+    words = ocr_words(image[y0:y1, x0:x1], psm=psm)
+    if not words:
+        return None
+    return Word(
+        text=" ".join(w.text for w in words),
+        conf=sum(w.conf for w in words) / len(words),
+        bbox=(
+            x0 + min(w.bbox[0] for w in words),
+            y0 + min(w.bbox[1] for w in words),
+            x0 + max(w.bbox[2] for w in words),
+            y0 + max(w.bbox[3] for w in words),
+        ),
+    )
