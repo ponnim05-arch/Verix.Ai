@@ -33,7 +33,9 @@ cd frontend && npm install
 
 ```bash
 # terminal 1: API on port 8000
-cd backend && uvicorn app.main:create_app --factory --port 8000
+cd backend && cp -n .env.example .env   # then edit .env with your keys (it is git-ignored)
+set -a && . ./.env && set +a
+uvicorn app.main:create_app --factory --port 8000
 
 # terminal 2: web UI on port 5173 (proxies /api to the API)
 cd frontend && npm run dev
