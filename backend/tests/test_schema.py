@@ -1,0 +1,53 @@
+import pytest
+from pydantic import ValidationError
+
+from app.schema import Attempt, FieldRecord, FieldStatus, Source
+
+
+def test_needs_review_requires_null_final_value():
+    with pytest.raises(ValidationError):
+        FieldRecord(
+            field="total",
+            original_value="2,500",
+            final_value="25,000",
+            status=FieldStatus.NEEDS_REVIEW,
+        )
+
+
+def test_verified_requires_verification_text():
+    with pytest.raises(ValidationError):
+        FieldRecord(
+            field="total",
+            original_value="25,000",
+            final_value="25,000",
+            status=FieldStatus.VERIFIED,
+            verification=None,
+        )
+
+
+def test_recovered_requires_history():
+    with pytest.raises(ValidationError):
+        FieldRecord(
+            field="total",
+            original_value="2,500",
+            final_value="25,000",
+            status=FieldStatus.RECOVERED_VERIFIED,
+            verification="subtotal + tax matches total",
+            recovery_history=[],
+        )
+
+
+def test_valid_recovered_roundtrips_json():
+    record = FieldRecord(
+        field="total",
+        original_value="2,500",
+        final_value="25,000",
+        status=FieldStatus.RECOVERED_VERIFIED,
+        source=Source(page=1, bbox=(412, 690, 520, 718)),
+        recovery_history=[
+            Attempt(attempt=1, method="vision_model", result="25,000", confidence=0.93)
+        ],
+        verification="subtotal + tax matches total",
+    )
+    again = FieldRecord.model_validate_json(record.model_dump_json())
+    assert again == record
