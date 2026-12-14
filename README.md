@@ -79,6 +79,9 @@ The default model has **not** been tested on blurred digits yet. Compare the can
 ```bash
 OPENROUTER_API_KEY=... python backend/scripts/compare_vision_models.py \
   --models openai/gpt-6.1-terra,moonshotai/kimi-k3.1-pro,google/gemini-4-hydrogen
+
+NVIDIA_API_KEY=... python backend/scripts/compare_vision_models.py \
+  --provider nvidia --models nvidia/nemotron-nano-12b-v2-vl
 ```
 
 It prints the match rate, "unknown" rate, wrong-answer rate and speed per model. Choose the lowest wrong-answer rate first, then the highest match rate, then price, and set it as `VERIX_VISION_MODEL`. Record the table here:
