@@ -177,6 +177,39 @@ def make_provider(env: Mapping[str, str], client: httpx.Client | None = None) ->
     )
 
 
+MAX_KEY_CHARS = 512
+MAX_MODEL_CHARS = 200
+PROVIDERS = ("none", "openrouter", "nvidia")
+
+
+class InvalidVisionSettings(ValueError):
+    """The provider, key or model a user supplied is unusable. Messages never contain the key."""
+
+
+def provider_from_request(
+    provider: str, key: str | None, model: str | None, client: httpx.Client | None = None
+) -> VisionProvider:
+    """Build a provider from one request's own settings. The key is used for that request only."""
+    choice = (provider or "").strip().lower()
+    if choice not in PROVIDERS:
+        raise InvalidVisionSettings(f"Unknown vision provider. Use one of: {', '.join(PROVIDERS)}.")
+    if choice == "none":
+        return NullVisionProvider()
+    key = (key or "").strip()
+    model = (model or "").strip()
+    if not key:
+        raise InvalidVisionSettings(f"An API key is required for {choice}.")
+    if len(key) > MAX_KEY_CHARS or not key.isprintable():
+        raise InvalidVisionSettings("The API key is not valid.")
+    if len(model) > MAX_MODEL_CHARS or not model.isprintable():
+        raise InvalidVisionSettings("The model name is not valid.")
+    key_var = "NVIDIA_API_KEY" if choice == "nvidia" else "OPENROUTER_API_KEY"
+    env = {"VERIX_VISION_PROVIDER": choice, key_var: key}
+    if model:
+        env["VERIX_VISION_MODEL"] = model
+    return make_provider(env, client=client)
+
+
 def classify_reply(expected: Decimal, reply: str | None) -> Literal["match", "unknown", "wrong"]:
     """Used by the model comparison script. A wrong answer is worse than 'unknown'."""
     if reply is None:

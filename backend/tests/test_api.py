@@ -98,7 +98,7 @@ def test_create_app_builds_its_vision_provider_from_the_environment(monkeypatch,
         def read_region(self, image, field):
             return "25,000.00"
 
-    monkeypatch.setattr("app.main.make_provider", lambda env: Reads25000())
+    monkeypatch.setattr("app.main.make_provider", lambda env, client=None: Reads25000())
     client = TestClient(create_app(data_dir=tmp_path / "d"))
     fields = {f["field"]: f for f in upload(client, "b.png", blurred_bytes).json()["fields"]}
     assert fields["total"]["status"] == "recovered_verified"
@@ -141,3 +141,114 @@ def test_oversized_page_is_a_422_not_a_crash(client, clean_bytes, monkeypatch):
     response = upload(client, "invoice.png", clean_bytes)
     assert response.status_code == 422
     assert "too large" in response.json()["detail"]
+
+
+# --- per-user provider and key, sent with the request and never stored ---
+
+import json  # noqa: E402
+
+import httpx  # noqa: E402
+
+USER_KEY = "sk-user-own-key-123"
+
+
+class SpyVision:
+    def __init__(self):
+        self.calls = 0
+
+    def read_region(self, image, field):
+        self.calls += 1
+        return None
+
+
+@pytest.fixture
+def spy_app(tmp_path):
+    """An app whose server-side default vision is a spy, and whose outbound HTTP is recorded."""
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        if "openrouter" in request.url.host:
+            body = {"output": [{"type": "message", "content": [{"type": "output_text", "text": "25,000.00"}]}]}
+        else:
+            body = {"choices": [{"message": {"content": "25,000.00"}}]}
+        return httpx.Response(200, json=body)
+
+    spy = SpyVision()
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    app = create_app(data_dir=tmp_path / "data", vision=spy, http_client=http)
+    return TestClient(app), seen, spy, tmp_path / "data"
+
+
+def with_headers(client, data, **headers):
+    return client.post("/api/documents", files={"file": ("blurred.png", data)}, headers=headers)
+
+
+def test_user_openrouter_key_recovers_the_total_and_is_used_for_that_request_only(spy_app, blurred_bytes):
+    client, seen, spy, _ = spy_app
+    response = with_headers(
+        client, blurred_bytes, **{"X-Vision-Provider": "openrouter", "X-Vision-Key": USER_KEY}
+    )
+    assert response.status_code == 201
+    total = next(f for f in response.json()["fields"] if f["field"] == "total")
+    assert total["status"] == "recovered_verified"
+    assert seen and seen[0].url.host == "openrouter.ai"
+    assert seen[0].headers["authorization"] == f"Bearer {USER_KEY}"
+    assert spy.calls == 0  # the server default was not used
+    assert USER_KEY not in response.text
+
+
+def test_user_can_choose_nvidia_and_a_model(spy_app, blurred_bytes):
+    client, seen, _, _ = spy_app
+    response = with_headers(
+        client, blurred_bytes,
+        **{"X-Vision-Provider": "nvidia", "X-Vision-Key": "nvapi-user", "X-Vision-Model": "meta/some-vlm"},
+    )
+    assert response.status_code == 201
+    assert seen[0].url.host == "integrate.api.nvidia.com"
+    assert json.loads(seen[0].content)["model"] == "meta/some-vlm"
+    assert seen[0].headers["authorization"] == "Bearer nvapi-user"
+
+
+def test_provider_none_turns_vision_off_even_when_the_server_has_a_default(spy_app, blurred_bytes):
+    client, seen, spy, _ = spy_app
+    response = with_headers(client, blurred_bytes, **{"X-Vision-Provider": "none"})
+    assert response.status_code == 201
+    assert spy.calls == 0 and seen == []
+    total = next(f for f in response.json()["fields"] if f["field"] == "total")
+    assert total["status"] == "needs_review"
+
+
+def test_without_headers_the_server_default_is_used(spy_app, blurred_bytes):
+    client, seen, spy, _ = spy_app
+    assert with_headers(client, blurred_bytes).status_code == 201
+    assert spy.calls > 0 and seen == []
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"X-Vision-Provider": "openrouter"},  # key missing
+        {"X-Vision-Provider": "openrouter", "X-Vision-Key": "   "},
+        {"X-Vision-Provider": "madeup", "X-Vision-Key": USER_KEY},
+        {"X-Vision-Provider": "nvidia", "X-Vision-Key": "k" * 600},
+        {"X-Vision-Provider": "nvidia", "X-Vision-Key": USER_KEY, "X-Vision-Model": "m" * 300},
+    ],
+)
+def test_bad_vision_settings_are_a_422_and_store_nothing(spy_app, blurred_bytes, headers):
+    client, seen, _, _ = spy_app
+    response = with_headers(client, blurred_bytes, **headers)
+    assert response.status_code == 422
+    assert USER_KEY not in response.text
+    assert client.get("/api/documents").json() == [] and seen == []
+
+
+def test_the_key_is_never_written_to_disk(spy_app, blurred_bytes):
+    client, _, _, data_dir = spy_app
+    created = with_headers(
+        client, blurred_bytes, **{"X-Vision-Provider": "openrouter", "X-Vision-Key": USER_KEY}
+    ).json()
+    assert USER_KEY not in client.get(f"/api/documents/{created['id']}").text
+    for path in data_dir.rglob("*"):
+        if path.is_file():
+            assert USER_KEY.encode() not in path.read_bytes(), path

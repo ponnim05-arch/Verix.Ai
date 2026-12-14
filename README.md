@@ -72,6 +72,27 @@ Put these in your environment (never in code, and never commit a key):
 
 Uploaded originals are deleted after processing; only the page image and the result are kept.
 
+## Settings page: every user brings their own provider and key
+
+Open **Settings** in the app and choose:
+
+- **Use the server's setting**: whatever the operator set with the environment variables above (the default).
+- **Off**: damaged fields go to human review, with no model call.
+- **OpenRouter (my key)** or **NVIDIA (my key)**: paste your own key and, optionally, a model name.
+
+How it works, and what to tell your users:
+
+- The key is saved in that person's browser only (local storage) and sent as the `X-Vision-Key` header, with `X-Vision-Provider` and optionally `X-Vision-Model`, on that person's own uploads.
+- The server uses it for that one request and never stores or logs it. It is not in the result, the database or the page images. Provider addresses are fixed in the server, so a user cannot point it at another host.
+- Keys on this page are held in the browser, so clearing site data removes them, and they do not follow a user to another device. Keys stored on the server per user come with login in Phase 4.
+
+For a deployment:
+
+- Serve the app over **HTTPS only**. The key travels in a request header, and plain HTTP would expose it.
+- Make sure your reverse proxy and any access log do not record request headers, or at least not `X-Vision-Key`.
+- The operator's own key (`OPENROUTER_API_KEY` or `NVIDIA_API_KEY`) is optional. Leave it unset if users should bring their own; they can still choose a provider here.
+- A shared computer keeps the key in that browser profile, so users on shared machines should use **Clear** when done.
+
 ## Choosing the vision model
 
 Only one vision provider is active at a time. The NVIDIA request format follows NVIDIA's documented chat-completions API; it has not been run against the live service from this workspace, and its default model is untested on blurred digits.

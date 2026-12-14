@@ -4,8 +4,11 @@ import os
 import uuid
 from pathlib import Path
 
+from typing import Annotated
+
 import cv2
-from fastapi import FastAPI, HTTPException, UploadFile
+import httpx
+from fastapi import FastAPI, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
 from app.db import DocumentSummary, Store
@@ -13,22 +16,40 @@ from app.loader import SUPPORTED_SUFFIXES, UnsupportedDocument, load_first_page
 from app.pipeline import OcrUnavailable, process_document
 from app.recovery import VisionProvider
 from app.schema import DocumentResult
-from app.vision import make_provider
+from app.vision import InvalidVisionSettings, make_provider, provider_from_request
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 
 
-def create_app(data_dir: Path | None = None, vision: VisionProvider | None = None) -> FastAPI:
+def create_app(
+    data_dir: Path | None = None,
+    vision: VisionProvider | None = None,
+    http_client: httpx.Client | None = None,
+) -> FastAPI:
     data_dir = Path(data_dir or os.environ.get("VERIX_DATA_DIR", "./data"))
     uploads = data_dir / "uploads"
     uploads.mkdir(parents=True, exist_ok=True)
     store = Store(str(data_dir / "verix.db"), data_dir / "pages")
-    provider = vision or make_provider(os.environ)
+    server_default = vision or make_provider(os.environ, client=http_client)
 
     app = FastAPI(title="VERIX")
 
     @app.post("/api/documents", status_code=201)
-    def upload_document(file: UploadFile) -> DocumentResult:
+    def upload_document(
+        file: UploadFile,
+        x_vision_provider: Annotated[str | None, Header()] = None,
+        x_vision_key: Annotated[str | None, Header()] = None,
+        x_vision_model: Annotated[str | None, Header()] = None,
+    ) -> DocumentResult:
+        # A user's own provider and key travel with this request only: never stored or logged.
+        provider = server_default
+        if x_vision_provider is not None:
+            try:
+                provider = provider_from_request(
+                    x_vision_provider, x_vision_key, x_vision_model, client=http_client
+                )
+            except InvalidVisionSettings as exc:
+                raise HTTPException(422, str(exc)) from exc
         original = Path(file.filename or "upload").name
         suffix = Path(original).suffix.lower()
         if suffix not in SUPPORTED_SUFFIXES:

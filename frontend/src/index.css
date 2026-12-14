@@ -48,3 +48,13 @@ h2 { font-size: 1.05rem; margin: 20px 0 8px; }
 .rules { list-style: none; padding: 0; margin: 0; font-size: 0.85rem; }
 .rules .ok { color: #166534; }
 .rules .bad { color: #92400e; }
+.nav { margin-left: auto; display: flex; gap: 8px; }
+.nav button { background: transparent; color: #cbd5e1; border: 0; border-bottom: 2px solid transparent; padding: 4px 8px; cursor: pointer; font-size: 0.95rem; }
+.nav button.active { color: #fff; border-bottom-color: var(--blue); }
+.settings { max-width: 560px; margin: 48px auto; }
+.settings form { display: grid; gap: 14px; margin-top: 16px; }
+.settings label { display: grid; gap: 4px; font-size: 0.9rem; font-weight: 600; }
+.settings input, .settings select { padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 0.95rem; font-weight: 400; }
+.actions { display: flex; gap: 8px; }
+.secondary { background: #fff; color: var(--text); border: 1px solid #d1d5db; border-radius: 8px; padding: 10px 16px; cursor: pointer; }
+.ok { color: var(--green); margin: 0; }
