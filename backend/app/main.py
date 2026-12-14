@@ -1,0 +1,73 @@
+"""HTTP API. Uploaded originals are deleted after processing; only the page image is kept."""
+
+import os
+import uuid
+from pathlib import Path
+
+import cv2
+from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+
+from app.db import DocumentSummary, Store
+from app.loader import SUPPORTED_SUFFIXES, UnsupportedDocument, load_pages
+from app.pipeline import process_document
+from app.recovery import NullVisionProvider, VisionProvider
+from app.schema import DocumentResult
+
+MAX_UPLOAD_BYTES = 15 * 1024 * 1024
+
+
+def create_app(data_dir: Path | None = None, vision: VisionProvider | None = None) -> FastAPI:
+    data_dir = Path(data_dir or os.environ.get("VERIX_DATA_DIR", "./data"))
+    uploads = data_dir / "uploads"
+    uploads.mkdir(parents=True, exist_ok=True)
+    store = Store(str(data_dir / "verix.db"), data_dir / "pages")
+    provider = vision or NullVisionProvider()
+
+    app = FastAPI(title="VERIX")
+
+    @app.post("/api/documents", status_code=201)
+    def upload_document(file: UploadFile) -> DocumentResult:
+        original = Path(file.filename or "upload").name
+        suffix = Path(original).suffix.lower()
+        if suffix not in SUPPORTED_SUFFIXES:
+            raise HTTPException(415, "Unsupported file type. Use PDF, JPG, JPEG or PNG.")
+        data = file.file.read(MAX_UPLOAD_BYTES + 1)
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise HTTPException(413, "File is larger than 15 MB.")
+        temp = uploads / f"{uuid.uuid4().hex}{suffix}"
+        temp.write_bytes(data)
+        try:
+            page = load_pages(temp)[0]
+            result = process_document(temp, vision=provider)
+        except UnsupportedDocument as exc:
+            raise HTTPException(422, f"Cannot read this document: {exc}") from exc
+        finally:
+            temp.unlink(missing_ok=True)
+        result.filename = original
+        ok, png = cv2.imencode(".png", page)
+        if not ok:
+            raise HTTPException(500, "Could not store the page image.")
+        store.save(result, png.tobytes())
+        return result
+
+    @app.get("/api/documents")
+    def list_documents() -> list[DocumentSummary]:
+        return store.list()
+
+    @app.get("/api/documents/{doc_id}")
+    def get_document(doc_id: str) -> DocumentResult:
+        result = store.get(doc_id)
+        if result is None:
+            raise HTTPException(404, "Document not found.")
+        return result
+
+    @app.get("/api/documents/{doc_id}/image")
+    def get_image(doc_id: str) -> FileResponse:
+        path = store.image_path(doc_id)
+        if path is None:
+            raise HTTPException(404, "Image not found.")
+        return FileResponse(path, media_type="image/png")
+
+    return app
+
