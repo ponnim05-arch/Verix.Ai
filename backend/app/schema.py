@@ -1,9 +1,15 @@
 """Shared result schema. The frontend consumes the JSON Schema exported from here."""
 
 from enum import Enum
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class _Model(BaseModel):
+    """Closed models: the frontend generates exact TypeScript types from the JSON Schema."""
+
+    model_config = ConfigDict(extra="forbid")
 
 
 class FieldStatus(str, Enum):
@@ -12,26 +18,26 @@ class FieldStatus(str, Enum):
     NEEDS_REVIEW = "needs_review"
 
 
-class Source(BaseModel):
+class Source(_Model):
     page: int
-    bbox: tuple[int, int, int, int]
+    bbox: Annotated[list[int], Field(min_length=4, max_length=4)]  # x0, y0, x1, y1
 
 
-class Attempt(BaseModel):
+class Attempt(_Model):
     attempt: int
     method: Literal["ocr", "enhance_reocr", "alt_ocr", "vision_model"]
     result: str | None
     confidence: float | None  # None = the method reports no confidence (e.g. vision model)
 
 
-class RuleResult(BaseModel):
+class RuleResult(_Model):
     name: str
     passed: bool
     detail: str
     fields: list[str]
 
 
-class FieldRecord(BaseModel):
+class FieldRecord(_Model):
     field: str
     original_value: str | None
     final_value: str | None
@@ -56,7 +62,7 @@ class FieldRecord(BaseModel):
         return self
 
 
-class DocumentResult(BaseModel):
+class DocumentResult(_Model):
     id: str
     filename: str
     fields: list[FieldRecord]

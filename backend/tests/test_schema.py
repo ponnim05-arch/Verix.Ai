@@ -56,3 +56,17 @@ def test_valid_recovered_roundtrips_json():
 def test_attempt_confidence_may_be_unreported():
     attempt = Attempt(attempt=3, method="vision_model", result="25,000", confidence=None)
     assert attempt.confidence is None
+
+
+def test_json_schema_is_frontend_friendly():
+    """The frontend generates TypeScript from this schema: bbox needs typed items, models are closed."""
+    from app.schema import DocumentResult
+
+    schema = DocumentResult.model_json_schema()
+    defs = schema["$defs"]
+    bbox = defs["Source"]["properties"]["bbox"]
+    assert bbox["items"]["type"] == "integer"
+    assert (bbox["minItems"], bbox["maxItems"]) == (4, 4)
+    for name in ("FieldRecord", "Source", "Attempt", "RuleResult"):
+        assert defs[name]["additionalProperties"] is False, name
+    assert schema["additionalProperties"] is False

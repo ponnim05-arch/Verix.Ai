@@ -1,6 +1,7 @@
 {
   "$defs": {
     "Attempt": {
+      "additionalProperties": false,
       "properties": {
         "attempt": {
           "title": "Attempt",
@@ -49,6 +50,7 @@
       "type": "object"
     },
     "FieldRecord": {
+      "additionalProperties": false,
       "properties": {
         "field": {
           "title": "Field",
@@ -141,6 +143,7 @@
       "type": "string"
     },
     "RuleResult": {
+      "additionalProperties": false,
       "properties": {
         "detail": {
           "title": "Detail",
@@ -172,24 +175,14 @@
       "type": "object"
     },
     "Source": {
+      "additionalProperties": false,
       "properties": {
         "bbox": {
+          "items": {
+            "type": "integer"
+          },
           "maxItems": 4,
           "minItems": 4,
-          "prefixItems": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "integer"
-            },
-            {
-              "type": "integer"
-            },
-            {
-              "type": "integer"
-            }
-          ],
           "title": "Bbox",
           "type": "array"
         },
@@ -206,6 +199,7 @@
       "type": "object"
     }
   },
+  "additionalProperties": false,
   "properties": {
     "fields": {
       "items": {
