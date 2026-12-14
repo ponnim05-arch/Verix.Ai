@@ -42,6 +42,22 @@ def _usable(text: str | None) -> str | None:
     return text
 
 
+def _problem(exc: Exception) -> str:
+    """A short, fixed-text reason for a failed call. Never includes the key or the response body."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        if status in (401, 403):
+            return f"the key was rejected (HTTP {status})"
+        if status in (402, 429):
+            return f"out of credit or rate limited (HTTP {status})"
+        return f"the provider returned an error (HTTP {status})"
+    if isinstance(exc, httpx.TimeoutException):
+        return "the request timed out"
+    if isinstance(exc, httpx.TransportError):
+        return "the provider could not be reached"
+    return "the provider's reply could not be understood"
+
+
 class OpenRouterVisionProvider:
     def __init__(
         self,
@@ -61,10 +77,14 @@ class OpenRouterVisionProvider:
         return f"OpenRouterVisionProvider(model={self.model!r})"
 
     def read_region(self, image: np.ndarray, field: str) -> str | None:
+        return self.read_region_ex(image, field)[0]
+
+    def read_region_ex(self, image: np.ndarray, field: str) -> tuple[str | None, str | None]:
+        """(reading or None, problem or None). A model that cannot read is not a problem."""
         try:
             data_url = _data_url(image)
             if data_url is None:
-                return None
+                return None, None
             body: dict = {
                 "model": self.model,
                 "input": [
@@ -88,9 +108,9 @@ class OpenRouterVisionProvider:
             )
             response.raise_for_status()
             text = _reply_text(response.json())
-        except Exception:  # network, HTTP, JSON or shape errors all mean "no reading"
-            return None
-        return _usable(text)
+        except Exception as exc:  # network, HTTP, JSON or shape errors all mean "no reading"
+            return None, _problem(exc)
+        return _usable(text), None
 
 
 class NvidiaVisionProvider:
@@ -112,10 +132,13 @@ class NvidiaVisionProvider:
         return f"NvidiaVisionProvider(model={self.model!r})"
 
     def read_region(self, image: np.ndarray, field: str) -> str | None:
+        return self.read_region_ex(image, field)[0]
+
+    def read_region_ex(self, image: np.ndarray, field: str) -> tuple[str | None, str | None]:
         try:
             data_url = _data_url(image)
             if data_url is None:
-                return None
+                return None, None
             body = {
                 "model": self.model,
                 "messages": [
@@ -139,9 +162,9 @@ class NvidiaVisionProvider:
             )
             response.raise_for_status()
             text = response.json()["choices"][0]["message"]["content"]
-        except Exception:  # network, HTTP, JSON or shape errors all mean "no reading"
-            return None
-        return _usable(text) if isinstance(text, str) else None
+        except Exception as exc:  # network, HTTP, JSON or shape errors all mean "no reading"
+            return None, _problem(exc)
+        return (_usable(text) if isinstance(text, str) else None), None
 
 
 def _reply_text(payload: dict) -> str:
@@ -175,6 +198,29 @@ def make_provider(env: Mapping[str, str], client: httpx.Client | None = None) ->
         client=client,
         reasoning_effort=None if effort == "omit" else effort,
     )
+
+
+class ErrorCollector:
+    """Wraps one request's provider and remembers why calls failed, so the result can say so.
+
+    One collector per request: the wrapped provider stays stateless and shareable.
+    """
+
+    def __init__(self, inner: VisionProvider, label: str = ""):
+        self._inner = inner
+        self._label = label
+        self.errors: list[str] = []
+
+    def read_region(self, image: np.ndarray, field: str) -> str | None:
+        diagnose = getattr(self._inner, "read_region_ex", None)
+        if diagnose is None:
+            return self._inner.read_region(image, field)
+        value, problem = diagnose(image, field)
+        if problem:
+            message = f"Vision step ({self._label or 'provider'}): {problem}"
+            if message not in self.errors:
+                self.errors.append(message)
+        return value
 
 
 MAX_KEY_CHARS = 512

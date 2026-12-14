@@ -65,3 +65,18 @@ describe('SettingsPage', () => {
     expect(screen.getByLabelText(/vision provider/i)).toHaveValue('server')
   })
 })
+
+describe('switching providers', () => {
+  it('never carries a key or model over to a different provider', () => {
+    render(<SettingsPage />)
+    pick('nvidia')
+    fireEvent.change(screen.getByLabelText(/api key/i), { target: { value: 'nvapi-secret' } })
+    fireEvent.change(screen.getByLabelText(/model/i), { target: { value: 'nvidia/some-model' } })
+    pick('openrouter')
+    expect(screen.getByLabelText(/api key/i)).toHaveValue('')
+    expect(screen.getByLabelText(/model/i)).toHaveValue('')
+    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+    expect(screen.getByRole('alert')).toHaveTextContent(/key is required/i)
+    expect(localStorage.getItem('verix.vision')).toBeNull()
+  })
+})

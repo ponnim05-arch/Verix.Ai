@@ -16,7 +16,7 @@ from app.loader import SUPPORTED_SUFFIXES, UnsupportedDocument, load_first_page
 from app.pipeline import OcrUnavailable, process_document
 from app.recovery import VisionProvider
 from app.schema import DocumentResult
-from app.vision import InvalidVisionSettings, make_provider, provider_from_request
+from app.vision import ErrorCollector, InvalidVisionSettings, make_provider, provider_from_request
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 
@@ -42,8 +42,9 @@ def create_app(
         x_vision_model: Annotated[str | None, Header()] = None,
     ) -> DocumentResult:
         # A user's own provider and key travel with this request only: never stored or logged.
-        provider = server_default
+        provider, label = server_default, "server setting"
         if x_vision_provider is not None:
+            label = x_vision_provider.strip().lower()
             try:
                 provider = provider_from_request(
                     x_vision_provider, x_vision_key, x_vision_model, client=http_client
@@ -62,7 +63,9 @@ def create_app(
         try:
             loaded = load_first_page(temp)
             page = loaded.image
-            result = process_document(temp, vision=provider, loaded=loaded)
+            collector = ErrorCollector(provider, label)
+            result = process_document(temp, vision=collector, loaded=loaded)
+            result.warnings.extend(collector.errors)
         except UnsupportedDocument as exc:
             raise HTTPException(422, f"Cannot read this document: {exc}") from exc
         except OcrUnavailable as exc:

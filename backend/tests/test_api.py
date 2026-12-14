@@ -252,3 +252,28 @@ def test_the_key_is_never_written_to_disk(spy_app, blurred_bytes):
     for path in data_dir.rglob("*"):
         if path.is_file():
             assert USER_KEY.encode() not in path.read_bytes(), path
+
+
+def test_a_rejected_user_key_is_reported_as_a_warning_not_hidden(tmp_path, blurred_bytes):
+    http = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(401, text=f"bad {USER_KEY}")))
+    client = TestClient(create_app(data_dir=tmp_path / "data", vision=SpyVision(), http_client=http))
+    response = with_headers(
+        client, blurred_bytes, **{"X-Vision-Provider": "openrouter", "X-Vision-Key": USER_KEY}
+    )
+    assert response.status_code == 201
+    body = response.json()
+    total = next(f for f in body["fields"] if f["field"] == "total")
+    assert total["status"] == "needs_review"
+    assert any("rejected" in w and "openrouter" in w.lower() for w in body["warnings"]), body["warnings"]
+    assert USER_KEY not in response.text
+
+
+def test_no_warning_when_the_model_simply_cannot_read(tmp_path, blurred_bytes):
+    http = httpx.Client(transport=httpx.MockTransport(
+        lambda r: httpx.Response(200, json={"output": [{"type": "message", "content": [{"type": "output_text", "text": "UNKNOWN"}]}]})
+    ))
+    client = TestClient(create_app(data_dir=tmp_path / "data", vision=SpyVision(), http_client=http))
+    response = with_headers(
+        client, blurred_bytes, **{"X-Vision-Provider": "openrouter", "X-Vision-Key": USER_KEY}
+    )
+    assert response.status_code == 201 and response.json()["warnings"] == []

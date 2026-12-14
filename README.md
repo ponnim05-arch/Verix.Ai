@@ -84,6 +84,8 @@ How it works, and what to tell your users:
 
 - The key is saved in that person's browser only (local storage) and sent as the `X-Vision-Key` header, with `X-Vision-Provider` and optionally `X-Vision-Model`, on that person's own uploads.
 - The server uses it for that one request and never stores or logs it. It is not in the result, the database or the page images. Provider addresses are fixed in the server, so a user cannot point it at another host.
+- If the provider rejects a key, runs out of credit, times out or is unreachable, the result shows a warning saying which (never the key). The affected fields still go to review.
+- Switching provider on the page clears the key and model, so a key is never sent to a different provider.
 - Keys on this page are held in the browser, so clearing site data removes them, and they do not follow a user to another device. Keys stored on the server per user come with login in Phase 4.
 
 For a deployment:

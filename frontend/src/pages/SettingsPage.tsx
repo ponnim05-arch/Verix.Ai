@@ -58,7 +58,11 @@ export function SettingsPage() {
       <form onSubmit={submit}>
         <label>
           Vision provider
-          <select value={provider} onChange={(e) => change({ provider: e.target.value as Provider })}>
+          <select
+            value={provider}
+            // a key belongs to one provider: never carry it (or its model) over to another
+            onChange={(e) => change({ provider: e.target.value as Provider, apiKey: '', model: '' })}
+          >
             <option value="server">Use the server's setting</option>
             <option value="none">Off (damaged fields go to review)</option>
             <option value="openrouter">OpenRouter (my key)</option>

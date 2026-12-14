@@ -223,3 +223,60 @@ def test_make_provider_nvidia_reads_model_from_env():
     env = {"VERIX_VISION_PROVIDER": "nvidia", "NVIDIA_API_KEY": NVIDIA_KEY}
     make_provider({**env, "VERIX_VISION_MODEL": "meta/llama-4-maverick-17b-128e-instruct"}, client=client).read_region(IMAGE, "total")
     assert bodies[0]["model"] == "meta/llama-4-maverick-17b-128e-instruct"
+
+
+# --- a rejected key must be reported, without ever echoing the key or the provider's body ---
+
+@pytest.mark.parametrize(
+    "make, response, expected",
+    [
+        (provider_with, httpx.Response(401, text="bad key"), "rejected"),
+        (provider_with, httpx.Response(403, text="forbidden"), "rejected"),
+        (provider_with, httpx.Response(402, text="no credit"), "credit"),
+        (provider_with, httpx.Response(429, text="slow down"), "credit"),
+        (provider_with, httpx.Response(500, text="boom"), "HTTP 500"),
+        (nvidia_with, httpx.Response(401, text="bad key"), "rejected"),
+        (nvidia_with, httpx.Response(429, text="slow down"), "credit"),
+        (nvidia_with, httpx.Response(502, text="gateway"), "HTTP 502"),
+    ],
+)
+def test_providers_say_why_a_call_failed(make, response, expected):
+    value, problem = make(lambda r: response).read_region_ex(IMAGE, "total")
+    assert value is None
+    assert expected in problem
+    assert KEY not in problem and NVIDIA_KEY not in problem and "body" not in problem
+
+
+@pytest.mark.parametrize("make", [provider_with, nvidia_with])
+def test_timeout_is_reported(make):
+    def handler(request):
+        raise httpx.ReadTimeout("slow", request=request)
+
+    value, problem = make(handler).read_region_ex(IMAGE, "total")
+    assert value is None and "timed out" in problem
+
+
+def test_a_model_that_cannot_read_is_not_a_provider_problem():
+    ok = provider_with(lambda r: httpx.Response(200, json=reply_json("UNKNOWN")))
+    assert ok.read_region_ex(IMAGE, "total") == (None, None)
+    ok = nvidia_with(lambda r: httpx.Response(200, json=chat_json("UNKNOWN")))
+    assert ok.read_region_ex(IMAGE, "total") == (None, None)
+
+
+def test_error_collector_gathers_distinct_problems_and_still_returns_readings():
+    from app.vision import ErrorCollector
+
+    replies = iter([httpx.Response(401, text="x"), httpx.Response(401, text="x"), httpx.Response(200, json=reply_json("25,000.00"))])
+    collector = ErrorCollector(provider_with(lambda r: next(replies)))
+    assert collector.read_region(IMAGE, "total") is None
+    assert collector.read_region(IMAGE, "tax") is None
+    assert collector.read_region(IMAGE, "total") == "25,000.00"
+    assert len(collector.errors) == 1 and "rejected" in collector.errors[0]
+
+
+def test_error_collector_works_with_providers_that_have_no_diagnostics():
+    from app.vision import ErrorCollector
+
+    collector = ErrorCollector(NullVisionProvider())
+    assert collector.read_region(IMAGE, "total") is None
+    assert collector.errors == []
