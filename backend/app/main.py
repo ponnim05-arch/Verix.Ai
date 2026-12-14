@@ -11,8 +11,9 @@ from fastapi.responses import FileResponse
 from app.db import DocumentSummary, Store
 from app.loader import SUPPORTED_SUFFIXES, UnsupportedDocument, load_pages
 from app.pipeline import process_document
-from app.recovery import NullVisionProvider, VisionProvider
+from app.recovery import VisionProvider
 from app.schema import DocumentResult
+from app.vision import make_provider
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 
@@ -22,7 +23,7 @@ def create_app(data_dir: Path | None = None, vision: VisionProvider | None = Non
     uploads = data_dir / "uploads"
     uploads.mkdir(parents=True, exist_ok=True)
     store = Store(str(data_dir / "verix.db"), data_dir / "pages")
-    provider = vision or NullVisionProvider()
+    provider = vision or make_provider(os.environ)
 
     app = FastAPI(title="VERIX")
 

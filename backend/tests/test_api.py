@@ -91,3 +91,14 @@ def test_original_upload_is_not_kept(client, clean_bytes, tmp_path):
     upload(client, "invoice.png", clean_bytes)
     leftovers = [p for p in (tmp_path / "data").rglob("*") if p.is_file() and p.suffix == ".png"]
     assert len(leftovers) == 1  # only the stored page image
+
+
+def test_create_app_builds_its_vision_provider_from_the_environment(monkeypatch, tmp_path, blurred_bytes):
+    class Reads25000:
+        def read_region(self, image, field):
+            return "25,000.00"
+
+    monkeypatch.setattr("app.main.make_provider", lambda env: Reads25000())
+    client = TestClient(create_app(data_dir=tmp_path / "d"))
+    fields = {f["field"]: f for f in upload(client, "b.png", blurred_bytes).json()["fields"]}
+    assert fields["total"]["status"] == "recovered_verified"
