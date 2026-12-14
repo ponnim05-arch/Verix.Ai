@@ -17,7 +17,7 @@ LABELS: dict[str, tuple[str, ...]] = {
 }
 # Value region assumed when a label is found but nothing readable follows it.
 ESTIMATED_VALUE_GAP = 10
-ESTIMATED_VALUE_WIDTH = 700
+ESTIMATED_VALUE_WIDTH = 1000
 
 
 @dataclass(frozen=True)

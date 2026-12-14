@@ -1,0 +1,148 @@
+from decimal import Decimal
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from app.pipeline import FIELDS, process_document
+from app.recovery import NullVisionProvider
+from app.confidence import ACCEPT_THRESHOLD
+from app.schema import FieldStatus
+from make_fixtures import make_invoice
+
+S, T = Decimal("21186"), Decimal("3814")
+
+
+class FakeVision:
+    def __init__(self, reply="25,000.00"):
+        self.reply, self.calls = reply, 0
+
+    def read_region(self, image, field):
+        self.calls += 1
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return self.reply
+
+
+def by_field(result):
+    return {f.field: f for f in result.fields}
+
+
+@pytest.fixture(scope="module")
+def clean_png(tmp_path_factory):
+    path = tmp_path_factory.mktemp("fx") / "clean.png"
+    make_invoice(path, subtotal=S, tax=T)
+    return path
+
+
+@pytest.fixture(scope="module")
+def blurred_png(tmp_path_factory):
+    path = tmp_path_factory.mktemp("fx") / "blurred.png"
+    make_invoice(path, subtotal=S, tax=T, blur_total=True)
+    return path
+
+
+def test_clean_invoice_is_fully_verified_and_needs_no_vision(clean_png):
+    vision = FakeVision()
+    result = process_document(clean_png, vision=vision)
+    assert [f.field for f in result.fields] == FIELDS
+    for record in result.fields:
+        assert record.status != FieldStatus.NEEDS_REVIEW, record
+        assert record.source is not None
+        if record.status == FieldStatus.VERIFIED:
+            assert record.recovery_history == []
+        else:  # a low-confidence read (e.g. a long GSTIN) is re-checked, and the log says why
+            assert record.recovery_history[0].method == "ocr"
+            assert record.recovery_history[0].confidence < ACCEPT_THRESHOLD
+    assert vision.calls == 0
+    assert result.warnings == []
+
+
+def test_blurred_total_with_vision_is_recovered_verified(blurred_png):
+    result = process_document(blurred_png, vision=FakeVision())
+    fields = by_field(result)
+    total = fields["total"]
+    assert total.status == FieldStatus.RECOVERED_VERIFIED
+    assert total.final_value == "25,000.00"
+    assert total.original_value != "25,000.00"
+    assert total.recovery_history[0].method == "ocr"
+    assert total.recovery_history[-1].method == "vision_model"
+    assert [a.attempt for a in total.recovery_history] == list(range(1, len(total.recovery_history) + 1))
+    assert total.verification
+    assert fields["subtotal"].status == FieldStatus.VERIFIED
+    assert fields["tax"].status == FieldStatus.VERIFIED
+
+
+def test_blurred_total_without_vision_needs_review(blurred_png):
+    result = process_document(blurred_png, vision=NullVisionProvider())
+    fields = by_field(result)
+    total = fields["total"]
+    assert total.status == FieldStatus.NEEDS_REVIEW
+    assert total.final_value is None
+    assert [a.method for a in total.recovery_history] == ["ocr", "enhance_reocr", "alt_ocr", "vision_model"]
+    assert fields["subtotal"].status == FieldStatus.VERIFIED  # not dragged down by the bad total
+    assert fields["tax"].status == FieldStatus.VERIFIED
+
+
+def test_default_vision_is_null_and_never_fabricates(blurred_png):
+    total = by_field(process_document(blurred_png))["total"]
+    assert total.status == FieldStatus.NEEDS_REVIEW and total.final_value is None
+
+
+def test_misread_total_is_recovered_and_original_is_kept(tmp_path):
+    path = tmp_path / "misread.png"
+    make_invoice(path, subtotal=S, tax=T, total_text="Rs. 2,500.00")
+    total = by_field(process_document(path, vision=FakeVision()))["total"]
+    assert total.status == FieldStatus.RECOVERED_VERIFIED
+    assert total.original_value == "Rs. 2,500.00"
+    assert total.final_value == "25,000.00"
+
+
+def test_misread_total_without_vision_keeps_original_for_the_reviewer(tmp_path):
+    path = tmp_path / "misread.png"
+    make_invoice(path, subtotal=S, tax=T, total_text="Rs. 2,500.00")
+    fields = by_field(process_document(path, vision=NullVisionProvider()))
+    assert fields["total"].status == FieldStatus.NEEDS_REVIEW
+    assert fields["total"].original_value == "Rs. 2,500.00"
+    assert fields["total"].final_value is None
+    assert fields["subtotal"].status == FieldStatus.VERIFIED
+    assert fields["tax"].status == FieldStatus.VERIFIED
+
+
+def test_arithmetic_alone_never_becomes_final(tmp_path):
+    path = tmp_path / "no_total.png"
+    make_invoice(path, subtotal=S, tax=T, omit_total=True)
+    fields = by_field(process_document(path, vision=FakeVision()))
+    total = fields["total"]
+    assert total.status == FieldStatus.NEEDS_REVIEW
+    assert total.final_value is None and total.original_value is None
+    assert total.recovery_history == []
+
+
+def test_vision_failure_still_finishes_with_needs_review(blurred_png):
+    result = process_document(blurred_png, vision=FakeVision(RuntimeError("provider down")))
+    assert by_field(result)["total"].status == FieldStatus.NEEDS_REVIEW
+
+
+def test_blank_page_all_needs_review_no_crash(tmp_path):
+    path = tmp_path / "blank.png"
+    Image.fromarray(np.full((2339, 1654, 3), 255, dtype=np.uint8)).save(path)
+    result = process_document(path, vision=FakeVision())
+    assert [f.field for f in result.fields] == FIELDS
+    assert all(f.status == FieldStatus.NEEDS_REVIEW for f in result.fields)
+    assert all(f.final_value is None and f.original_value is None for f in result.fields)
+
+
+def test_multipage_pdf_warns(clean_png, tmp_path):
+    pdf = tmp_path / "two.pdf"
+    first = Image.open(clean_png).convert("RGB")
+    first.save(pdf, "PDF", resolution=200.0, save_all=True, append_images=[first.copy()])
+    result = process_document(pdf, vision=NullVisionProvider())
+    assert any("Only page 1 of 2" in w for w in result.warnings)
+    assert by_field(result)["total"].status == FieldStatus.VERIFIED
+
+
+def test_rule_results_reflect_final_values(clean_png):
+    result = process_document(clean_png)
+    assert {r.name for r in result.rule_results} == {"totals", "gst_rate", "date", "gstin"}
+    assert all(r.passed for r in result.rule_results)
