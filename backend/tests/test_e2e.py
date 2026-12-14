@@ -76,7 +76,8 @@ def test_e2e_blurred_total_without_a_key_needs_review(no_key_client, fixtures):
     body = post(no_key_client, fixtures["blurred"]).json()
     total = field(body, "total")
     assert total["status"] == "needs_review" and total["final_value"] is None
-    assert field(body, "subtotal")["status"] == "verified"
+    assert field(body, "subtotal")["status"] == "needs_review"  # no verified total to confirm it
+    assert field(body, "subtotal")["original_value"] == "Rs. 21,186.00"
 
 
 def test_e2e_misread_total_is_corrected_and_the_original_is_kept(vision_client, fixtures):

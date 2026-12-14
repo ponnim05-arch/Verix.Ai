@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from app.extract import extract_candidates
-from app.loader import load_pages
+from app.loader import load_first_page
 from app.ocr import Word, ocr_region, ocr_words
 from make_fixtures import LAYOUT, make_invoice
 
@@ -13,7 +13,7 @@ from make_fixtures import LAYOUT, make_invoice
 def clean(tmp_path_factory):
     path = tmp_path_factory.mktemp("fx") / "clean.png"
     truth = make_invoice(path, subtotal=Decimal("21186"), tax=Decimal("3814"))
-    image = load_pages(path)[0]
+    image = load_first_page(path).image
     return image, truth, extract_candidates(ocr_words(image))
 
 

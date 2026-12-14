@@ -80,8 +80,10 @@ def test_blurred_total_without_vision_needs_review(blurred_png):
     assert total.status == FieldStatus.NEEDS_REVIEW
     assert total.final_value is None
     assert [a.method for a in total.recovery_history] == ["ocr", "enhance_reocr", "alt_ocr", "vision_model"]
-    assert fields["subtotal"].status == FieldStatus.VERIFIED  # not dragged down by the bad total
-    assert fields["tax"].status == FieldStatus.VERIFIED
+    # with the total unverifiable, subtotal and tax have no confirming rule: review, value kept
+    for name in ("subtotal", "tax"):
+        assert fields[name].status == FieldStatus.NEEDS_REVIEW
+        assert fields[name].final_value is None and fields[name].original_value
 
 
 def test_default_vision_is_null_and_never_fabricates(blurred_png):
@@ -105,8 +107,9 @@ def test_misread_total_without_vision_keeps_original_for_the_reviewer(tmp_path):
     assert fields["total"].status == FieldStatus.NEEDS_REVIEW
     assert fields["total"].original_value == "Rs. 2,500.00"
     assert fields["total"].final_value is None
-    assert fields["subtotal"].status == FieldStatus.VERIFIED
-    assert fields["tax"].status == FieldStatus.VERIFIED
+    for name in ("subtotal", "tax"):  # nothing confirms them without a verified total
+        assert fields[name].status == FieldStatus.NEEDS_REVIEW
+        assert fields[name].original_value and fields[name].final_value is None
 
 
 def test_arithmetic_alone_never_becomes_final(tmp_path):
@@ -146,3 +149,84 @@ def test_rule_results_reflect_final_values(clean_png):
     result = process_document(clean_png)
     assert {r.name for r in result.rule_results} == {"totals", "gst_rate", "date", "gstin"}
     assert all(r.passed for r in result.rule_results)
+
+
+# --- final review fixes: nothing with a cross-check rule may turn green without that check ---
+
+from app import pipeline as pipeline_module  # noqa: E402
+from app.extract import Candidate  # noqa: E402
+
+
+@pytest.fixture
+def blank_png(tmp_path):
+    path = tmp_path / "blank.png"
+    Image.fromarray(np.full((2339, 1654, 3), 255, dtype=np.uint8)).save(path)
+    return path
+
+
+def _read(monkeypatch, **fields):
+    """Pretend OCR read exactly these fields at high confidence from a blank page."""
+    candidates = {
+        name: Candidate(name, text, 0.97, [100, 100 + 120 * i, 600, 160 + 120 * i])
+        for i, (name, text) in enumerate(fields.items())
+    }
+    monkeypatch.setattr(pipeline_module, "extract_candidates", lambda words: candidates)
+
+
+def test_only_a_total_is_never_verified_without_a_check(blank_png, monkeypatch):
+    _read(monkeypatch, total="Rs. 25,000.00")
+    total = by_field(process_document(blank_png))["total"]
+    assert total.status == FieldStatus.NEEDS_REVIEW
+    assert total.final_value is None
+    assert total.original_value == "Rs. 25,000.00"
+
+
+def test_unparseable_amounts_are_never_verified(blank_png, monkeypatch):
+    _read(monkeypatch, tax="Rs. 3,8l4.00", total="Rs. 25,OOO")
+    fields = by_field(process_document(blank_png))
+    for name in ("tax", "total"):
+        assert fields[name].status == FieldStatus.NEEDS_REVIEW, name
+        assert fields[name].final_value is None
+
+
+def test_misplaced_comma_never_produces_a_green_amount(blank_png, monkeypatch):
+    _read(monkeypatch, subtotal="Rs. 21,186,00", tax="Rs. 3,814.00", total="Rs. 25,000.00")
+    fields = by_field(process_document(blank_png))
+    assert fields["subtotal"].status == FieldStatus.NEEDS_REVIEW
+    assert fields["subtotal"].original_value == "Rs. 21,186,00"
+    assert all(f.final_value is None for f in fields.values() if f.field in ("subtotal", "tax", "total"))
+
+
+def test_gst_rate_alone_never_verifies_subtotal_and_tax(blank_png, monkeypatch):
+    _read(monkeypatch, subtotal="Rs. 21,186.00", tax="Rs. 3,814.00")  # a plausible 18%, no total
+    fields = by_field(process_document(blank_png))
+    assert fields["subtotal"].status == FieldStatus.NEEDS_REVIEW
+    assert fields["tax"].status == FieldStatus.NEEDS_REVIEW
+
+
+def test_fields_without_any_rule_may_still_be_verified_by_confidence(blank_png, monkeypatch):
+    _read(monkeypatch, invoice_number="INV-2025-0042", customer_name="Acme Traders")
+    fields = by_field(process_document(blank_png))
+    assert fields["invoice_number"].status == FieldStatus.VERIFIED
+    assert fields["customer_name"].status == FieldStatus.VERIFIED
+
+
+def test_ocr_crash_is_reported_not_silent(blank_png, monkeypatch):
+    def boom(image):
+        raise RuntimeError("tesseract exploded")
+
+    monkeypatch.setattr(pipeline_module, "ocr_words", boom)
+    result = process_document(blank_png)
+    assert all(f.status == FieldStatus.NEEDS_REVIEW for f in result.fields)
+    assert any("OCR failed" in w and "tesseract exploded" in w for w in result.warnings)
+
+
+def test_missing_tesseract_is_an_error_not_seven_empty_fields(blank_png, monkeypatch):
+    import pytesseract
+
+    def missing(image):
+        raise pytesseract.TesseractNotFoundError()
+
+    monkeypatch.setattr(pipeline_module, "ocr_words", missing)
+    with pytest.raises(pipeline_module.OcrUnavailable):
+        process_document(blank_png)

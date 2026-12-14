@@ -9,8 +9,8 @@ from fastapi import FastAPI, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
 from app.db import DocumentSummary, Store
-from app.loader import SUPPORTED_SUFFIXES, UnsupportedDocument, load_pages
-from app.pipeline import process_document
+from app.loader import SUPPORTED_SUFFIXES, UnsupportedDocument, load_first_page
+from app.pipeline import OcrUnavailable, process_document
 from app.recovery import VisionProvider
 from app.schema import DocumentResult
 from app.vision import make_provider
@@ -39,10 +39,13 @@ def create_app(data_dir: Path | None = None, vision: VisionProvider | None = Non
         temp = uploads / f"{uuid.uuid4().hex}{suffix}"
         temp.write_bytes(data)
         try:
-            page = load_pages(temp)[0]
-            result = process_document(temp, vision=provider)
+            loaded = load_first_page(temp)
+            page = loaded.image
+            result = process_document(temp, vision=provider, loaded=loaded)
         except UnsupportedDocument as exc:
             raise HTTPException(422, f"Cannot read this document: {exc}") from exc
+        except OcrUnavailable as exc:
+            raise HTTPException(503, f"Text recognition is unavailable on the server: {exc}") from exc
         finally:
             temp.unlink(missing_ok=True)
         result.filename = original

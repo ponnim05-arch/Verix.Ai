@@ -33,6 +33,15 @@ def test_gst_rate_rejects_unusual_rate():
     assert check_gst_rate(Decimal("21186"), Decimal("2000")).passed is False
 
 
+def test_gst_rate_does_not_treat_a_tiny_tax_as_the_zero_slab():
+    assert check_gst_rate(Decimal("21186"), Decimal("50")).passed is False  # 0.24%
+    assert check_gst_rate(Decimal("2118600"), Decimal("3814")).passed is False  # 0.18%
+
+
+def test_gst_rate_accepts_exactly_zero_tax():
+    assert check_gst_rate(Decimal("21186"), Decimal("0")).passed is True
+
+
 def test_date_rejects_impossible_day():
     assert check_date("31/02/2025", TODAY).passed is False
 

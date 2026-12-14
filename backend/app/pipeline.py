@@ -1,7 +1,8 @@
 """Pipeline: load -> OCR -> extract -> validate -> recover -> verified result.
 
-A field is VERIFIED only when a cross-check rule passes on it (or, if no rule can apply and it
-never conflicted, its OCR confidence is high). A recovered value must come from a re-read of the
+A field is VERIFIED only when a confirming rule passes on it. Only fields that have no rule at
+all (invoice number, customer name) fall back to high OCR confidence and no conflict; a field
+with a rule whose inputs are missing goes to human review. A recovered value must come from a re-read of the
 source region AND pass the rules. A value is never derived from arithmetic alone.
 """
 
@@ -10,10 +11,11 @@ from datetime import date
 from pathlib import Path
 
 import numpy as np
+import pytesseract
 
 from app.confidence import ACCEPT_THRESHOLD, decide, score_field
 from app.extract import Candidate, extract_candidates
-from app.loader import load_pages
+from app.loader import LoadedPage, load_first_page
 from app.money import parse_amount
 from app.ocr import Word, ocr_words
 from app.recovery import NullVisionProvider, RecoveryBudget, VisionProvider, recover_field
@@ -28,6 +30,11 @@ RULE_INPUTS: dict[str, tuple[str, ...]] = {
     "date": ("date",),
     "gstin": ("gstin",),
 }
+
+# gst_rate is a plausibility check: it can fail a field and hint at which reading is the suspect,
+# but its tolerance lets a wrong low digit pass, so it never verifies a field or accepts a re-read.
+CONFIRMING_RULES = ("totals", "date", "gstin")
+RULE_FIELDS = {f for inputs in RULE_INPUTS.values() for f in inputs}
 
 Texts = dict[str, str | None]
 
@@ -62,11 +69,21 @@ def _applicable(field: str, texts: Texts, today: date) -> list[RuleResult]:
     ]
 
 
+def _confirmed(rules: list[RuleResult]) -> bool:
+    """True when every applicable rule passed and at least one of them is a confirming rule."""
+    return (
+        bool(rules)
+        and all(r.passed for r in rules)
+        and any(r.name in CONFIRMING_RULES for r in rules)
+    )
+
+
 def _checkable(field: str, texts: Texts) -> bool:
-    """Could a re-read of `field` be checked by some rule (all other inputs present)?"""
+    """Could a re-read of `field` be confirmed by a rule (all other inputs present)?"""
     return any(
         field in inputs and all(_present(f, texts) for f in inputs if f != field)
-        for inputs in RULE_INPUTS.values()
+        for name, inputs in RULE_INPUTS.items()
+        if name in CONFIRMING_RULES
     )
 
 
@@ -76,10 +93,17 @@ def _history(cand: Candidate, attempts: list[Attempt]) -> list[Attempt]:
     return [first] + [a.model_copy(update={"attempt": a.attempt + 1}) for a in attempts]
 
 
-def _safe_ocr(image: np.ndarray) -> list[Word]:
+class OcrUnavailable(Exception):
+    """Tesseract is not installed or not runnable: nothing can be read, so say so."""
+
+
+def _safe_ocr(image: np.ndarray, warnings: list[str]) -> list[Word]:
     try:
         return ocr_words(image)
-    except Exception:  # an unreadable page must not crash the pipeline
+    except pytesseract.TesseractNotFoundError as exc:
+        raise OcrUnavailable("Tesseract OCR is not installed or not on the PATH") from exc
+    except Exception as exc:  # an unreadable page must not crash the pipeline, but must be said
+        warnings.append(f"OCR failed on page 1: {exc}")
         return []
 
 
@@ -89,15 +113,16 @@ def process_document(
     vision: VisionProvider | None = None,
     budget: RecoveryBudget = RecoveryBudget(),
     today: date | None = None,
+    loaded: LoadedPage | None = None,
 ) -> DocumentResult:
     vision = vision or NullVisionProvider()
     today = today or date.today()
     path = Path(path)
-    pages = load_pages(path)
-    image = pages[0]
-    warnings = [f"Only page 1 of {len(pages)} processed"] if len(pages) > 1 else []
+    loaded = loaded or load_first_page(path)
+    image = loaded.image
+    warnings = [f"Only page 1 of {loaded.page_count} processed"] if loaded.page_count > 1 else []
 
-    candidates = extract_candidates(_safe_ocr(image))
+    candidates = extract_candidates(_safe_ocr(image, warnings))
     texts: Texts = {f: (candidates[f].text or None) if f in candidates else None for f in FIELDS}
     records: dict[str, FieldRecord] = {}
     conflicted: set[str] = set()
@@ -128,7 +153,7 @@ def process_document(
                 continue
             if all(r.passed for r in rules):
                 score = score_field(candidates[field].conf, True, 1, 1)
-                if decide(score) == "accept":
+                if _confirmed(rules) and decide(score) == "accept":
                     verified_by_rules(field, rules)
                     pending.remove(field)
             else:
@@ -140,7 +165,8 @@ def process_document(
         if not eligible:
             for field in pending:
                 cand = candidates[field]
-                if field not in conflicted and cand.text and cand.conf >= ACCEPT_THRESHOLD:
+                weak_ok = field not in RULE_FIELDS  # a field with a rule needs that rule to pass
+                if weak_ok and field not in conflicted and cand.text and cand.conf >= ACCEPT_THRESHOLD:
                     records[field] = FieldRecord(
                         field=field, original_value=cand.text, final_value=cand.text,
                         status=FieldStatus.VERIFIED, source=source(field),
@@ -168,7 +194,7 @@ def process_document(
         def accept(text: str, field: str = suspect) -> str | None:
             trial = {**texts, field: text}
             rules = _applicable(field, trial, today)
-            if rules and all(r.passed for r in rules):
+            if _confirmed(rules):
                 return "; ".join(r.detail for r in rules)
             return None
 

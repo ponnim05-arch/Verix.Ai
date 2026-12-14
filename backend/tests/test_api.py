@@ -71,7 +71,7 @@ def test_list_counts_statuses(client, clean_bytes, blurred_bytes):
     summaries = {s["filename"]: s for s in client.get("/api/documents").json()}
     clean, blurred = summaries["clean.png"], summaries["blurred.png"]
     assert clean["needs_review"] == 0 and clean["verified"] + clean["recovered"] == 7
-    assert blurred["needs_review"] == 1
+    assert blurred["needs_review"] == 3  # total unreadable; subtotal and tax lose their only check
 
 
 def test_image_endpoint_returns_png(client, clean_bytes):
@@ -102,3 +102,42 @@ def test_create_app_builds_its_vision_provider_from_the_environment(monkeypatch,
     client = TestClient(create_app(data_dir=tmp_path / "d"))
     fields = {f["field"]: f for f in upload(client, "b.png", blurred_bytes).json()["fields"]}
     assert fields["total"]["status"] == "recovered_verified"
+
+
+def test_missing_tesseract_returns_503_and_stores_nothing(client, clean_bytes, monkeypatch):
+    import pytesseract
+
+    from app import pipeline
+
+    def missing(image):
+        raise pytesseract.TesseractNotFoundError()
+
+    monkeypatch.setattr(pipeline, "ocr_words", missing)
+    response = upload(client, "invoice.png", clean_bytes)
+    assert response.status_code == 503
+    assert "Tesseract" in response.json()["detail"]
+    assert client.get("/api/documents").json() == []
+
+
+def test_upload_decodes_the_document_only_once(client, clean_bytes, monkeypatch):
+    from app import loader, main, pipeline
+
+    calls = []
+
+    def counting(path):
+        calls.append(path)
+        return loader.load_first_page(path)
+
+    monkeypatch.setattr(main, "load_first_page", counting)
+    monkeypatch.setattr(pipeline, "load_first_page", counting)
+    assert upload(client, "invoice.png", clean_bytes).status_code == 201
+    assert len(calls) == 1
+
+
+def test_oversized_page_is_a_422_not_a_crash(client, clean_bytes, monkeypatch):
+    from app import loader
+
+    monkeypatch.setattr(loader, "MAX_PIXELS", 1_000_000)
+    response = upload(client, "invoice.png", clean_bytes)
+    assert response.status_code == 422
+    assert "too large" in response.json()["detail"]

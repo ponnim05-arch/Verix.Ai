@@ -6,14 +6,15 @@ Each field ends in exactly one status:
 
 | Status | Meaning |
 |---|---|
-| **Verified** | Passed a cross-check (for example subtotal + GST = total) |
+| **Verified** | Confirmed by a cross-check (for example subtotal + GST = total). Invoice number and customer name have no cross-check, so they are verified on high OCR confidence alone. Date and GSTIN checks only test the format |
 | **Recovered** | The first read failed or was doubtful; a re-read was confirmed by the rules |
 | **Needs review** | Could not be verified; the original read is kept for the reviewer and no value is invented |
 
 ## What Phase 1 does
 
 - Upload PDF, JPG, JPEG or PNG (max 15 MB). Page 1 is processed and the result says so for longer PDFs.
-- OCR (Tesseract), field extraction, and rules: totals, GST slab, date, GSTIN format.
+- OCR (Tesseract), field extraction, and rules: totals, GST slab, date, GSTIN format. The GST slab is a plausibility check only: it can flag a field but never verifies one, so an invoice whose total cannot be verified sends subtotal and tax to review too.
+- A missing Tesseract returns HTTP 503; an OCR failure on a page is listed in the result's warnings.
 - Bounded recovery per field: enhanced re-read, enlarged re-read, then an optional vision model.
 - A web UI with the document, the highlighted source region, per-field status, every recovery attempt, and the checks.
 

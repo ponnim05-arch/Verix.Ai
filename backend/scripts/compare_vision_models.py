@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from app.loader import load_pages  # noqa: E402
+from app.loader import load_first_page  # noqa: E402
 from app.money import parse_amount  # noqa: E402
 from app.vision import OpenRouterVisionProvider, classify_reply  # noqa: E402
 from make_fixtures import LAYOUT, make_invoice  # noqa: E402
@@ -53,7 +53,7 @@ def main() -> int:
         for i, (subtotal, tax) in enumerate(AMOUNTS[: args.samples]):
             path = Path(tmp) / f"s{i}.png"
             truth = make_invoice(path, subtotal=Decimal(subtotal), tax=Decimal(tax), blur_total=True)
-            image = load_pages(path)[0]
+            image = load_first_page(path).image
             x0, y0, x1, y1 = LAYOUT["total"]
             crop = image[max(y0 - PAD, 0) : y1 + PAD, max(x0 - PAD, 0) : x1 + PAD]
             samples.append((crop, parse_amount(truth["total"])))

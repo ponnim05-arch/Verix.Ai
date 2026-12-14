@@ -61,7 +61,10 @@ def check_gst_rate(subtotal: Decimal | None, tax: Decimal | None) -> RuleResult:
         )
     rate = tax / subtotal * 100
     nearest = min(_GST_RATES, key=lambda r: abs(rate - r))
-    passed = abs(rate - nearest) <= _GST_TOLERANCE_POINTS
+    if nearest == 0:
+        passed = tax == 0  # a small non-zero tax is a misread, not a 0% invoice
+    else:
+        passed = abs(rate - nearest) <= _GST_TOLERANCE_POINTS
     return RuleResult(
         name="gst_rate",
         passed=passed,

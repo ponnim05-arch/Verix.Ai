@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 import pytest
 
-from app.loader import load_pages
+from app.loader import load_first_page
 from app.money import parse_amount
 from app.ocr import ocr_region
 from app.recovery import (
@@ -34,14 +34,14 @@ class FakeVision:
 def blurred(tmp_path_factory):
     path = tmp_path_factory.mktemp("fx") / "blurred.png"
     make_invoice(path, subtotal=Decimal("21186"), tax=Decimal("3814"), blur_total=True)
-    return load_pages(path)[0]
+    return load_first_page(path).image
 
 
 @pytest.fixture(scope="module")
 def clean(tmp_path_factory):
     path = tmp_path_factory.mktemp("fx") / "clean.png"
     make_invoice(path, subtotal=Decimal("21186"), tax=Decimal("3814"))
-    return load_pages(path)[0]
+    return load_first_page(path).image
 
 
 def accept_25000(text):
