@@ -71,17 +71,22 @@ def main() -> int:
         else:
             provider = OpenRouterVisionProvider(key, model=model, reasoning_effort=effort)
         counts = {"match": 0, "unknown": 0, "wrong": 0}
+        problems: list[str] = []
         elapsed = 0.0
         for crop, expected in samples:
             started = time.monotonic()
-            reply = provider.read_region(crop, "total")
+            reply, problem = provider.read_region_ex(crop, "total")
             elapsed += time.monotonic() - started
             counts[classify_reply(expected, reply)] += 1
+            if problem and problem not in problems:
+                problems.append(problem)
         n = len(samples)
         print(
             f"{model:<34}{counts['match'] / n:>8.0%}{counts['unknown'] / n:>9.0%}"
             f"{counts['wrong'] / n:>8.0%}{elapsed / n:>9.2f}"
         )
+        for problem in problems:  # a provider problem is not the same as "the model cannot read"
+            print(f"  ! {model}: {problem}  (those samples are counted as unknown)")
     return 0
 
 
