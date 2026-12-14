@@ -51,3 +51,8 @@ def test_valid_recovered_roundtrips_json():
     )
     again = FieldRecord.model_validate_json(record.model_dump_json())
     assert again == record
+
+
+def test_attempt_confidence_may_be_unreported():
+    attempt = Attempt(attempt=3, method="vision_model", result="25,000", confidence=None)
+    assert attempt.confidence is None

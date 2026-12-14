@@ -21,7 +21,7 @@ class Attempt(BaseModel):
     attempt: int
     method: Literal["ocr", "enhance_reocr", "alt_ocr", "vision_model"]
     result: str | None
-    confidence: float
+    confidence: float | None  # None = the method reports no confidence (e.g. vision model)
 
 
 class RuleResult(BaseModel):
