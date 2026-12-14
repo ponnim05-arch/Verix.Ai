@@ -1,0 +1,107 @@
+"""Cross-field validation rules. Each returns a RuleResult; missing input never passes."""
+
+import re
+from datetime import date, datetime
+from decimal import Decimal
+
+from app.schema import RuleResult
+
+_GST_RATES = (0, 5, 12, 18, 28)
+_GST_TOLERANCE_POINTS = Decimal("0.5")
+_DATE_FORMATS = ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d")
+_GSTIN = re.compile(r"^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
+
+
+def _missing(name: str, fields: list[str], **inputs: object) -> RuleResult | None:
+    absent = [label for label, value in inputs.items() if value is None]
+    if absent:
+        return RuleResult(
+            name=name,
+            passed=False,
+            detail="missing input: " + ", ".join(absent),
+            fields=fields,
+        )
+    return None
+
+
+def check_totals(
+    subtotal: Decimal | None,
+    tax: Decimal | None,
+    total: Decimal | None,
+    tolerance: Decimal = Decimal("1.00"),
+) -> RuleResult:
+    fields = ["subtotal", "tax", "total"]
+    absent = _missing("totals", fields, subtotal=subtotal, tax=tax, total=total)
+    if absent:
+        return absent
+    expected = subtotal + tax
+    if abs(expected - total) <= tolerance:
+        return RuleResult(
+            name="totals",
+            passed=True,
+            detail=f"subtotal {subtotal} + tax {tax} = {expected} matches total {total}",
+            fields=fields,
+        )
+    return RuleResult(
+        name="totals",
+        passed=False,
+        detail=f"expected total {expected} (subtotal {subtotal} + tax {tax}) but read {total}",
+        fields=fields,
+    )
+
+
+def check_gst_rate(subtotal: Decimal | None, tax: Decimal | None) -> RuleResult:
+    fields = ["subtotal", "tax"]
+    absent = _missing("gst_rate", fields, subtotal=subtotal, tax=tax)
+    if absent:
+        return absent
+    if subtotal == 0:
+        return RuleResult(
+            name="gst_rate", passed=False, detail="subtotal is zero", fields=fields
+        )
+    rate = tax / subtotal * 100
+    nearest = min(_GST_RATES, key=lambda r: abs(rate - r))
+    passed = abs(rate - nearest) <= _GST_TOLERANCE_POINTS
+    return RuleResult(
+        name="gst_rate",
+        passed=passed,
+        detail=f"tax is {rate:.2f}% of subtotal"
+        + (f" (matches {nearest}% slab)" if passed else " (no standard GST slab)"),
+        fields=fields,
+    )
+
+
+def check_date(text: str | None, today: date) -> RuleResult:
+    fields = ["date"]
+    absent = _missing("date", fields, date=text)
+    if absent:
+        return absent
+    for fmt in _DATE_FORMATS:
+        try:
+            parsed = datetime.strptime(text.strip(), fmt).date()
+        except ValueError:
+            continue
+        if parsed > today:
+            return RuleResult(
+                name="date", passed=False, detail=f"{parsed} is in the future", fields=fields
+            )
+        return RuleResult(
+            name="date", passed=True, detail=f"{parsed} is a valid past date", fields=fields
+        )
+    return RuleResult(
+        name="date", passed=False, detail=f"{text!r} is not a valid date", fields=fields
+    )
+
+
+def check_gstin(text: str | None) -> RuleResult:
+    fields = ["gstin"]
+    absent = _missing("gstin", fields, gstin=text)
+    if absent:
+        return absent
+    if _GSTIN.match(text.strip()):
+        return RuleResult(
+            name="gstin", passed=True, detail="matches GSTIN format", fields=fields
+        )
+    return RuleResult(
+        name="gstin", passed=False, detail=f"{text!r} is not a valid GSTIN format", fields=fields
+    )
