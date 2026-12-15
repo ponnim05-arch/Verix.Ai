@@ -8,5 +8,4 @@ pymupdf
 pillow
 numpy
 httpx
-pytest
 cryptography>=42
