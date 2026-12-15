@@ -124,3 +124,35 @@ def test_corrupt_key_file_raises_without_echoing_content(tmp_path):
     with pytest.raises(KeyConfigError) as exc:
         load_vault({}, tmp_path)
     assert "garbage-content-xyz" not in str(exc.value)
+
+
+# --- M4: a startup log line says where the key came from, never the key ---
+
+
+def test_startup_log_says_the_key_came_from_the_environment(tmp_path, caplog):
+    import logging
+
+    key = b64(os.urandom(32))
+    with caplog.at_level(logging.INFO, logger="verix.crypto"):
+        load_vault({"VERIX_ENCRYPTION_KEY": key}, tmp_path)
+    assert "VERIX_ENCRYPTION_KEY" in caplog.text and "environment" in caplog.text
+    assert key not in caplog.text
+
+
+def test_startup_log_warns_about_a_generated_key_file(tmp_path, caplog):
+    import logging
+
+    with caplog.at_level(logging.INFO, logger="verix.crypto"):
+        load_vault({}, tmp_path)
+        load_vault({}, tmp_path)
+    assert "generated" in caplog.text and "key file" in caplog.text
+    assert "ephemeral" in caplog.text and "lost" in caplog.text
+    assert "read from the key file" in caplog.text
+    assert (tmp_path / "verix.key").read_text() not in caplog.text
+
+
+def test_the_dockerfile_trusts_the_platform_proxy():
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "Dockerfile").read_text()
+    assert "VERIX_TRUST_PROXY=1" in text

@@ -54,6 +54,16 @@ _TOKEN = re.compile(r"^[A-Za-z0-9_-]{32,64}$")
 _IMAGE_PATH = re.compile(r"^/api/documents/[^/]+/image$")
 
 
+def _configure_logging() -> None:
+    """Uvicorn only configures its own loggers: give ours a handler so startup notes reach the platform log."""
+    logger = logging.getLogger("verix")
+    if not logger.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+        logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+
+
 def workspace_key(token: str) -> str:
     """The database only ever sees this hash, never the cookie token."""
     return hashlib.sha256(token.encode()).hexdigest()
@@ -65,6 +75,7 @@ def create_app(
     http_client: httpx.Client | None = None,
     store: Store | None = None,
 ) -> FastAPI:
+    _configure_logging()
     data_dir = Path(data_dir or os.environ.get("VERIX_DATA_DIR", "./data"))
     uploads = data_dir / "uploads"
     uploads.mkdir(parents=True, exist_ok=True)

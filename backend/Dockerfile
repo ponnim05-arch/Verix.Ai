@@ -13,6 +13,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
 
 USER verix
-ENV VERIX_DATA_DIR=/data PYTHONUNBUFFERED=1
+# The platform's proxy appends the client address to X-Forwarded-For; the per-IP upload limit relies on it.
+ENV VERIX_DATA_DIR=/data PYTHONUNBUFFERED=1 VERIX_TRUST_PROXY=1
 # The platform sets PORT; the default keeps `docker run -p 8000:8000` working.
 CMD ["sh", "-c", "exec uvicorn app.main:create_app --factory --host 0.0.0.0 --port ${PORT:-8000}"]
