@@ -122,3 +122,40 @@ def test_document_events_default_empty_and_are_closed():
     assert event.kind == "review"
     with pytest.raises(ValidationError):
         Event(at="2026-12-15T10:00:00Z", kind="mystery", message="x")
+
+
+# ----------------------------------------------------------------------------- additive fields
+def test_old_json_without_the_new_fields_still_validates():
+    from app.schema import DocumentResult
+    old = {"id": "a" * 32, "filename": "f.png", "rule_results": [], "fields": [
+        {"field": "total", "original_value": None, "final_value": None, "status": "needs_review"}]}
+    result = DocumentResult.model_validate(old)
+    assert result.validations == [] and result.recovery_events == [] and result.recovery_runs == 0
+    assert result.outcome is None and result.summary is None
+    f = result.fields[0]
+    assert f.confidence is None and f.suggestion is None and f.state is None
+
+
+def test_suggestion_does_not_relax_the_status_rules():
+    import pytest
+    from pydantic import ValidationError
+    from app.schema import FieldRecord, Suggestion
+    s = Suggestion(value="1", method="arithmetic", validation="not_checked", basis="b", at="t")
+    with pytest.raises(ValidationError):  # needs_review still cannot carry a final value
+        FieldRecord(field="total", original_value="1", final_value="1", status="needs_review", suggestion=s)
+    with pytest.raises(ValidationError):  # verified still needs its note
+        FieldRecord(field="total", original_value="1", final_value="1", status="verified", suggestion=s)
+
+
+def test_new_models_stay_closed_and_bounded():
+    import pytest
+    from pydantic import ValidationError
+    from app.schema import Confidence, Review, Suggestion
+    with pytest.raises(ValidationError):
+        Confidence(score=1.5, level="high", signals=[], method="m")
+    with pytest.raises(ValidationError):
+        Suggestion(value="", method="reread", validation="passed", basis="b", at="t")
+    with pytest.raises(ValidationError):
+        Review(decision="confirmed", value="v", at="t", surprise=1)
+    r = Review(decision="accepted_suggestion", value="v", at="t", previous_value="p")
+    assert r.validation == "not_checked"

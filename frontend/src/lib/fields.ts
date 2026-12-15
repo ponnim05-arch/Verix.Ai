@@ -18,6 +18,9 @@ export const METHOD_LABELS: Record<Attempt['method'], string> = {
   enhance_reocr: 'Enhanced re-read',
   alt_ocr: 'Enlarged re-read',
   vision_model: 'Vision model',
+  preprocess_contrast: 'Contrast boost',
+  preprocess_deskew: 'Deskew',
+  preprocess_binarize: 'Black-and-white re-read',
 }
 
 export interface Counts {

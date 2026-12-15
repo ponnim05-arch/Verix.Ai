@@ -359,3 +359,49 @@ def test_a_6300_square_upload_is_a_422_with_a_fixed_message(client, tmp_path):
     response = upload(client, "blank.png", path.read_bytes())
     assert response.status_code == 422
     assert "too large" in response.json()["detail"]
+
+
+def test_upload_returns_confidence_state_validations_and_summary(client, clean_bytes):
+    body = upload(client, "invoice.png", clean_bytes).json()
+    assert body["outcome"] in ("verified", "recovered")
+    assert body["summary"]["fields"] == 7 and body["summary"]["validations_failed"] == 0
+    assert [v["rule"] for v in body["validations"]] == [
+        "totals", "gst_rate", "date", "gstin", "required", "invoice_number"]
+    total = next(f for f in body["fields"] if f["field"] == "total")
+    assert total["state"] == "verified"
+    assert total["confidence"]["estimated"] is True and total["confidence"]["signals"]
+    assert body["recovery_events"] == [] and body["recovery_runs"] == 0
+
+
+def test_get_completes_an_old_stored_row_without_writing(client, sqlite_backend):
+    from app.main import workspace_key
+    from test_store import OLD_ROW
+    client.get("/api/health")  # mints the workspace cookie
+    ws = workspace_key(client.cookies.get("verix_ws"))
+    sqlite_backend.insert_document(ws, {"id": OLD_ROW["id"], "filename": "old.png", "result": OLD_ROW,
+                                        "image": b"p", "verified": 1, "recovered": 0, "needs_review": 1})
+    before = sqlite_backend.get_document(ws, OLD_ROW["id"])
+    for path in (f"/api/documents/{OLD_ROW['id']}", f"/api/documents/{OLD_ROW['id']}/export?format=json"):
+        body = client.get(path).json()
+        assert body["summary"]["fields"] == 2 and body["fields"][0]["state"] == "verified"
+        assert body["outcome"] == "needs_review"
+    assert client.get("/api/export?format=json").json()[0]["summary"]["fields"] == 2
+    assert sqlite_backend.get_document(ws, OLD_ROW["id"]) == before
+
+
+def test_review_response_is_derived_and_keeps_the_field_unverified(client, sqlite_backend):
+    from app.main import workspace_key
+    from test_store import OLD_ROW
+    client.get("/api/health")
+    ws = workspace_key(client.cookies.get("verix_ws"))
+    row = {**OLD_ROW, "id": "d" * 32}
+    row["fields"] = [row["fields"][0], {**row["fields"][1], "review": None, "original_value": "5"}]
+    sqlite_backend.insert_document(ws, {"id": row["id"], "filename": "o.png", "result": row,
+                                        "image": b"p", "verified": 1, "recovered": 0, "needs_review": 1})
+    response = client.put(f"/api/documents/{row['id']}/fields/tax/review",
+                          json={"decision": "confirmed", "value": "5"})
+    body = response.json()
+    tax = next(f for f in body["fields"] if f["field"] == "tax")
+    assert tax["status"] == "needs_review" and tax["final_value"] is None
+    assert tax["state"] == "human_reviewed"
+    assert body["summary"]["human_reviewed"] == 1

@@ -246,3 +246,100 @@ def test_a_non_ascii_gstin_from_vision_leaves_the_field_needs_review(tmp_path):
     gstin = next(f for f in result.fields if f.field == "gstin")
     assert gstin.status.value == "needs_review"
     assert gstin.final_value is None
+
+
+# ----------------------------------------------------------------------------- field confidence
+from datetime import date as _date
+
+from app.confidence import level_for, score_signals
+from app.pipeline import field_confidence
+from app.schema import Attempt, FieldRecord
+
+
+def _sig(conf, name):
+    return next((s for s in conf.signals if s.name == name), None)
+
+
+def test_every_read_field_has_a_reasoned_estimated_confidence(clean_png):
+    result = process_document(clean_png, today=_date(2026, 1, 1))
+    for record in result.fields:
+        c = record.confidence
+        assert c is not None, record.field
+        assert c.estimated is True and c.method
+        assert c.signals and _sig(c, "ocr") is not None
+        assert 0.0 <= c.score <= 1.0
+        assert c.level == level_for(c.score)
+        if len(record.recovery_history) <= 1:
+            assert _sig(c, "agreement") is None  # one reading is not agreement
+    totals = by_field(result)["total"]
+    assert _sig(totals.confidence, "rules").value == 1.0
+
+
+def test_a_missing_field_has_no_fabricated_confidence(tmp_path):
+    path = tmp_path / "m.png"
+    make_invoice(path, subtotal=S, tax=T, omit_total=True)
+    result = process_document(path)
+    total = by_field(result)["total"]
+    assert total.status == FieldStatus.NEEDS_REVIEW and total.original_value is None
+    assert total.confidence is None
+    assert by_field(result)["date"].confidence is not None
+
+
+def _rec(**kw):
+    base = dict(field="total", original_value="Rs. 100.00", final_value=None,
+                status=FieldStatus.NEEDS_REVIEW)
+    base.update(kw)
+    return FieldRecord(**base)
+
+
+def test_confidence_follows_the_ocr_signal_not_a_constant():
+    texts = {"total": "Rs. 100.00"}
+    low = field_confidence(_rec(), 0.30, texts, _date(2026, 1, 1))
+    high = field_confidence(_rec(), 0.95, texts, _date(2026, 1, 1))
+    assert high.score > low.score
+    assert low.level == "low" and high.level != "high"  # no rule confirmed it: never "high"
+    assert _sig(low, "rules").value == 0.0 and "could not be evaluated" in _sig(low, "rules").note
+
+
+def test_a_field_no_rule_covers_has_no_rules_signal():
+    c = field_confidence(_rec(field="customer_name", original_value="Acme"), 0.95, {}, _date(2026, 1, 1))
+    assert _sig(c, "rules") is None and c.level == "high"
+
+
+def test_failed_rule_lowers_confidence_and_passed_rule_raises_it():
+    base = {"subtotal": "Rs. 100.00", "tax": "Rs. 18.00"}
+    ok = field_confidence(_rec(), 0.9, {**base, "total": "Rs. 118.00"}, _date(2026, 1, 1))
+    bad = field_confidence(_rec(), 0.9, {**base, "total": "Rs. 999.00"}, _date(2026, 1, 1))
+    assert _sig(ok, "rules").value == 1.0 and _sig(bad, "rules").value == 0.0
+    assert ok.score > bad.score
+
+
+def test_agreement_only_with_more_than_one_reading():
+    history = [
+        Attempt(attempt=1, method="ocr", result="Rs. 100.00", confidence=0.4),
+        Attempt(attempt=2, method="enhance_reocr", result="Rs. 100.00", confidence=0.7),
+        Attempt(attempt=3, method="alt_ocr", result="Rs. 1O0.00", confidence=0.5),
+    ]
+    c = field_confidence(_rec(recovery_history=history), 0.4, {"total": "Rs. 100.00"}, _date(2026, 1, 1))
+    assert _sig(c, "agreement").value == pytest.approx(2 / 3)
+    # the OCR signal is the best-matching latest attempt for the reading, not the first read
+    assert _sig(c, "ocr").value == pytest.approx(0.7)
+
+
+def test_vision_reading_has_no_ocr_confidence_and_is_not_scored_high():
+    history = [
+        Attempt(attempt=1, method="ocr", result="Rs. 1?0.00", confidence=0.4),
+        Attempt(attempt=2, method="vision_model", result="Rs. 118.00", confidence=None),
+    ]
+    rec = _rec(original_value="Rs. 1?0.00", final_value="Rs. 118.00", recovery_history=history,
+               status=FieldStatus.RECOVERED_VERIFIED, verification="totals ok")
+    texts = {"subtotal": "Rs. 100.00", "tax": "Rs. 18.00", "total": "Rs. 118.00"}
+    c = field_confidence(rec, 0.4, texts, _date(2026, 1, 1))
+    assert _sig(c, "ocr").value is None and "vision" in _sig(c, "ocr").note
+    assert c.level != "high"
+
+
+def test_score_signals_renormalises_over_existing_signals():
+    assert score_signals(0.9, None, None) == pytest.approx(0.9)
+    assert score_signals(1.0, 1.0, 1.0) == pytest.approx(1.0)
+    assert score_signals(None, 1.0, None) == pytest.approx(0.3 / 0.8)

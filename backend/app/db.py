@@ -10,6 +10,7 @@ from typing import Protocol
 
 from pydantic import BaseModel
 
+from app.derived import ensure_derived
 from app.schema import DocumentResult, FieldStatus
 
 _ID = re.compile(r"^[0-9a-f]{32}$")
@@ -64,6 +65,7 @@ class Store:
         self.backend = backend
 
     def save(self, workspace: str, result: DocumentResult, page_png: bytes) -> None:
+        result = ensure_derived(result)
         verified, recovered, needs_review = _counts(result)
         self.backend.insert_document(
             workspace,
@@ -82,7 +84,8 @@ class Store:
         if not _ID.fullmatch(doc_id):
             return None
         data = self.backend.get_document(workspace, doc_id)
-        return DocumentResult.model_validate(data) if data is not None else None
+        # Older rows lack the derived fields: complete them in memory. A read never writes.
+        return ensure_derived(DocumentResult.model_validate(data)) if data is not None else None
 
     def image_bytes(self, workspace: str, doc_id: str) -> bytes | None:
         if not _ID.fullmatch(doc_id):
@@ -95,6 +98,7 @@ class Store:
     def update(self, workspace: str, result: DocumentResult) -> bool:
         if not _ID.fullmatch(result.id):
             return False
+        result = ensure_derived(result)
         verified, recovered, needs_review = _counts(result)
         return self.backend.update_result(
             workspace, result.id, result.model_dump(mode="json"), verified, recovered, needs_review
@@ -113,7 +117,7 @@ class Store:
         changed: list[DocumentResult] = []
 
         def transform(data: dict) -> tuple[dict, int, int, int]:
-            result = change(DocumentResult.model_validate(data))
+            result = ensure_derived(change(ensure_derived(DocumentResult.model_validate(data))))
             changed.append(result)
             return (result.model_dump(mode="json"), *_counts(result))
 

@@ -13,23 +13,19 @@ from pathlib import Path
 import numpy as np
 import pytesseract
 
-from app.confidence import ACCEPT_THRESHOLD, decide, score_field
+from app.config import FIELDS
+from app.confidence import ACCEPT_THRESHOLD, decide, level_for, score_field, score_signals
+from app.derived import ensure_derived
 from app.extract import Candidate, extract_candidates
 from app.loader import LoadedPage, load_first_page
-from app.money import parse_amount
 from app.ocr import Word, ocr_words
 from app.recovery import NullVisionProvider, RecoveryBudget, VisionProvider, recover_field
-from app.rules import check_date, check_gst_rate, check_gstin, check_totals
-from app.schema import Attempt, DocumentResult, FieldRecord, FieldStatus, RuleResult, Source
+from app.rules import RULE_INPUTS, present, run_rule
+from app.schema import (
+    Attempt, Confidence, DocumentResult, FieldRecord, FieldStatus, RuleResult, Signal, Source,
+)
 
-FIELDS = ["invoice_number", "date", "customer_name", "subtotal", "tax", "total", "gstin"]
-AMOUNT_FIELDS = {"subtotal", "tax", "total"}
-RULE_INPUTS: dict[str, tuple[str, ...]] = {
-    "totals": ("subtotal", "tax", "total"),
-    "gst_rate": ("subtotal", "tax"),
-    "date": ("date",),
-    "gstin": ("gstin",),
-}
+# FIELDS lives in app.config; RULE_INPUTS, present and run_rule live in app.rules.
 
 # gst_rate is a plausibility check: it can fail a field and hint at which reading is the suspect,
 # but its tolerance lets a wrong low digit pass, so it never verifies a field or accepts a re-read.
@@ -39,25 +35,8 @@ RULE_FIELDS = {f for inputs in RULE_INPUTS.values() for f in inputs}
 Texts = dict[str, str | None]
 
 
-def _present(field: str, texts: Texts) -> bool:
-    value = texts.get(field)
-    if field in AMOUNT_FIELDS:
-        return bool(value) and parse_amount(value) is not None
-    return bool(value)
-
-
-def _run_rule(name: str, texts: Texts, today: date) -> RuleResult:
-    def amount(field: str):
-        value = texts.get(field)
-        return parse_amount(value) if value else None
-
-    if name == "totals":
-        return check_totals(amount("subtotal"), amount("tax"), amount("total"))
-    if name == "gst_rate":
-        return check_gst_rate(amount("subtotal"), amount("tax"))
-    if name == "date":
-        return check_date(texts.get("date") or None, today)
-    return check_gstin(texts.get("gstin") or None)
+_present = present
+_run_rule = run_rule
 
 
 def _applicable(field: str, texts: Texts, today: date) -> list[RuleResult]:
@@ -91,6 +70,81 @@ def _history(cand: Candidate, attempts: list[Attempt]) -> list[Attempt]:
     """The original read is attempt 1, so the log shows why recovery started."""
     first = Attempt(attempt=1, method="ocr", result=cand.text or None, confidence=cand.conf)
     return [first] + [a.model_copy(update={"attempt": a.attempt + 1}) for a in attempts]
+
+
+def _norm(text: str | None) -> str | None:
+    return text.replace(" ", "") if text is not None else None
+
+
+def field_confidence(
+    record: FieldRecord, candidate_conf: float | None, read_texts: Texts, today: date
+) -> Confidence | None:
+    """An estimated confidence in the machine's reading of one field, from real signals only.
+
+    The reading is the final value, else the original reading. With no reading there is no signal at
+    all, so the result is None (a missing field never gets a made-up score). Signals:
+
+    - `ocr`: the OCR word confidence (0..1) of the attempt that produced the reading: the latest
+      attempt in `recovery_history` whose result equals the reading, else (no history) the extractor's
+      `candidate_conf`. A reading with no OCR confidence (a vision-model reading) gets value None.
+    - `rules`: only when a confirming rule (totals, date, gstin) covers the field: 1.0 if every such
+      rule passed on the readings, 0.0 if any failed or could not be evaluated (a missing input never
+      confirms). Absent for a field no confirming rule covers (invoice number, customer name).
+      gst_rate is a hint and never counts.
+    - `agreement`: only when `recovery_history` holds more than one reading: the share of readings
+      (spaces ignored) equal to the final reading. Absent for a single reading.
+
+    The score is `confidence.score_signals` (0.5 ocr + 0.3 rules + 0.2 agreement, renormalised over
+    the signals that exist). It is always `estimated`: a rough indicator, never a probability.
+    """
+    reading = record.final_value if record.final_value is not None else record.original_value
+    if reading is None:
+        return None
+    target = _norm(reading)
+
+    ocr_value: float | None = None
+    if record.recovery_history:
+        for attempt in reversed(record.recovery_history):
+            if _norm(attempt.result) == target and attempt.confidence is not None:
+                ocr_value = attempt.confidence
+                break
+    else:
+        ocr_value = candidate_conf
+    if ocr_value is not None:
+        ocr_note = f"OCR word confidence {ocr_value:.2f} of the {'final' if record.final_value else 'unverified'} reading"
+    else:
+        ocr_note = "no OCR confidence exists for this reading (vision model or unmatched); the OCR term counts as 0"
+    signals = [Signal(name="ocr", value=ocr_value, note=ocr_note)]
+
+    rules_value: float | None = None
+    covering = [name for name in CONFIRMING_RULES if record.field in RULE_INPUTS[name]]
+    if covering:
+        notes, ok = [], True
+        for name in covering:
+            if all(_present(f, read_texts) for f in RULE_INPUTS[name]):
+                outcome = run_rule(name, read_texts, today)
+                notes.append(f"{name} {'passed' if outcome.passed else 'failed'}")
+                ok = ok and outcome.passed
+            else:  # a rule that cannot be evaluated has not confirmed anything
+                notes.append(f"{name} could not be evaluated (an input is missing)")
+                ok = False
+        rules_value = 1.0 if ok else 0.0
+        signals.append(Signal(name="rules", value=rules_value, note="; ".join(notes)))
+
+    agreement_value: float | None = None
+    readings = [_norm(a.result) for a in record.recovery_history if a.result]
+    if len(readings) > 1:
+        agreement_value = readings.count(target) / len(readings)
+        signals.append(Signal(
+            name="agreement", value=agreement_value,
+            note=f"{readings.count(target)} of {len(readings)} independent readings equal this value",
+        ))
+
+    score = score_signals(ocr_value, rules_value, agreement_value)
+    return Confidence(
+        score=round(score, 4), level=level_for(score), signals=signals, estimated=True,
+        method="weighted mean of the available signals: 0.5 ocr + 0.3 rules + 0.2 agreement (estimate)",
+    )
 
 
 class OcrUnavailable(Exception):
@@ -218,11 +272,23 @@ def process_document(
         pending.remove(suspect)
 
     ordered = [records[f] for f in FIELDS]
+    read_texts: Texts = {
+        r.field: r.final_value if r.final_value is not None else r.original_value for r in ordered
+    }
+    ordered = [
+        r.model_copy(update={
+            "confidence": field_confidence(
+                r, candidates[r.field].conf if r.field in candidates else None, read_texts, today
+            )
+        })
+        for r in ordered
+    ]
     final_texts: Texts = {r.field: r.final_value for r in ordered}
-    return DocumentResult(
+    result = DocumentResult(
         id=uuid.uuid4().hex,
         filename=path.name,
         fields=ordered,
         rule_results=[_run_rule(name, final_texts, today) for name in RULE_INPUTS],
         warnings=warnings,
     )
+    return ensure_derived(result, today)

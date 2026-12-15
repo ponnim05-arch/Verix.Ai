@@ -4,8 +4,17 @@ import re
 from datetime import date, datetime
 from decimal import Decimal
 
+from app.money import parse_amount
 from app.schema import RuleResult
 
+# Which fields feed each cross-field rule.
+RULE_INPUTS: dict[str, tuple[str, ...]] = {
+    "totals": ("subtotal", "tax", "total"),
+    "gst_rate": ("subtotal", "tax"),
+    "date": ("date",),
+    "gstin": ("gstin",),
+}
+AMOUNT_FIELDS = {"subtotal", "tax", "total"}
 _GST_RATES = (0, 5, 12, 18, 28)
 _GST_TOLERANCE_POINTS = Decimal("0.5")
 _DATE_FORMATS = ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d")
@@ -131,3 +140,27 @@ def check_gstin(text: str | None) -> RuleResult:
     return RuleResult(
         name="gstin", passed=False, detail=f"{text!r} is not a valid GSTIN format", fields=fields
     )
+
+
+def present(field: str, texts: dict[str, str | None]) -> bool:
+    """A usable reading exists: non-empty text, and for an amount, text that parses as an amount."""
+    value = texts.get(field)
+    if field in AMOUNT_FIELDS:
+        return bool(value) and parse_amount(value) is not None
+    return bool(value)
+
+
+def run_rule(name: str, texts: dict[str, str | None], today: date) -> RuleResult:
+    """Evaluate the named rule on field texts (amounts are parsed here). One implementation for everyone."""
+
+    def amount(field: str) -> Decimal | None:
+        value = texts.get(field)
+        return parse_amount(value) if value else None
+
+    if name == "totals":
+        return check_totals(amount("subtotal"), amount("tax"), amount("total"))
+    if name == "gst_rate":
+        return check_gst_rate(amount("subtotal"), amount("tax"))
+    if name == "date":
+        return check_date(texts.get("date") or None, today)
+    return check_gstin(texts.get("gstin") or None)

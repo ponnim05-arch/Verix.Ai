@@ -23,9 +23,20 @@ class Source(_Model):
     bbox: Annotated[list[int], Field(min_length=4, max_length=4)]  # x0, y0, x1, y1
 
 
+AttemptMethod = Literal[
+    "ocr", "enhance_reocr", "alt_ocr", "vision_model",
+    "preprocess_contrast", "preprocess_deskew", "preprocess_binarize",
+]
+ValidationState = Literal["passed", "failed", "not_checked"]
+FieldState = Literal[
+    "verified", "recovered", "pending_verification", "needs_review",
+    "human_reviewed", "rejected", "not_processed",
+]
+
+
 class Attempt(_Model):
     attempt: int
-    method: Literal["ocr", "enhance_reocr", "alt_ocr", "vision_model"]
+    method: AttemptMethod
     result: str | None
     confidence: float | None  # None = the method reports no confidence (e.g. vision model)
 
@@ -43,10 +54,91 @@ class Review(_Model):
     It never changes the field's status or final_value: the field stays needs_review.
     """
 
-    decision: Literal["confirmed", "corrected"]
+    decision: Literal["confirmed", "corrected", "accepted_suggestion", "rejected"]
     value: Annotated[str, Field(min_length=1, max_length=200)]
     note: Annotated[str, Field(max_length=500)] | None = None
     at: str
+    previous_value: str | None = None  # the machine reading when the review was saved
+    validation: ValidationState = "not_checked"  # the person's value tested against the rules (informational)
+
+
+class Signal(_Model):
+    """One real input to a confidence score."""
+
+    name: str
+    value: float | None
+    note: str
+
+
+class Confidence(_Model):
+    """An estimate built from real signals. `estimated` is always true: it is never a measured probability."""
+
+    score: Annotated[float, Field(ge=0, le=1)]
+    level: Literal["high", "medium", "low"]
+    signals: list[Signal]
+    estimated: bool = True
+    method: str
+
+
+class Suggestion(_Model):
+    """A candidate value. It is never a final value: only a person can accept it, and only a rule can verify it."""
+
+    value: Annotated[str, Field(min_length=1, max_length=200)]
+    method: Literal["format_correction", "arithmetic", "reread"]
+    validation: ValidationState
+    basis: Annotated[str, Field(max_length=300)]
+    at: str
+
+
+class Validation(_Model):
+    """One rule, explained: what was read, what the rule expects, why it passed or failed, what to do."""
+
+    rule: str
+    label: str
+    status: Literal["passed", "failed", "not_applicable"]
+    severity: Literal["error", "warning", "info"]
+    fields: list[str]
+    actual: dict[str, str | None]
+    expected: str
+    reason: str
+    suggestion: str
+    attempted: list[str] = Field(default_factory=list)
+
+
+class RecoveryEvent(_Model):
+    """One recovery step on one field (filled by the recovery engine; run 0 is the initial pipeline)."""
+
+    id: str
+    run: int
+    at: str
+    field: str
+    attempt: int
+    original_value: str | None
+    detected_error: str
+    error_category: Literal[
+        "ocr_misread", "arithmetic_mismatch", "invalid_format", "missing_value",
+        "low_confidence", "unreadable_region",
+    ]
+    diagnosis: str
+    method: AttemptMethod | Literal["format_correction", "arithmetic"]
+    recovered_value: str | None
+    confidence_before: float | None
+    confidence_after: float | None
+    validation_result: ValidationState
+    outcome: Literal["recovered", "unsuccessful", "awaiting_verification", "human_review_required"]
+
+
+class Summary(_Model):
+    fields: int
+    verified: int
+    recovered: int
+    pending_verification: int
+    needs_review: int
+    human_reviewed: int
+    rejected: int
+    not_processed: int
+    validations_failed: int
+    recovery_attempts: int
 
 
 class Event(_Model):
@@ -68,6 +160,9 @@ class FieldRecord(_Model):
     verification: str | None = None
     reviewed_by: str | None = None
     review: Review | None = None
+    confidence: Confidence | None = None  # None = no real signal exists (e.g. nothing was read)
+    suggestion: Suggestion | None = None
+    state: FieldState | None = None  # derived by derived.ensure_derived
 
     @model_validator(mode="after")
     def _enforce_status_rules(self) -> "FieldRecord":
@@ -93,3 +188,8 @@ class DocumentResult(_Model):
     rule_results: list[RuleResult]
     warnings: list[str] = Field(default_factory=list)
     events: list[Event] = Field(default_factory=list)
+    validations: list[Validation] = Field(default_factory=list)  # derived
+    recovery_events: list[RecoveryEvent] = Field(default_factory=list)
+    recovery_runs: int = 0
+    outcome: Literal["verified", "recovered", "needs_review", "not_processed"] | None = None  # derived
+    summary: Summary | None = None  # derived
