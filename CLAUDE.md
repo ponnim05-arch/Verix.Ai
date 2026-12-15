@@ -16,7 +16,7 @@ hint only; it never verifies a field.
 - `backend/app`: `schema` (pydantic contract), `money`, `rules`, `loader` (page 1 only, size caps),
   `ocr`, `extract`, `confidence`, `recovery` (enhance re-OCR, alt OCR, vision; budget 3 attempts / 15 s),
   `pipeline`, `crypto` (AES-256-GCM `Vault`, key loading), `sqlite_backend` (one encrypted `documents` table, scoped by workspace), `db` (`Store` over a `Backend` protocol), `storage` (`make_store`), `vision` (OpenRouter + NVIDIA providers, per-request settings, strict header validation), `limits` (in-memory sliding-window upload limit), `events` (server-built timeline), `review` (human review, never verifies), `export` (JSON/CSV, formula-safe), `samples` (generated demo invoices, also used by tests), `main` (FastAPI).
-- API (all workspace-scoped, fixed-string errors): `GET /api/health`; `POST/GET/DELETE /api/documents`, `GET /api/documents/{id}`, `.../image`, `.../export`; `PUT/DELETE /api/documents/{id}/fields/{field}/review`; `GET /api/export`, `GET /api/stats`; `GET /api/samples`, `POST /api/samples/{name}`. Uploads and samples share one path (`process_bytes`): 15 MB checked by Content-Length first, 20 per 10 min per workspace (`VERIX_UPLOADS_PER_10MIN`, 0 = off), 3 parallel OCR jobs.
+- API (all workspace-scoped, fixed-string errors): `GET /api/health`; `POST/GET/DELETE /api/documents`, `GET /api/documents/{id}`, `.../image`, `.../export`; `PUT/DELETE /api/documents/{id}/fields/{field}/review`; `GET /api/export`, `GET /api/stats`; `GET /api/samples`, `POST /api/samples/{name}`. Uploads and samples share one path (`process_bytes`): 15 MB checked by Content-Length first, 20 per 10 min per workspace (`VERIX_UPLOADS_PER_10MIN`) and 60 per 10 min per client IP (`VERIX_UPLOADS_PER_IP_10MIN`; 0 = off; the IP is the last `X-Forwarded-For` entry only when `VERIX_TRUST_PROXY=1`, else the socket peer), at most 200 stored documents per workspace (`VERIX_MAX_DOCS_PER_WORKSPACE`, 409), `VERIX_MAX_OCR_JOBS` parallel OCR jobs (default 2). Pages: decode cap 16 MP, long side downscaled to 4000 px before OCR. `GET .../export` is read-only. `Store.mutate` does every read-modify-write of a result atomically (use it, never get then update). Error bodies are fixed strings, never paths.
 - `frontend/src`: React 19 + Vite + TypeScript, hash router (`router.ts`: `#/`, `#/upload`, `#/library`, `#/review`, `#/logs`, `#/reports`, `#/settings`, `#/doc/<id>`). `components/Shell` (sidebar, theme toggle), `TrustRibbon`, `FieldTable`, `ReviewForm`, `SourceOverlay`, `SourceCrop`; `pages/*` one per module; `workspace.tsx` (library, stats and the needs-review documents, capped at 50, shared by the sidebar badge, Overview and the queue); `lib/` pure helpers; `styles/` (tokens incl. dark theme). Fonts are self-hosted IBM Plex. `types.ts` is generated
   from `shared/document-result.schema.json` (`backend/scripts/export_schema.py`, then json2ts); `apitypes.ts` holds the other payload types.
 - UI rule: only server status `verified`/`recovered_verified` is ever green. A human review shows as indigo "Reviewed by you" with the person's value labelled not machine-verified; missing = "Not read".
@@ -50,10 +50,10 @@ cd frontend && npm run dev                                           # proxies /
 
 ## Status
 Phase 1 (core engine, API, minimal UI) is complete, plus the NVIDIA provider and the Settings page.
-Two independent reviews were done and their Critical/Important findings fixed. Storage is SQLite with AES-256-GCM
+Two independent reviews were done and their Critical/Important findings fixed; a third whole-branch review's I1-I3 and minors M1, M2, M4, M6, M7, M9 are fixed (atomic review saves, per-IP limit and caps, ASCII-only GSTIN and date input). Storage is SQLite with AES-256-GCM
 encryption, scoped per anonymous workspace cookie (replaces the Supabase backend). Hardening and features added: GSTIN check character,
 Due Date/Sub Total label fix, 413 before spooling, header validation, rate and concurrency limits, events timeline, field review,
-export, samples, health. Backend 371 tests passing. Frontend rebuilt as a premium multi-page app (Overview, Upload, Library, Review queue, Recovery logs, Reports, Settings, Document), light and dark themes; 123 frontend tests passing, oxlint clean, checked in a real browser at 1440 and 390 px.
+export, samples, health. Backend 434 tests passing. Frontend rebuilt as a premium multi-page app (Overview, Upload, Library, Review queue, Recovery logs, Reports, Settings, Document), light and dark themes; 128 frontend tests passing, oxlint clean, checked in a real browser at 1440 and 390 px.
 
 NOT verified: the OpenRouter and NVIDIA calls have never run live (the build sandbox blocked both
 hosts). Run `backend/scripts/compare_vision_models.py` with your own key (`--provider nvidia|openrouter`);
@@ -62,9 +62,9 @@ Default models `qwen/qwen4-35b-a3b` (open-weight) and `nvidia/nemotron-nano-12b-
 The NVIDIA model may be a reasoning model: a `/no_think` system message may be needed.
 
 ## Known minors (deferred)
-A field verified through another that is later blanked keeps its note; per-field time limit is soft;
+From the whole-branch review: M3 (workspace and the three counts are not bound to the ciphertext: put the workspace in the AAD and authenticate or recompute the counts), M5 (plaintext temp upload: 0600 file, 0700 dir, sweep `uploads/` at startup), M8 (no Content-Security-Policy; `frontend/nginx.conf` is unchanged). Earlier: A field verified through another that is later blanked keeps its note; per-field time limit is soft;
 a chunked upload without Content-Length is only size-checked after it is spooled; the upload rate limit is
-in memory per process and per cookie (a visitor who clears cookies gets a fresh quota); `consensus()` is built but
+in memory per process (per cookie and per IP; it resets on restart); `consensus()` is built but
 not wired into acceptance; a re-read identical to the original shows a "Recovered" badge; one HTTP client per
 per-user request.
 

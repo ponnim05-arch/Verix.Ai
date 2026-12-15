@@ -71,7 +71,11 @@ Put these in your environment (never in code, and never commit a key):
 | `VERIX_ENCRYPTION_KEY` | Urlsafe base64 of 32 random bytes; encrypts everything stored. See Storage | unset (a key file is created in the data dir) |
 | `VERIX_REQUIRE_KEY` | `1` makes the server refuse to start without `VERIX_ENCRYPTION_KEY` (use this in production) | unset |
 | `VERIX_DB_PATH` | Where the SQLite file lives | `<VERIX_DATA_DIR>/verix.sqlite3` |
-| `VERIX_UPLOADS_PER_10MIN` | Uploads (and samples) allowed per workspace in 10 minutes; `0` turns the limit off. At most 3 documents are read at once server-wide | `20` |
+| `VERIX_UPLOADS_PER_10MIN` | Uploads (and samples) allowed per workspace in 10 minutes; `0` turns the limit off | `20` |
+| `VERIX_UPLOADS_PER_IP_10MIN` | The same limit per client address, so sending no cookie does not give a fresh quota; `0` turns it off | `60` |
+| `VERIX_TRUST_PROXY` | `1` when a trusted proxy (Vercel, nginx) sits in front: the client address is then the last `X-Forwarded-For` entry the proxy appended. Otherwise the socket address is used and the header is ignored. The Docker image sets it to `1` | unset |
+| `VERIX_MAX_DOCS_PER_WORKSPACE` | Stored documents per workspace; at the cap an upload gets 409 "Delete some documents". `0` turns it off | `200` |
+| `VERIX_MAX_OCR_JOBS` | Documents read in parallel server-wide (1 to 16); size it to the container's memory | `2` |
 | `VERIX_DATA_DIR` | Data directory: the database, the key file (when no env key) and temporary uploads | `./data` |
 
 Uploaded originals are deleted after processing; only the page image and the result are kept, encrypted, in SQLite (see Storage below).
@@ -100,11 +104,11 @@ All endpoints are scoped to your workspace cookie. Errors are fixed strings that
 | Endpoint | What it does |
 |---|---|
 | `GET /api/health` | `{"status":"ok"}`, no storage access |
-| `POST /api/documents` | Upload a PDF, JPG or PNG (max 15 MB, rejected by `Content-Length` before it is read). 201 with the result, including a server-built `events` timeline. 429 when over the upload limit or the server is busy |
+| `POST /api/documents` | Upload a PDF, JPG or PNG (max 15 MB, rejected by `Content-Length` before it is read). 201 with the result, including a server-built `events` timeline. 429 when over the upload limit or the server is busy, 409 when the workspace is full. A page over 16 megapixels is a 422; a smaller page whose long side exceeds 4000 px is downscaled to 4000 px before reading |
 | `GET /api/documents`, `GET /api/documents/{id}`, `DELETE ...`, `GET .../image` | Library list (with `created_at`), one result, delete, page image |
 | `PUT /api/documents/{id}/fields/{field}/review` | `{decision: confirmed or corrected, value, note?}` on a field that needs review. It records your decision in `review` and a `review` event; the field stays `needs_review` and is never shown as verified. 409 if the field was verified by the machine; "confirmed" must equal the machine reading |
 | `DELETE /api/documents/{id}/fields/{field}/review` | Remove that review |
-| `GET /api/documents/{id}/export?format=json\|csv` | One document. Adds an `export` event |
+| `GET /api/documents/{id}/export?format=json\|csv` | One document. Read-only: it records nothing |
 | `GET /api/export?format=json\|csv` | Every document in your workspace |
 | `GET /api/samples`, `POST /api/samples/{name}` | Generated demo invoices (`clean`, `blurred_total`, `wrong_total`, `missing_total`, `bad_gstin`) run through the same pipeline as an upload |
 | `GET /api/stats`, `DELETE /api/documents` | Your totals; delete everything in your workspace |
