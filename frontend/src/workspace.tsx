@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { getDocument, getStats, listDocuments } from './api'
 import type { DocumentSummary, Stats } from './apitypes'
-import { countFields } from './lib/fields'
+import { isReviewed, needsPerson } from './lib/fields'
 import { newestFirst } from './lib/library'
 import type { DocumentResult } from './types'
 import { MAX_REVIEW_DOCS, WorkspaceContext } from './workspace-context'
@@ -77,8 +77,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const value = useMemo<WorkspaceState>(() => {
     const totals = snap.reviewDocs.reduce(
       (sum, d) => {
-        const c = countFields(d.fields)
-        return { pending: sum.pending + c.needsReview, reviewed: sum.reviewed + c.reviewed }
+        // the same split the queue uses: waiting for a person (including a pending suggestion) and already reviewed
+        return { pending: sum.pending + d.fields.filter(needsPerson).length, reviewed: sum.reviewed + d.fields.filter(isReviewed).length }
       },
       { pending: 0, reviewed: 0 },
     )

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { imageUrl, removeReview, reviewField } from '../api'
 import type { ReviewInput } from '../apitypes'
+import { ConfidenceChip } from '../components/ConfidenceChip'
 import { Link } from '../components/Link'
 import { ReviewedNote, ReviewForm } from '../components/ReviewForm'
 import { SourceCrop } from '../components/SourceCrop'
@@ -29,12 +30,18 @@ function Item({ item, onReview, onRemove }: { item: QueueItem; onReview: (i: Que
       <div className="queue-body">
         <div className="queue-title">
           <h3>{label}</h3>
-          {isReviewed(field) && <StatusChip status={field.status} reviewed />}
+          <StatusChip field={field} />
           <Link to={{ name: 'doc', id: doc.id }} className="text-link">{doc.filename}</Link>
         </div>
         <p className="queue-reading">
           {field.original_value !== null ? <>Read as: <code className="mono">{field.original_value}</code></> : <span className="value-missing">Could not read</span>}
         </p>
+        {field.suggestion && (
+          <p className="queue-reading">
+            Machine suggestion (not verified): <code className="mono">{field.suggestion.value}</code>
+          </p>
+        )}
+        <div className="queue-conf"><ConfidenceChip field={field} /></div>
         {isReviewed(field) ? (
           <ReviewedNote field={field} onRemove={() => onRemove(item)} />
         ) : (

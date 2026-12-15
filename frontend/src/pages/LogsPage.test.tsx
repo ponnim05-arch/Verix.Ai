@@ -50,6 +50,31 @@ describe('LogsPage', () => {
     expect(within(trail).getByText(/Enhanced re-read/)).toBeInTheDocument()
   })
 
+  it('shows each field\'s recovery events as a timeline with outcomes, and keeps the trail for a field with none', async () => {
+    const event = {
+      id: 'r0-total-1', run: 0, at: '2026-12-15T10:00:02Z', field: 'total', attempt: 1, original_value: null,
+      detected_error: 'No legible text was read for the total', error_category: 'unreadable_region' as const, diagnosis: 'The region may be blurred.',
+      method: 'enhance_reocr' as const, recovered_value: null, confidence_before: null, confidence_after: null,
+      validation_result: 'not_checked' as const, outcome: 'human_review_required' as const,
+    }
+    vi.mocked(api.getDocument).mockImplementation(async () => ({
+      ...doc,
+      recovery_runs: 1,
+      recovery_events: [event, { ...event, id: 'r1-total-1', run: 1, outcome: 'unsuccessful' as const }],
+      fields: [
+        doc.fields[0],
+        { field: 'gstin', original_value: 'x', final_value: null, status: 'needs_review' as const, recovery_history: [{ attempt: 1, method: 'ocr' as const, result: 'x', confidence: 0.5 }] },
+      ],
+    }))
+    show()
+    const panel = (await screen.findByRole('heading', { name: 'Recovery attempts' })).closest('section')!
+    expect(within(panel).getByText('Initial processing')).toBeInTheDocument()
+    expect(within(panel).getByText('Retry 1')).toBeInTheDocument()
+    expect(within(panel).getByText('Human review required')).toBeInTheDocument()
+    expect(within(panel).getByText('Attempted but unsuccessful')).toBeInTheDocument()
+    expect(within(panel).getByRole('list', { name: 'Recovery trail' })).toBeInTheDocument()
+  })
+
   it('marks failed rule events as failed and never as passed', async () => {
     show()
     const failed = (await screen.findByText(/Totals check failed/)).closest('li')

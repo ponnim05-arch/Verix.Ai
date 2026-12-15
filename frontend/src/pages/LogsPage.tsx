@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { getDocument } from '../api'
 import { KindIcon } from '../components/Icons'
 import { Link } from '../components/Link'
+import { RecoveryTimeline } from '../components/RecoveryTimeline'
 import { RecoveryTrail } from '../components/RecoveryTrail'
 import { KIND_LABELS, fieldLabel, formatClock, formatWhen, timelineClass } from '../lib/fields'
 import type { DocumentResult, Kind } from '../types'
@@ -32,7 +33,9 @@ export function LogsPage() {
   const events = doc?.events ?? []
   const kinds = [...new Set(events.map((e) => e.kind))]
   const shown = kind === 'all' ? events : events.filter((e) => e.kind === kind)
-  const withAttempts = (doc?.fields ?? []).filter((f) => (f.recovery_history ?? []).length > 0)
+  const recoveryEvents = doc?.recovery_events ?? []
+  // a field with recorded recovery events gets the timeline; an older document keeps the plain trail
+  const withAttempts = (doc?.fields ?? []).filter((f) => (f.recovery_history ?? []).length > 0 || recoveryEvents.some((e) => e.field === f.field))
 
   return (
     <>
@@ -101,7 +104,11 @@ export function LogsPage() {
               withAttempts.map((f) => (
                 <div key={f.field} className="attempt-block">
                   <h3>{fieldLabel(f.field)}</h3>
-                  <RecoveryTrail field={f} />
+                  {recoveryEvents.some((e) => e.field === f.field) ? (
+                    <RecoveryTimeline events={recoveryEvents.filter((e) => e.field === f.field)} />
+                  ) : (
+                    <RecoveryTrail field={f} />
+                  )}
                 </div>
               ))
             )}

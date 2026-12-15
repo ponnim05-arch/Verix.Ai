@@ -1,15 +1,15 @@
-import type { FieldStatus } from '../types'
+import { fieldState, stateLabel, stateTone } from '../lib/fields'
+import type { FieldRecord } from '../types'
 
-const CHIPS: Record<FieldStatus, { label: string; className: string }> = {
-  verified: { label: 'Verified', className: 'chip chip-verified' },
-  recovered_verified: { label: 'Recovered', className: 'chip chip-recovered' },
-  needs_review: { label: 'Needs review', className: 'chip chip-review' },
-}
+type Props = { field: Pick<FieldRecord, 'status'> & Partial<Pick<FieldRecord, 'state' | 'review' | 'suggestion'>> }
 
-// Only the server's own status can make a chip green. A person's review never does:
-// it only changes a needs_review chip to "Reviewed by you" in indigo.
-export function StatusChip({ status, reviewed = false }: { status: FieldStatus; reviewed?: boolean }) {
-  if (status === 'needs_review' && reviewed) return <span className="chip chip-reviewed">Reviewed by you</span>
-  const chip = CHIPS[status]
-  return <span className={chip.className}>{chip.label}</span>
+// The verification state of one field, named and coloured by lib/fields. Only the server's own status can make a chip
+// green (verified) or teal (recovered and verified by a rule). A person's review is indigo and says so; a suggestion
+// that no rule has confirmed is amber.
+export function StatusChip({ field }: Props) {
+  return (
+    <span className={`chip chip-${stateTone(field)}`} data-state={fieldState(field)}>
+      {stateLabel(field)}
+    </span>
+  )
 }

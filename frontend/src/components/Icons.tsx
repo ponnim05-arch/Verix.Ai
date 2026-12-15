@@ -22,6 +22,13 @@ export const MenuIcon = () => <Svg><path d="M4 7h16M4 12h16M4 17h16" /></Svg>
 export const CloseIcon = () => <Svg><path d="m6 6 12 12M18 6 6 18" /></Svg>
 export const DocIcon = () => <Svg size={18}><path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10.5a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5Z" /><path d="M14 3.5V8h4" /></Svg>
 
+export const CheckIcon = () => <Svg size={16}><path d="m5 12.5 4.5 4.5L19 7.5" /></Svg>
+export const CrossIcon = () => <Svg size={16}><path d="m6.5 6.5 11 11M17.5 6.5l-11 11" /></Svg>
+export const MinusIcon = () => <Svg size={16}><path d="M6 12h12" /></Svg>
+export const ClockIcon = () => <Svg size={16}><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></Svg>
+export const PersonIcon = () => <Svg size={16}><circle cx="12" cy="8.5" r="3.5" /><path d="M5 20c.8-3.6 3.5-5.5 7-5.5s6.2 1.9 7 5.5" /></Svg>
+export const RetryIcon = () => <Svg size={16}><path d="M4.5 12a7.5 7.5 0 0 1 13-5.1L19.5 9M19.5 4.5V9H15M19.5 12a7.5 7.5 0 0 1-13 5.1L4.5 15M4.5 19.5V15H9" /></Svg>
+
 const KINDS: Record<string, ReactNode> = {
   upload: <path d="M12 16V5m-4.5 4.5L12 5l4.5 4.5M5 19h14" />,
   ocr: <><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16" /><path d="M8 12h8" /></>,

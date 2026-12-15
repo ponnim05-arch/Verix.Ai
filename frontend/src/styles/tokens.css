@@ -38,6 +38,8 @@
   --reviewed-wash: var(--indigo-wash);
   --danger: #b3261e;
   --danger-wash: #fdecea;
+  --neutral-text: #4f616d;
+  --neutral-wash: #e8ecf0;
 
   --primary-bg: var(--ink);
   --primary-text: #ffffff;
@@ -96,6 +98,8 @@
   --reviewed-wash: #2a2760;
   --danger: #ff9a92;
   --danger-wash: #3d1d1b;
+  --neutral-text: #9bafbc;
+  --neutral-wash: #1f323e;
 
   --primary-bg: #e8eef2;
   --primary-text: #0c171e;

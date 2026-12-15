@@ -35,6 +35,29 @@ describe('queueItems', () => {
   })
 })
 
+describe('review queue states', () => {
+  it('names each waiting field by its state and shows a machine suggestion as not verified', async () => {
+    const suggestion = { value: '27AAPFU0939F1ZV', method: 'format_correction' as const, validation: 'passed' as const, basis: 'b', at: 't' }
+    const pendingDoc: DocumentResult = {
+      id: 'p', filename: 'p.png', rule_results: [],
+      fields: [
+        { field: 'gstin', original_value: '27AAPFU0939F1ZW', final_value: null, status: 'needs_review', state: 'pending_verification', suggestion },
+        { field: 'total', original_value: null, final_value: null, status: 'needs_review', state: 'needs_review', confidence: null },
+      ],
+    }
+    vi.resetAllMocks()
+    vi.mocked(api.listDocuments).mockResolvedValue([{ id: 'p', filename: 'p.png', created_at: '2026-12-15T09:00:00Z', verified: 0, recovered: 0, needs_review: 2 }])
+    vi.mocked(api.getStats).mockResolvedValue({ documents: 1, verified: 0, recovered: 0, needs_review: 2 })
+    vi.mocked(api.getDocument).mockResolvedValue(pendingDoc)
+    render(<WorkspaceProvider><Shell route={{ name: 'review' }}><ReviewQueuePage /></Shell></WorkspaceProvider>)
+    expect(await screen.findByText('Recovered — Pending Verification')).toHaveClass('chip-pending')
+    expect(screen.getByText('Needs Human Review', { selector: '.chip' })).toBeInTheDocument()
+    expect(screen.getByText(/Machine suggestion \(not verified\)/)).toBeInTheDocument()
+    expect(screen.getByText('27AAPFU0939F1ZV')).toBeInTheDocument()
+    expect(screen.getByText('No confidence (not read)')).toBeInTheDocument()
+  })
+})
+
 describe('ReviewQueuePage', () => {
   beforeEach(() => {
     vi.resetAllMocks()

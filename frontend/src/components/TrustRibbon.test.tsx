@@ -33,4 +33,12 @@ describe('TrustRibbon', () => {
     render(<TrustRibbon verified={0} recovered={0} needsReview={0} />)
     expect(screen.getByRole('img', { name: 'No fields read' })).toBeInTheDocument()
   })
+
+  it('draws the new states as their own segments and names them', () => {
+    const { container } = render(<TrustRibbon verified={1} pending={2} rejected={1} notProcessed={3} />)
+    expect(container.querySelector('[data-segment="pending"]')).toHaveStyle({ flexGrow: '2' })
+    expect(container.querySelector('[data-segment="rejected"]')).toBeInTheDocument()
+    expect(container.querySelector('[data-segment="not-processed"]')).toHaveStyle({ flexGrow: '3' })
+    expect(screen.getByRole('img')).toHaveAccessibleName('1 verified, 0 recovered, 2 pending verification, 0 need review, 1 rejected, 3 not processed')
+  })
 })
