@@ -1,0 +1,203 @@
+"""Encrypted SQLite storage, one row per document, scoped by workspace.
+
+filename, result and image are AES-256-GCM encrypted with the place (column and id) as associated data.
+Plaintext columns: id, workspace (a hash), created_at and the three counts, which the library needs.
+All SQL is parameterised.
+"""
+
+import json
+import logging
+import sqlite3
+import threading
+from collections.abc import Callable
+from pathlib import Path
+from typing import TypeVar
+
+from app.crypto import DecryptionError, Vault
+from app.db import StorageUnavailable
+
+log = logging.getLogger("verix.storage")
+T = TypeVar("T")
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS documents (
+    id TEXT PRIMARY KEY CHECK (length(id) = 32),
+    workspace TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    filename BLOB NOT NULL,
+    result BLOB NOT NULL,
+    image BLOB NOT NULL,
+    verified INT NOT NULL,
+    recovered INT NOT NULL,
+    needs_review INT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS documents_workspace_created
+    ON documents (workspace, created_at DESC);
+"""
+
+
+def _aad(column: str, doc_id: str) -> bytes:
+    return f"documents:{column}:{doc_id}".encode()
+
+
+class SqliteBackend:
+    def __init__(self, path: Path | str, vault: Vault):
+        self._vault = vault
+        self._lock = threading.Lock()
+        self._run("open", self._open, path)
+
+    def _open(self, path: Path | str) -> None:
+        self._conn = sqlite3.connect(str(path), check_same_thread=False)
+        try:
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA foreign_keys=ON")
+            self._conn.execute("PRAGMA secure_delete=ON")
+            self._conn.executescript(_SCHEMA)
+            self._conn.commit()
+        except sqlite3.Error:
+            self._conn.close()
+            raise
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+    def _run(self, operation: str, work: Callable[..., T], *args) -> T:
+        """Run work under the lock; any storage or decryption failure becomes StorageUnavailable."""
+        try:
+            with self._lock:
+                return work(*args)
+        except (sqlite3.Error, DecryptionError) as exc:
+            log.error("storage operation %s failed: %s", operation, type(exc).__name__)
+            raise StorageUnavailable(f"Storage request failed: {operation}") from None
+
+    def _enc(self, column: str, doc_id: str, data: bytes) -> bytes:
+        return self._vault.encrypt(data, _aad(column, doc_id))
+
+    def _dec(self, column: str, doc_id: str, blob: bytes) -> bytes:
+        return self._vault.decrypt(blob, _aad(column, doc_id))
+
+    def insert_document(self, workspace: str, row: dict) -> None:
+        def work() -> None:
+            doc_id = row["id"]
+            self._conn.execute(
+                "INSERT INTO documents (id, workspace, filename, result, image, verified, recovered, needs_review)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    doc_id,
+                    workspace,
+                    self._enc("filename", doc_id, row["filename"].encode()),
+                    self._enc("result", doc_id, json.dumps(row["result"]).encode()),
+                    self._enc("image", doc_id, row["image"]),
+                    int(row["verified"]),
+                    int(row["recovered"]),
+                    int(row["needs_review"]),
+                ),
+            )
+            self._conn.commit()
+
+        self._run_write("insert_document", work)
+
+    def _run_write(self, operation: str, work: Callable[[], T]) -> T:
+        def guarded() -> T:
+            try:
+                return work()
+            except BaseException:
+                try:
+                    self._conn.rollback()
+                except sqlite3.Error:
+                    pass
+                raise
+
+        return self._run(operation, guarded)
+
+    def get_document(self, workspace: str, doc_id: str) -> dict | None:
+        def work() -> dict | None:
+            found = self._conn.execute(
+                "SELECT result FROM documents WHERE workspace = ? AND id = ?", (workspace, doc_id)
+            ).fetchone()
+            if found is None:
+                return None
+            return json.loads(self._dec("result", doc_id, found[0]))
+
+        return self._run("get_document", work)
+
+    def get_image(self, workspace: str, doc_id: str) -> bytes | None:
+        def work() -> bytes | None:
+            found = self._conn.execute(
+                "SELECT image FROM documents WHERE workspace = ? AND id = ?", (workspace, doc_id)
+            ).fetchone()
+            return None if found is None else self._dec("image", doc_id, found[0])
+
+        return self._run("get_image", work)
+
+    def list_documents(self, workspace: str) -> list[dict]:
+        def work() -> list[dict]:
+            rows = self._conn.execute(
+                "SELECT id, filename, created_at, verified, recovered, needs_review FROM documents"
+                " WHERE workspace = ? ORDER BY created_at DESC, id DESC",
+                (workspace,),
+            ).fetchall()
+            return [
+                {
+                    "id": r[0],
+                    "filename": self._dec("filename", r[0], r[1]).decode(),
+                    "created_at": r[2],
+                    "verified": r[3],
+                    "recovered": r[4],
+                    "needs_review": r[5],
+                }
+                for r in rows
+            ]
+
+        return self._run("list_documents", work)
+
+    def update_result(
+        self, workspace: str, doc_id: str, result: dict, verified: int, recovered: int, needs_review: int
+    ) -> bool:
+        def work() -> bool:
+            cur = self._conn.execute(
+                "UPDATE documents SET result = ?, verified = ?, recovered = ?, needs_review = ?"
+                " WHERE workspace = ? AND id = ?",
+                (
+                    self._enc("result", doc_id, json.dumps(result).encode()),
+                    int(verified),
+                    int(recovered),
+                    int(needs_review),
+                    workspace,
+                    doc_id,
+                ),
+            )
+            self._conn.commit()
+            return cur.rowcount > 0
+
+        return self._run_write("update_result", work)
+
+    def delete_document(self, workspace: str, doc_id: str) -> bool:
+        def work() -> bool:
+            cur = self._conn.execute(
+                "DELETE FROM documents WHERE workspace = ? AND id = ?", (workspace, doc_id)
+            )
+            self._conn.commit()
+            return cur.rowcount > 0
+
+        return self._run_write("delete_document", work)
+
+    def delete_workspace(self, workspace: str) -> int:
+        def work() -> int:
+            cur = self._conn.execute("DELETE FROM documents WHERE workspace = ?", (workspace,))
+            self._conn.commit()
+            return cur.rowcount
+
+        return self._run_write("delete_workspace", work)
+
+    def stats(self, workspace: str) -> dict:
+        def work() -> dict:
+            r = self._conn.execute(
+                "SELECT COUNT(*), COALESCE(SUM(verified), 0), COALESCE(SUM(recovered), 0),"
+                " COALESCE(SUM(needs_review), 0) FROM documents WHERE workspace = ?",
+                (workspace,),
+            ).fetchone()
+            return {"documents": r[0], "verified": r[1], "recovered": r[2], "needs_review": r[3]}
+
+        return self._run("stats", work)

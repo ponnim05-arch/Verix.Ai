@@ -87,10 +87,10 @@ def test_image_endpoint_rejects_unknown_or_unsafe_ids(client, bad_id):
     assert client.get(f"/api/documents/{bad_id}/image").status_code == 404
 
 
-def test_original_upload_is_not_kept(client, clean_bytes, tmp_path, memory_backend):
-    upload(client, "invoice.png", clean_bytes)
+def test_original_upload_is_not_kept(client, clean_bytes, tmp_path):
+    created = upload(client, "invoice.png", clean_bytes).json()
     assert list((tmp_path / "data" / "uploads").iterdir()) == []  # the temporary original is gone
-    assert len(memory_backend.images) == 1  # only the stored page image
+    assert client.get(f"/api/documents/{created['id']}/image").status_code == 200  # only the page image is kept
 
 
 def test_create_app_builds_its_vision_provider_from_the_environment(monkeypatch, tmp_path, blurred_bytes):
@@ -243,7 +243,7 @@ def test_bad_vision_settings_are_a_422_and_store_nothing(spy_app, blurred_bytes,
     assert client.get("/api/documents").json() == [] and seen == []
 
 
-def test_the_key_is_never_written_to_disk_or_storage(spy_app, blurred_bytes, memory_backend):
+def test_the_key_is_never_written_to_disk_or_storage(spy_app, blurred_bytes, tmp_path):
     client, _, _, data_dir = spy_app
     created = with_headers(
         client, blurred_bytes, **{"X-Vision-Provider": "openrouter", "X-Vision-Key": USER_KEY}
@@ -252,7 +252,8 @@ def test_the_key_is_never_written_to_disk_or_storage(spy_app, blurred_bytes, mem
     for path in data_dir.rglob("*"):
         if path.is_file():
             assert USER_KEY.encode() not in path.read_bytes(), path
-    assert USER_KEY not in json.dumps(memory_backend.rows)
+    for path in tmp_path.glob("test-store.sqlite3*"):
+        assert USER_KEY.encode() not in path.read_bytes(), path
 
 
 def test_a_rejected_user_key_is_reported_as_a_warning_not_hidden(tmp_path, blurred_bytes):
@@ -278,3 +279,72 @@ def test_no_warning_when_the_model_simply_cannot_read(tmp_path, blurred_bytes):
         client, blurred_bytes, **{"X-Vision-Provider": "openrouter", "X-Vision-Key": USER_KEY}
     )
     assert response.status_code == 201 and response.json()["warnings"] == []
+
+
+# --- workspaces, deletion, stats and headers ---
+
+
+def test_the_workspace_cookie_is_httponly_samesite_lax_and_set_once(client, clean_bytes):
+    response = upload(client, "invoice.png", clean_bytes)
+    cookie = response.headers["set-cookie"].lower()
+    assert "verix_ws=" in cookie and "httponly" in cookie and "samesite=lax" in cookie
+    assert "path=/" in cookie and "max-age=31536000" in cookie and "secure" not in cookie
+    again = client.get("/api/documents")
+    assert "set-cookie" not in again.headers  # the cookie is reused, not re-minted
+
+
+def test_the_cookie_is_secure_over_https(client):
+    assert "secure" in client.get("/api/documents", headers={"X-Forwarded-Proto": "https"}).headers["set-cookie"].lower()
+
+
+def test_an_invalid_cookie_is_replaced(tmp_path):
+    app = create_app(data_dir=tmp_path / "data", vision=NullVisionProvider())
+    c = TestClient(app)
+    response = c.get("/api/documents", headers={"Cookie": "verix_ws=short"})
+    assert "verix_ws=" in response.headers["set-cookie"]
+    assert "verix_ws=short;" not in response.headers["set-cookie"]
+
+
+def test_another_browser_cannot_see_or_open_the_document(client, clean_bytes, tmp_path):
+    created = upload(client, "invoice.png", clean_bytes).json()
+    other = TestClient(create_app(data_dir=tmp_path / "data", vision=NullVisionProvider()))
+    assert other.get("/api/documents").json() == []
+    assert other.get(f"/api/documents/{created['id']}").status_code == 404
+    assert other.get(f"/api/documents/{created['id']}/image").status_code == 404
+    assert other.delete(f"/api/documents/{created['id']}").status_code == 404
+    assert other.delete("/api/documents").json() == {"deleted": 0}
+    assert client.get(f"/api/documents/{created['id']}").status_code == 200
+
+
+def test_delete_document(client, clean_bytes):
+    doc_id = upload(client, "invoice.png", clean_bytes).json()["id"]
+    assert client.delete(f"/api/documents/{doc_id}").status_code == 204
+    assert client.get(f"/api/documents/{doc_id}").status_code == 404
+    assert client.delete(f"/api/documents/{doc_id}").status_code == 404
+    assert client.delete("/api/documents/not-an-id").status_code == 404
+
+
+def test_delete_all_documents_and_stats(client, clean_bytes, blurred_bytes):
+    assert client.get("/api/stats").json() == {"documents": 0, "verified": 0, "recovered": 0, "needs_review": 0}
+    upload(client, "clean.png", clean_bytes)
+    upload(client, "blurred.png", blurred_bytes)
+    stats = client.get("/api/stats").json()
+    assert stats["documents"] == 2 and stats["needs_review"] == 3 and stats["verified"] + stats["recovered"] > 7
+    assert client.delete("/api/documents").json() == {"deleted": 2}
+    assert client.get("/api/documents").json() == []
+    assert client.get("/api/stats").json()["documents"] == 0
+
+
+def test_security_headers_on_every_response(client):
+    for url in ("/api/documents", "/api/stats", "/nope"):
+        h = client.get(url).headers
+        assert h["x-content-type-options"] == "nosniff"
+        assert h["referrer-policy"] == "no-referrer"
+        assert h["x-frame-options"] == "DENY"
+    assert client.get("/api/documents").headers["cache-control"] == "no-store"
+    assert "cache-control" not in client.get("/nope").headers
+
+
+def test_image_route_cache_control(client, clean_bytes):
+    doc_id = upload(client, "invoice.png", clean_bytes).json()["id"]
+    assert client.get(f"/api/documents/{doc_id}/image").headers["cache-control"] == "private, max-age=0, must-revalidate"

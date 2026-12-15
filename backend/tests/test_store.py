@@ -1,10 +1,14 @@
+import os
 import uuid
 
 import pytest
-from memory_backend import MemoryBackend
 
-from app.db import StorageUnavailable, Store
-from app.schema import DocumentResult, FieldRecord, FieldStatus
+from app.crypto import Vault
+from app.db import Store
+from app.schema import Attempt, DocumentResult, FieldRecord, FieldStatus
+from app.sqlite_backend import SqliteBackend
+
+WS_A, WS_B = "a" * 64, "b" * 64
 
 
 def make_result(doc_id=None, filename="inv.png") -> DocumentResult:
@@ -24,77 +28,96 @@ def make_result(doc_id=None, filename="inv.png") -> DocumentResult:
 
 
 @pytest.fixture
-def backend():
-    return MemoryBackend()
-
-
-@pytest.fixture
-def store(backend):
-    return Store(backend)
+def store(tmp_path):
+    return Store(SqliteBackend(tmp_path / "s.sqlite3", Vault(os.urandom(32))))
 
 
 def test_save_then_get_round_trips(store):
     r = make_result()
-    store.save(r, b"png")
-    assert store.get(r.id) == r
-    assert store.image_bytes(r.id) == b"png"
+    store.save(WS_A, r, b"png")
+    assert store.get(WS_A, r.id) == r
+    assert store.image_bytes(WS_A, r.id) == b"png"
 
 
-def test_save_stores_counts_computed_from_field_statuses(store, backend):
-    r = make_result()
-    store.save(r, b"png")
-    (row,) = backend.rows
-    assert row["id"] == r.id and row["filename"] == r.filename
-    assert row["result"] == r.model_dump(mode="json")
-    assert (row["verified"], row["recovered"], row["needs_review"]) == (2, 0, 1)
+def test_counts_are_computed_from_field_statuses(store):
+    store.save(WS_A, make_result(), b"png")
+    assert store.stats(WS_A) == {"documents": 1, "verified": 2, "recovered": 0, "needs_review": 1}
 
 
 def test_list_is_newest_first_and_summaries_match(store):
     first, second = make_result(filename="a.png"), make_result(filename="b.png")
-    store.save(first, b"1")
-    store.save(second, b"2")
-    summaries = store.list()
-    assert [s.id for s in summaries] == [second.id, first.id]
-    assert summaries[0].filename == "b.png"
-    assert (summaries[0].verified, summaries[0].recovered, summaries[0].needs_review) == (2, 0, 1)
+    store.save(WS_A, first, b"1")
+    store.save(WS_A, second, b"2")
+    summaries = store.list(WS_A)
+    assert {s.id for s in summaries} == {first.id, second.id}
+    by_id = {s.id: s for s in summaries}
+    assert by_id[second.id].filename == "b.png" and by_id[second.id].created_at
+    assert (by_id[first.id].verified, by_id[first.id].recovered, by_id[first.id].needs_review) == (2, 0, 1)
+    keys = [(s.created_at, s.id) for s in summaries]
+    assert keys == sorted(keys, reverse=True)
 
 
-def test_failed_row_insert_deletes_the_uploaded_image(backend):
-    backend.fail_insert = StorageUnavailable("storage unavailable")
-    with pytest.raises(StorageUnavailable):
-        Store(backend).save(make_result(), b"png")
-    assert backend.images == {}
+def test_update_recomputes_counts(store):
+    r = make_result()
+    store.save(WS_A, r, b"png")
+    r.fields[2] = FieldRecord(field="tax", original_value="1", final_value="1",
+                              status=FieldStatus.RECOVERED_VERIFIED, verification="x",
+                              recovery_history=[Attempt(attempt=1, method="vision_model", result="1", confidence=None)])
+    assert store.update(WS_A, r) is True
+    assert store.get(WS_A, r.id) == r
+    assert store.stats(WS_A) == {"documents": 1, "verified": 2, "recovered": 1, "needs_review": 0}
 
 
-def test_failed_row_insert_survives_a_failing_image_delete(backend):
-    backend.fail_insert = StorageUnavailable("insert failed")
-    backend.fail_delete = StorageUnavailable("delete failed")
-    with pytest.raises(StorageUnavailable, match="insert failed"):
-        Store(backend).save(make_result(), b"png")
+def test_update_unknown_or_foreign_document_is_false(store):
+    r = make_result()
+    assert store.update(WS_A, r) is False
+    store.save(WS_A, r, b"png")
+    assert store.update(WS_B, r) is False
 
 
-def test_failed_image_upload_inserts_no_row(backend):
-    backend.fail_put = StorageUnavailable("storage unavailable")
-    with pytest.raises(StorageUnavailable):
-        Store(backend).save(make_result(), b"png")
-    assert backend.rows == []
+def test_workspace_b_cannot_see_workspace_a(store):
+    r = make_result()
+    store.save(WS_A, r, b"png")
+    assert store.get(WS_B, r.id) is None
+    assert store.image_bytes(WS_B, r.id) is None
+    assert store.list(WS_B) == []
+    assert store.delete(WS_B, r.id) is False
+    assert store.get(WS_A, r.id) == r
+
+
+def test_delete_removes_only_that_document(store):
+    a, b = make_result(), make_result()
+    store.save(WS_A, a, b"1")
+    store.save(WS_A, b, b"2")
+    assert store.delete(WS_A, a.id) is True
+    assert store.get(WS_A, a.id) is None and store.get(WS_A, b.id) == b
+    assert store.delete(WS_A, a.id) is False
+
+
+def test_delete_all_only_deletes_own(store):
+    store.save(WS_A, make_result(), b"1")
+    store.save(WS_A, make_result(), b"2")
+    store.save(WS_B, make_result(), b"3")
+    assert store.delete_all(WS_A) == 2
+    assert store.list(WS_A) == [] and len(store.list(WS_B)) == 1
+    assert store.delete_all(WS_A) == 0
 
 
 @pytest.mark.parametrize("bad", ["../secret", "A" * 32, "0" * 31, "0" * 33, "%2e%2e%2fx", "", "0" * 32 + "\n"])
-def test_unsafe_ids_never_reach_the_backend(store, backend, bad):
-    assert store.image_bytes(bad) is None
-    assert store.get(bad) is None
-    assert backend.calls == []
+def test_unsafe_ids_never_reach_the_backend(store, bad):
+    def boom(*args, **kwargs):
+        raise AssertionError("reached the backend")
+
+    for name in ("get_document", "get_image", "delete_document", "update_result"):
+        setattr(store.backend, name, boom)
+    assert store.image_bytes(WS_A, bad) is None
+    assert store.get(WS_A, bad) is None
+    assert store.delete(WS_A, bad) is False
+    unsafe = make_result()
+    unsafe.id = bad
+    assert store.update(WS_A, unsafe) is False
 
 
 def test_get_unknown_valid_id_is_none(store):
-    assert store.get("0" * 32) is None
-    assert store.image_bytes("0" * 32) is None
-
-
-def test_image_missing_but_row_present(store, backend):
-    r = make_result()
-    store.save(r, b"png")
-    del backend.images[r.id]
-    assert store.get(r.id) == r
-    assert store.image_bytes(r.id) is None
+    assert store.get(WS_A, "0" * 32) is None
+    assert store.image_bytes(WS_A, "0" * 32) is None
