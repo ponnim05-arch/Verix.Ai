@@ -735,6 +735,13 @@
           "title": "Expected",
           "type": "string"
         },
+        "failing_fields": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Failing Fields",
+          "type": "array"
+        },
         "fields": {
           "items": {
             "type": "string"

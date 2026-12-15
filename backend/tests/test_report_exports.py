@@ -285,3 +285,23 @@ def test_a_stored_row_that_fails_to_load_is_the_fixed_503(env, monkeypatch, fmt)
         response = TestClient(app, raise_server_exceptions=False, cookies=client.cookies).get(url)
         assert response.status_code == 503 and response.json() == {"detail": "Storage is unavailable. Try again shortly."}
         assert "garbage" not in response.text and "Traceback" not in response.text
+
+
+def test_single_pdf_page_one_is_not_left_mostly_empty_and_validation_is_consistent(env):
+    """The Fields table starts on page 1; a verified field is never 'failed' because of another field's check."""
+    client, app = env
+    fields = [verified("invoice_number", "INV-001"), verified("date", "01/01/2025"), verified("subtotal", "1,000.00"),
+              verified("tax", "180.00"), needs_review("total", None), verified("customer_name", "Acme")]
+    doc_id = store_doc(client, app, fields)
+    pdf = pdf_doc(client.get(f"/api/documents/{doc_id}/export?format=pdf"))
+    page1 = flat(pdf[0].get_text())
+    assert "Document: invoice.png" in page1 and "Fields" in page1 and "customer_name" in page1
+    # JSON, CSV agree: invoice_number/date passed, total failed, customer_name not checked
+    rows = {r["field"]: r["validation_result"]
+            for r in client.get(f"/api/documents/{doc_id}/export?format=json").json()["report"]["documents"][0]["fields"]}
+    assert rows["invoice_number"] == "passed" and rows["date"] == "passed"
+    assert rows["total"] == "failed" and rows["customer_name"] == "not_checked"
+    csv_rows = parse_csv(client.get(f"/api/documents/{doc_id}/export?format=csv").text)
+    head = csv_rows[0]
+    by_field = {r[head.index("field")]: r[head.index("validation_result")] for r in csv_rows[1:]}
+    assert by_field["invoice_number"] == "passed" and by_field["total"] == "failed"

@@ -109,12 +109,13 @@ def _tried(result: DocumentResult, fields: list[str]) -> list[str]:
 
 def _validation(
     rule: str, status: str, fields: list[str], actual: dict[str, str | None],
-    expected: str, reason: str, suggestion: str, attempted: list[str],
+    expected: str, reason: str, suggestion: str, attempted: list[str], failing: list[str] | None = None,
 ) -> Validation:
     label, severity, _ = _META[rule]
     return Validation(
         rule=rule, label=label, status=status, severity=severity, fields=fields, actual=actual,
         expected=expected, reason=reason, suggestion=suggestion, attempted=attempted,
+        failing_fields=failing or [],
     )
 
 
@@ -136,12 +137,13 @@ def _rule_validation(rule: str, read: dict[str, str | None], today: date, result
             rule, "failed", fields, actual, expected,
             f"Cannot be checked: {' and '.join(parts)}.",
             f"Look at the document for {_names(absent)}, retry recovery or enter the value in review.",
-            attempted,
+            attempted, absent,
         )
     outcome = run_rule(rule, read, today)
     if outcome.passed:
         return _validation(rule, "passed", fields, actual, expected, outcome.detail, "No action needed.", attempted)
-    return _validation(rule, "failed", fields, actual, expected, outcome.detail, _FAILED_ADVICE[rule], attempted)
+    # The rule fails on the inputs together (an amount sum or a rate): every input is a possible cause.
+    return _validation(rule, "failed", fields, actual, expected, outcome.detail, _FAILED_ADVICE[rule], attempted, fields)
 
 
 def _required_validation(read: dict[str, str | None], required: tuple[str, ...], result: DocumentResult) -> Validation:
@@ -155,7 +157,7 @@ def _required_validation(read: dict[str, str | None], required: tuple[str, ...],
             "required", "failed", fields, actual, expected, f"Not read: {_names(missing)}.",
             f"Find {_names(missing)} on the document and enter it in review (a person's entry is not "
             "counted as read by the machine), or retry recovery.",
-            attempted,
+            attempted, missing,
         )
     return _validation(
         "required", "passed", fields, actual, expected, f"All required fields were read: {_names(fields)}.",
@@ -172,6 +174,7 @@ def _invoice_number_validation(read: dict[str, str | None], result: DocumentResu
         return _validation(
             "invoice_number", "failed", ["invoice_number"], actual, expected,
             "The invoice number could not be read.", _FAILED_ADVICE["invoice_number"], attempted,
+            ["invoice_number"],
         )
     problems = []
     if not 3 <= len(value) <= 40:
@@ -182,7 +185,7 @@ def _invoice_number_validation(read: dict[str, str | None], result: DocumentResu
         return _validation(
             "invoice_number", "failed", ["invoice_number"], actual, expected,
             "The invoice number looks wrong: " + " and ".join(problems) + ".",
-            _FAILED_ADVICE["invoice_number"], attempted,
+            _FAILED_ADVICE["invoice_number"], attempted, ["invoice_number"],
         )
     return _validation(
         "invoice_number", "passed", ["invoice_number"], actual, expected,

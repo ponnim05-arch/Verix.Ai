@@ -115,3 +115,39 @@ def test_report_is_derived_even_from_an_unprepared_result():
     # make() never ran ensure_derived; the report completes it
     assert make().summary is None
     assert build_report(make(), now=NOW)["documents"][0]["summary"]["fields"] == 6
+
+
+def test_verified_field_is_not_failed_because_of_another_fields_check():
+    """invoice_number and date are listed in the failed Required-fields check that failed only for total."""
+    from docfactory import verified, needs_review
+
+    fields = [verified("invoice_number", "INV-001"), verified("date", "01/01/2025"),
+              verified("subtotal", "1,000.00"), verified("tax", "180.00"), needs_review("total"),
+              needs_review("gstin", None)]
+    doc = build_report(make(fields), now=NOW)["documents"][0]
+    rows = {r["field"]: r for r in doc["fields"]}
+    required = next(v for v in doc["validations"] if v["rule"] == "required")
+    assert required["status"] == "failed" and required["failing_fields"] == ["total"]
+    assert rows["invoice_number"]["validation_result"] == "passed"
+    assert rows["date"]["validation_result"] == "passed"
+    assert rows["total"]["validation_result"] == "failed"
+    # the totals check failed only because total was unread; subtotal is covered by a passing rate check
+    assert rows["subtotal"]["validation_result"] == "passed"
+    assert rows["gstin"]["validation_result"] == "failed"  # unread GSTIN is the cause of its own failed check
+
+
+def test_field_covered_by_no_check_is_not_checked():
+    from docfactory import verified
+
+    doc = build_report(make([verified("customer_name", "Acme")]), now=NOW)["documents"][0]
+    assert doc["fields"][0]["validation_result"] == "not_checked"
+
+
+def test_field_in_a_failed_check_it_did_not_cause_and_no_passing_check_is_not_checked():
+    from docfactory import verified, needs_review
+
+    fields = [verified("subtotal", "1,000.00"), needs_review("tax"), needs_review("total", "1,180.00")]
+    doc = build_report(make(fields), now=NOW)["documents"][0]
+    rows = {r["field"]: r for r in doc["fields"]}
+    assert rows["subtotal"]["validation_result"] == "not_checked"  # totals failed for tax; gst_rate failed for tax
+    assert rows["tax"]["validation_result"] == "failed"

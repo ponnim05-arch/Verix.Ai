@@ -103,6 +103,9 @@ class Validation(_Model):
     reason: str
     suggestion: str
     attempted: list[str] = Field(default_factory=list)
+    # Which of `fields` caused a failure (empty unless status is "failed"). A field listed in `fields`
+    # but not here is only covered by the check, e.g. a verified date in a failed Required-fields check.
+    failing_fields: list[str] = Field(default_factory=list)
 
 
 class RecoveryEvent(_Model):

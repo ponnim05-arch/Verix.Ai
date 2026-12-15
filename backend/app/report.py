@@ -57,10 +57,12 @@ def _recovery_status(record: FieldRecord, result: DocumentResult) -> str:
 
 
 def _validation_result(record: FieldRecord, result: DocumentResult) -> str:
-    own = [v.status for v in result.validations if record.field in v.fields]
-    if "failed" in own:
+    """failed only when this field itself caused a failed check; passed when a covering check passed;
+    not_checked when no check covers it (or the checks that cover it failed for other fields)."""
+    covering = [v for v in result.validations if record.field in v.fields]
+    if any(v.status == "failed" and record.field in v.failing_fields for v in covering):
         return "failed"
-    return "passed" if "passed" in own else "not_applicable"
+    return "passed" if any(v.status == "passed" for v in covering) else "not_checked"
 
 
 def _field_row(record: FieldRecord, result: DocumentResult) -> dict:

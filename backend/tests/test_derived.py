@@ -295,3 +295,49 @@ def test_existing_rule_results_are_not_touched():
     r = doc([verified("total")])
     r.rule_results = [rr]
     assert ensure_derived(r, TODAY).rule_results == [rr]
+
+
+# ----------------------------------------------------------------------------- failing_fields (who caused a failed check)
+def failing(result):
+    return {v.rule: v.failing_fields for v in result.validations}
+
+
+def test_failing_fields_defaults_empty_and_old_rows_load():
+    from app.schema import Validation
+
+    v = Validation(rule="date", label="Date check", status="passed", severity="error", fields=["date"],
+                   actual={"date": "01/01/2025"}, expected="x", reason="ok", suggestion="none")
+    assert v.failing_fields == []
+
+
+def test_passed_checks_have_no_failing_fields():
+    fields = [verified("subtotal", "1,000.00"), verified("tax", "180.00"), verified("total", "1,180.00"),
+              verified("date", "01/01/2025"), verified("invoice_number", "INV-001")]
+    out = ensure_derived(doc(fields), TODAY)
+    assert all(v.failing_fields == [] for v in out.validations if v.status == "passed")
+
+
+def test_required_names_only_the_missing_fields():
+    fields = [verified("invoice_number", "INV-001"), verified("date", "01/01/2025"), needs_review("total")]
+    out = ensure_derived(doc(fields), TODAY, required_fields=("invoice_number", "date", "total"))
+    assert failing(out)["required"] == ["total"]
+
+
+def test_arithmetic_failure_names_all_three_amounts():
+    fields = [verified("subtotal", "1,000.00"), verified("tax", "180.00"), needs_review("total", "1,500.00")]
+    out = ensure_derived(doc(fields), TODAY)
+    assert failing(out)["totals"] == ["subtotal", "tax", "total"]
+
+
+def test_uncheckable_arithmetic_names_the_fields_that_could_not_be_read():
+    fields = [verified("subtotal", "1,000.00"), verified("tax", "180.00"), needs_review("total")]
+    out = ensure_derived(doc(fields), TODAY)
+    assert failing(out)["totals"] == ["total"]
+    assert failing(out)["gst_rate"] == []  # the rate check only needs subtotal and tax, which were read
+
+
+def test_single_field_checks_name_that_field():
+    fields = [needs_review("date", "31/02/2025"), needs_review("gstin", "27AAPFU0939F1ZO"),
+              needs_review("invoice_number", "ABC")]
+    got = failing(ensure_derived(doc(fields), TODAY))
+    assert got["date"] == ["date"] and got["gstin"] == ["gstin"] and got["invoice_number"] == ["invoice_number"]

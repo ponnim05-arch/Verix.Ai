@@ -13,7 +13,9 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.pdfgen.canvas import Canvas
-from reportlab.platypus import BaseDocTemplate, Frame, PageBreak, PageTemplate, Paragraph, Spacer, Table, TableStyle
+from reportlab.platypus import (
+    BaseDocTemplate, CondPageBreak, Frame, PageBreak, PageTemplate, Paragraph, Spacer, Table, TableStyle,
+)
 
 PAGE = landscape(A4)
 MARGIN_X, MARGIN_TOP, MARGIN_BOTTOM = 36, 52, 38
@@ -25,7 +27,8 @@ BODY = ParagraphStyle("body", **_BASE)
 CELL = ParagraphStyle("cell", **{**_BASE, "fontSize": 7.5, "leading": 9.5})
 HEAD = ParagraphStyle("head", **{**_BASE, "fontName": "Helvetica-Bold", "fontSize": 7.5, "leading": 9.5, "textColor": colors.white})
 H1 = ParagraphStyle("h1", **{**_BASE, "fontName": "Helvetica-Bold", "fontSize": 18, "leading": 22, "textColor": NAVY, "spaceAfter": 4})
-H2 = ParagraphStyle("h2", **{**_BASE, "fontName": "Helvetica-Bold", "fontSize": 12, "leading": 15, "textColor": NAVY, "spaceBefore": 10, "spaceAfter": 4, "keepWithNext": 1})
+DOC_H = ParagraphStyle("doch", **{**_BASE, "fontName": "Helvetica-Bold", "fontSize": 14, "leading": 18, "textColor": NAVY, "spaceBefore": 14, "spaceAfter": 6})
+H2 = ParagraphStyle("h2", **{**_BASE, "fontName": "Helvetica-Bold", "fontSize": 12, "leading": 15, "textColor": NAVY, "spaceBefore": 10, "spaceAfter": 4})
 NOTE = ParagraphStyle("note", **{**_BASE, "textColor": MUTED})
 
 
@@ -106,13 +109,26 @@ def _table(header: list[str], rows: list[list], widths: list[float]) -> Table:
     return table
 
 
-def _pairs(rows: list[tuple[str, object]]) -> Table:
-    table = Table([[para(k, BODY), para(v, BODY)] for k, v in rows], colWidths=[130, 160], hAlign="LEFT")
-    table.setStyle(TableStyle([
-        ("GRID", (0, 0), (-1, -1), 0.4, GRID), ("BACKGROUND", (0, 0), (0, -1), ZEBRA),
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-    ]))
+def _pairs(rows: list[tuple[str, object]], columns: int = 1) -> Table:
+    """Label/value rows; with columns=2 the rows run down two label/value column pairs (saves page height)."""
+    per = -(-len(rows) // columns)
+    lines = []
+    for i in range(per):
+        line: list = []
+        for c in range(columns):
+            k, v = rows[c * per + i] if c * per + i < len(rows) else ("", "")
+            line += [para(k, BODY), para(v, BODY)]
+        lines.append(line)
+    table = Table(lines, colWidths=[130, 160] * columns, hAlign="LEFT")
+    style = [("GRID", (0, 0), (-1, -1), 0.4, GRID), ("VALIGN", (0, 0), (-1, -1), "TOP")]
+    style += [("BACKGROUND", (c * 2, 0), (c * 2, -1), ZEBRA) for c in range(columns)]
+    table.setStyle(TableStyle(style))
     return table
+
+
+def _heading(text: str, need: float = 80) -> list:
+    """A heading that starts a new page only when less than `need` points are left (never leaves it stranded)."""
+    return [CondPageBreak(need), para(text, H2)]
 
 
 def _summary_rows(summary: dict) -> list[tuple[str, object]]:
@@ -123,6 +139,9 @@ def _summary_rows(summary: dict) -> list[tuple[str, object]]:
         ("Not processed", summary["not_processed"]), ("Validations failed", summary["validations_failed"]),
         ("Recovery attempts", summary["recovery_attempts"]), ("Overall outcome", summary.get("outcome_label", "")),
     ]
+
+
+VALIDATION_LABELS = {"passed": "passed", "failed": "failed", "not_checked": "—"}
 
 
 def _confidence(row: dict) -> str:
@@ -136,7 +155,8 @@ def _field_table(doc: dict) -> Table:
         [
             para(r["field"]), para(r["extracted_value"], empty="(not read)"), para(r["final_value"], empty="(none)"),
             para(_confidence(r)), para(r["verification_status"]), para(r["recovery_status_label"]),
-            para(r["validation_result"]), para("" if r["source_page"] is None else r["source_page"]),
+            para(VALIDATION_LABELS.get(r["validation_result"], r["validation_result"])),
+            para("" if r["source_page"] is None else r["source_page"]),
         ]
         for r in doc["fields"]
     ]
@@ -151,17 +171,17 @@ def _actual(v: dict) -> str:
 
 
 def _section(doc: dict) -> list:
-    out: list = [para(f"Document: {doc['filename']}", H1)]
+    out: list = [CondPageBreak(160), para(f"Document: {doc['filename']}", DOC_H)]
     out.append(_pairs([
         ("Document ID", doc["id"]), ("Pages processed", "Page 1 only"), ("Outcome", doc["outcome_label"]),
     ]))
-    out += [para("Summary", H2), _pairs(_summary_rows({**doc["summary"], "outcome_label": doc["outcome_label"]}))]
+    out += [*_heading("Summary", 120), _pairs(_summary_rows({**doc["summary"], "outcome_label": doc["outcome_label"]}), 2)]
 
-    out += [para("Fields", H2)]
+    out += _heading("Fields")
     out.append(_field_table(doc) if doc["fields"] else para("No fields were extracted.", NOTE))
 
     failed = [v for v in doc["validations"] if v["status"] == "failed"]
-    out.append(para("Validation failures", H2))
+    out += _heading("Validation failures")
     if failed:
         out.append(_table(
             ["Rule", "Severity", "What was read", "Expected", "Why it failed", "What to do"],
@@ -172,7 +192,7 @@ def _section(doc: dict) -> list:
     else:
         out.append(para("No validation failed.", NOTE))
 
-    out.append(para("Recovery history", H2))
+    out += _heading("Recovery history")
     if doc["recovery_events"]:
         out.append(_table(
             ["Run", "Field", "Attempt", "Method", "Diagnosis", "Original", "Recovered", "Check", "Outcome"],
@@ -184,7 +204,7 @@ def _section(doc: dict) -> list:
     else:
         out.append(para("No recovery attempts were recorded.", NOTE))
 
-    out.append(para("Original and recovered values", H2))
+    out += _heading("Original and recovered values")
     if doc["recoveries"]:
         out.append(_table(
             ["Field", "Original", "Recovered or suggested", "Kind", "Method", "Basis"],
@@ -196,7 +216,7 @@ def _section(doc: dict) -> list:
     else:
         out.append(para("No value was recovered or suggested.", NOTE))
 
-    out.append(para("Human corrections", H2))
+    out += _heading("Human corrections")
     if doc["human_corrections"]:
         out.append(_table(
             ["Field", "Original", "Updated", "Decision", "Validation", "Time", "Note"],
@@ -210,7 +230,7 @@ def _section(doc: dict) -> list:
 
     s = doc["summary"]
     out += [
-        para("Final outcome", H2),
+        *_heading("Final outcome", 60),
         para(f"{doc['outcome_label']}. {s['verified']} verified, {s['recovered']} recovered and verified by rule, "
              f"{s['pending_verification']} awaiting verification, {s['needs_review']} needing human review, "
              f"{s['human_reviewed']} reviewed by a person (not machine-verified), {s['rejected']} rejected, "
@@ -224,17 +244,17 @@ def _library_page(report: dict) -> list:
     out: list = [
         para("Library report", H2),
         _pairs([("Documents", f"{n} documents"), ("Generated", report["generated_at"])]),
-        para("Summary", H2), _pairs(_summary_rows(report["summary"])),
+        para("Summary", H2), _pairs(_summary_rows(report["summary"]), 2),
     ]
     if n:
-        out.append(para("Documents", H2))
+        out += _heading("Documents")
         out.append(_table(
             ["Filename", "Document ID", "Outcome", "Fields", "Verified", "Recovered", "Not machine-verified"],
             [[para(d["filename"]), para(d["id"]), para(d["outcome_label"]), para(d["summary"]["fields"]),
               para(d["summary"]["verified"]), para(d["summary"]["recovered"]),
               para(d["summary"]["needs_review"] + d["summary"]["pending_verification"] + d["summary"]["human_reviewed"]
                    + d["summary"]["rejected"] + d["summary"]["not_processed"])] for d in report["documents"]],
-            [170, 200, 100, 40, 50, 55, 55],
+            [150, 190, 100, 40, 50, 55, 90],
         ))
     return out
 
@@ -250,13 +270,12 @@ def render_pdf(report: dict) -> bytes:
                   leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)
     doc.addPageTemplates([PageTemplate(id="page", frames=[frame])])
 
-    story: list = [para(report["title"], H1), para(f"Generated {report['generated_at']}", NOTE), Spacer(1, 6)]
+    story: list = [para(report["title"], H1), para(f"Generated {report['generated_at']}", NOTE)]
     if report["scope"] == "library":
         story += _library_page(report)
         for d in report["documents"]:
             story += [PageBreak(), *_section(d)]
     else:
-        story.append(_pairs([("Generated", report["generated_at"])]))
         story += _section(report["documents"][0])
     doc.build(story, canvasmaker=_canvas_class(report["generated_at"]))
     return buffer.getvalue()
