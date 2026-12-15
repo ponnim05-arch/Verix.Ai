@@ -41,7 +41,7 @@ uvicorn app.main:create_app --factory --port 8000
 cd frontend && npm run dev
 ```
 
-Open http://localhost:5173 and upload an invoice. To try the demo scenarios, generate invoices with known answers:
+Open http://localhost:5173. The sidebar reaches every module: Overview, Upload (with sample invoices), Library, Review queue, Recovery logs, Reports and Settings. A person's review is shown as "Reviewed by you" and never turns a field green. Light and dark themes follow your system and can be toggled in the sidebar. To try the demo scenarios, generate invoices with known answers:
 
 ```bash
 cd backend && python -c "
@@ -158,7 +158,7 @@ It prints the match rate, "unknown" rate, wrong-answer rate and speed per model.
 
 ```bash
 cd backend && pytest        # backend, including API and acceptance tests
-cd frontend && npm test     # components and upload page
+cd frontend && npm test     # router, ribbon, review form, pages, api client (123 tests)
 ```
 
 ## Notes

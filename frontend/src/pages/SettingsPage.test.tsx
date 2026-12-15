@@ -27,7 +27,7 @@ describe('SettingsPage', () => {
     expect(screen.getByLabelText(/api key/i)).toHaveAttribute('type', 'password')
     expect(screen.getByLabelText(/model/i)).toHaveAttribute('placeholder', 'nvidia/nemotron-nano-12b-v2-vl')
     pick('openrouter')
-    expect(screen.getByLabelText(/model/i)).toHaveAttribute('placeholder', 'openai/gpt-6.1-terra')
+    expect(screen.getByLabelText(/model/i)).toHaveAttribute('placeholder', 'qwen/qwen4-35b-a3b')
   })
 
   it('refuses to save a provider without a key', () => {

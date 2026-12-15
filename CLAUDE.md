@@ -17,8 +17,9 @@ hint only; it never verifies a field.
   `ocr`, `extract`, `confidence`, `recovery` (enhance re-OCR, alt OCR, vision; budget 3 attempts / 15 s),
   `pipeline`, `crypto` (AES-256-GCM `Vault`, key loading), `sqlite_backend` (one encrypted `documents` table, scoped by workspace), `db` (`Store` over a `Backend` protocol), `storage` (`make_store`), `vision` (OpenRouter + NVIDIA providers, per-request settings, strict header validation), `limits` (in-memory sliding-window upload limit), `events` (server-built timeline), `review` (human review, never verifies), `export` (JSON/CSV, formula-safe), `samples` (generated demo invoices, also used by tests), `main` (FastAPI).
 - API (all workspace-scoped, fixed-string errors): `GET /api/health`; `POST/GET/DELETE /api/documents`, `GET /api/documents/{id}`, `.../image`, `.../export`; `PUT/DELETE /api/documents/{id}/fields/{field}/review`; `GET /api/export`, `GET /api/stats`; `GET /api/samples`, `POST /api/samples/{name}`. Uploads and samples share one path (`process_bytes`): 15 MB checked by Content-Length first, 20 per 10 min per workspace (`VERIX_UPLOADS_PER_10MIN`, 0 = off), 3 parallel OCR jobs.
-- `frontend/src`: React 19 + Vite + TypeScript. Pages: Upload, Results, Settings. `types.ts` is generated
-  from `shared/document-result.schema.json` (`backend/scripts/export_schema.py`, then json2ts).
+- `frontend/src`: React 19 + Vite + TypeScript, hash router (`router.ts`: `#/`, `#/upload`, `#/library`, `#/review`, `#/logs`, `#/reports`, `#/settings`, `#/doc/<id>`). `components/Shell` (sidebar, theme toggle), `TrustRibbon`, `FieldTable`, `ReviewForm`, `SourceOverlay`, `SourceCrop`; `pages/*` one per module; `workspace.tsx` (library, stats and the needs-review documents, capped at 50, shared by the sidebar badge, Overview and the queue); `lib/` pure helpers; `styles/` (tokens incl. dark theme). Fonts are self-hosted IBM Plex. `types.ts` is generated
+  from `shared/document-result.schema.json` (`backend/scripts/export_schema.py`, then json2ts); `apitypes.ts` holds the other payload types.
+- UI rule: only server status `verified`/`recovered_verified` is ever green. A human review shows as indigo "Reviewed by you" with the person's value labelled not machine-verified; missing = "Not read".
 - `docs/superpowers/specs` and `docs/superpowers/plans`: the approved design (Phases 1-4) and the Phase 1 plan.
 
 ## Run and test
@@ -52,7 +53,7 @@ Phase 1 (core engine, API, minimal UI) is complete, plus the NVIDIA provider and
 Two independent reviews were done and their Critical/Important findings fixed. Storage is SQLite with AES-256-GCM
 encryption, scoped per anonymous workspace cookie (replaces the Supabase backend). Hardening and features added: GSTIN check character,
 Due Date/Sub Total label fix, 413 before spooling, header validation, rate and concurrency limits, events timeline, field review,
-export, samples, health. Backend 371 tests passing.
+export, samples, health. Backend 371 tests passing. Frontend rebuilt as a premium multi-page app (Overview, Upload, Library, Review queue, Recovery logs, Reports, Settings, Document), light and dark themes; 123 frontend tests passing, oxlint clean, checked in a real browser at 1440 and 390 px.
 
 NOT verified: the OpenRouter and NVIDIA calls have never run live (the build sandbox blocked both
 hosts). Run `backend/scripts/compare_vision_models.py` with your own key (`--provider nvidia|openrouter`);
