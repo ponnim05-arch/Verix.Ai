@@ -178,6 +178,37 @@ class SqliteBackend:
 
         return self._run_write("update_result", work)
 
+    def mutate_result(
+        self, workspace: str, doc_id: str, change: Callable[[dict], tuple[dict, int, int, int]]
+    ) -> bool:
+        """Read, change and write one row while holding the lock and a write transaction."""
+
+        def work() -> bool:
+            self._conn.execute("BEGIN IMMEDIATE")
+            found = self._conn.execute(
+                "SELECT result FROM documents WHERE workspace = ? AND id = ?", (workspace, doc_id)
+            ).fetchone()
+            if found is None:
+                self._conn.rollback()
+                return False
+            result, verified, recovered, needs_review = change(json.loads(self._dec("result", doc_id, found[0])))
+            self._conn.execute(
+                "UPDATE documents SET result = ?, verified = ?, recovered = ?, needs_review = ?"
+                " WHERE workspace = ? AND id = ?",
+                (
+                    self._enc("result", doc_id, json.dumps(result).encode()),
+                    int(verified),
+                    int(recovered),
+                    int(needs_review),
+                    workspace,
+                    doc_id,
+                ),
+            )
+            self._conn.commit()
+            return True
+
+        return self._run_write("mutate_result", work)
+
     def delete_document(self, workspace: str, doc_id: str) -> bool:
         def work() -> bool:
             cur = self._conn.execute(

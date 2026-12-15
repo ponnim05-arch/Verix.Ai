@@ -5,6 +5,7 @@ key (a hash of the visitor's cookie token), so one visitor can never reach anoth
 """
 
 import re
+from collections.abc import Callable
 from typing import Protocol
 
 from pydantic import BaseModel
@@ -38,6 +39,10 @@ class Backend(Protocol):
 
     def update_result(
         self, workspace: str, doc_id: str, result: dict, verified: int, recovered: int, needs_review: int
+    ) -> bool: ...
+
+    def mutate_result(
+        self, workspace: str, doc_id: str, change: Callable[[dict], tuple[dict, int, int, int]]
     ) -> bool: ...
 
     def delete_document(self, workspace: str, doc_id: str) -> bool: ...
@@ -94,6 +99,27 @@ class Store:
         return self.backend.update_result(
             workspace, result.id, result.model_dump(mode="json"), verified, recovered, needs_review
         )
+
+    def mutate(
+        self, workspace: str, doc_id: str, change: Callable[[DocumentResult], DocumentResult]
+    ) -> DocumentResult | None:
+        """Read, change and write one document as a single atomic step.
+
+        `change` receives the stored result and returns the changed one. If it raises, nothing is written
+        and the exception propagates. Returns None when the document does not exist in this workspace.
+        """
+        if not _ID.fullmatch(doc_id):
+            return None
+        changed: list[DocumentResult] = []
+
+        def transform(data: dict) -> tuple[dict, int, int, int]:
+            result = change(DocumentResult.model_validate(data))
+            changed.append(result)
+            return (result.model_dump(mode="json"), *_counts(result))
+
+        if not self.backend.mutate_result(workspace, doc_id, transform):
+            return None
+        return changed[0]
 
     def delete(self, workspace: str, doc_id: str) -> bool:
         if not _ID.fullmatch(doc_id):

@@ -224,15 +224,15 @@ def create_app(
         return Response(status_code=204)
 
     def edit_review(request: Request, doc_id: str, change) -> DocumentResult:
-        workspace = request.state.workspace
-        result = store.get(workspace, doc_id)
+        def apply(result: DocumentResult) -> DocumentResult:
+            try:
+                change(result)
+            except ReviewRejected as exc:
+                raise HTTPException(exc.status, exc.message) from exc
+            return result
+
+        result = store.mutate(request.state.workspace, doc_id, apply)
         if result is None:
-            raise HTTPException(404, "Document not found.")
-        try:
-            change(result)
-        except ReviewRejected as exc:
-            raise HTTPException(exc.status, exc.message) from exc
-        if not store.update(workspace, result):
             raise HTTPException(404, "Document not found.")
         return result
 
@@ -270,14 +270,15 @@ def create_app(
     def export_document(request: Request, doc_id: str, format: str = "json") -> Response:
         check_format(format)
         workspace = request.state.workspace
-        result = store.get(workspace, doc_id)
-        if result is None:
-            raise HTTPException(404, "Document not found.")
-        append_event(
-            result,
-            Event(at=iso_utc(datetime.now(timezone.utc)), kind="export", message=f"Exported as {format}"),
+        result = store.mutate(
+            workspace,
+            doc_id,
+            lambda r: append_event(
+                r, Event(at=iso_utc(datetime.now(timezone.utc)), kind="export", message=f"Exported as {format}")
+            )
+            or r,
         )
-        if not store.update(workspace, result):
+        if result is None:
             raise HTTPException(404, "Document not found.")
         return export_response(result, format)
 
