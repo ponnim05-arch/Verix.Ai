@@ -1,0 +1,53 @@
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { navigate, parseHash, routeHref, routeTitle, useRoute } from './router'
+
+describe('parseHash', () => {
+  it.each([
+    ['', { name: 'overview' }],
+    ['#/', { name: 'overview' }],
+    ['#/upload', { name: 'upload' }],
+    ['#/library', { name: 'library' }],
+    ['#/review', { name: 'review' }],
+    ['#/logs', { name: 'logs' }],
+    ['#/reports', { name: 'reports' }],
+    ['#/settings', { name: 'settings' }],
+    ['#/doc/abc123', { name: 'doc', id: 'abc123' }],
+  ])('%s', (hash, route) => expect(parseHash(hash)).toEqual(route))
+
+  it('sends anything unknown to the overview', () => {
+    expect(parseHash('#/nope')).toEqual({ name: 'overview' })
+    expect(parseHash('#/doc/')).toEqual({ name: 'overview' })
+    expect(parseHash('#/doc/a/b')).toEqual({ name: 'overview' })
+    expect(parseHash('#/doc/<script>')).toEqual({ name: 'overview' })
+  })
+})
+
+it('builds a link for every route and round-trips it', () => {
+  expect(routeHref({ name: 'doc', id: 'x1' })).toBe('#/doc/x1')
+  expect(routeHref({ name: 'overview' })).toBe('#/')
+  expect(parseHash(routeHref({ name: 'logs' }))).toEqual({ name: 'logs' })
+})
+
+it('names every page for the document title', () => {
+  expect(routeTitle({ name: 'review' })).toBe('Review queue')
+  expect(routeTitle({ name: 'doc', id: 'x' })).toBe('Document')
+})
+
+describe('useRoute', () => {
+  beforeEach(() => {
+    window.location.hash = ''
+  })
+
+  it('follows navigation, back and forward', async () => {
+    const { result } = renderHook(() => useRoute())
+    expect(result.current).toEqual({ name: 'overview' })
+    act(() => navigate({ name: 'library' }))
+    await waitFor(() => expect(result.current).toEqual({ name: 'library' }))
+    act(() => {
+      window.location.hash = '#/doc/q9'
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    })
+    expect(result.current).toEqual({ name: 'doc', id: 'q9' })
+  })
+})
