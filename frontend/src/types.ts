@@ -111,6 +111,7 @@ export type RecoveryAttempts = number;
 export type Rejected = number;
 export type ValidationsFailed = number;
 export type Verified = number;
+export type ValidatedOn = string | null;
 export type Attempted = string[];
 export type Expected = string;
 export type FailingFields = string[];
@@ -134,6 +135,7 @@ export interface DocumentResult {
   recovery_runs?: RecoveryRuns;
   rule_results: RuleResults;
   summary?: Summary | null;
+  validated_on?: ValidatedOn;
   validations?: Validations;
   warnings?: Warnings;
 }

@@ -225,8 +225,12 @@ def ensure_derived(
     rules_enabled: Collection[str] | None = None,
     required_fields: tuple[str, ...] | None = None,
 ) -> DocumentResult:
-    """Return a copy of `result` with state, validations, summary and outcome (re)computed."""
-    today = today or date.today()
+    """Return a copy of `result` with state, validations, summary and outcome (re)computed.
+
+    The rules are judged "as of" `today`, else the date recorded in `result.validated_on` (set when it was
+    processed or recovered, so a stored result does not change with the clock), else the current date (old rows).
+    """
+    today = today or (date.fromisoformat(result.validated_on) if result.validated_on else date.today())
     enabled = rules_from_env() if rules_enabled is None else rules_enabled
     required = required_fields_from_env() if required_fields is None else required_fields
     out = result.model_copy(deep=True)

@@ -220,7 +220,7 @@ def _section(doc: dict) -> list:
     if doc["human_corrections"]:
         out.append(_table(
             ["Field", "Original", "Updated", "Decision", "Validation", "Time", "Note"],
-            [[para(c["field"]), para(c["original_value"], empty="(not read)"), para(c["updated_value"]),
+            [[para(c["field"]), para(c["original_value"], empty="(not read)"), para("Rejected" if c["decision"] == "rejected" else c["updated_value"]),
               para(c["decision"]), para(c["validation"]), para(c["at"]), para(c["note"])]
              for c in doc["human_corrections"]],
             [70, 100, 100, 70, 60, 90, 200],

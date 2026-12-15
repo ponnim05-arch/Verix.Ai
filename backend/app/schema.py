@@ -3,7 +3,9 @@
 from enum import Enum
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from datetime import date
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class _Model(BaseModel):
@@ -196,3 +198,11 @@ class DocumentResult(_Model):
     recovery_runs: int = 0
     outcome: Literal["verified", "recovered", "needs_review", "not_processed"] | None = None  # derived
     summary: Summary | None = None  # derived
+    validated_on: str | None = None  # ISO date the rules were last evaluated on; None for rows stored before it existed
+
+    @field_validator("validated_on")
+    @classmethod
+    def _iso_date(cls, value: str | None) -> str | None:
+        if value is not None:
+            date.fromisoformat(value)
+        return value

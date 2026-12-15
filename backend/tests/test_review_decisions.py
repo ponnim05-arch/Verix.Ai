@@ -205,3 +205,18 @@ def test_braces_in_a_value_cannot_break_the_audit_message(tmp_path):
     response = put(client, doc_id, "customer_name", decision="corrected", value="{name} {}")
     assert response.status_code == 200
     assert "{name} {}" in review_events(response.json())[-1]["message"]
+
+
+# ----------------------------------------------------------------------------- review fix I3: a rejection is not an update
+def test_the_json_and_csv_exports_do_not_show_a_rejected_reading_as_the_persons_value(env):
+    import csv, io
+
+    client, _, doc_id = env
+    put(client, doc_id, "total", decision="rejected")
+    report = client.get(f"/api/documents/{doc_id}/export?format=json").json()["report"]["documents"][0]
+    correction = next(c for c in report["human_corrections"] if c["field"] == "total")
+    assert correction["updated_value"] is None and correction["rejected_reading"] == "25,000.00"
+    assert correction["decision"] == "rejected"
+    rows = list(csv.DictReader(io.StringIO(client.get(f"/api/documents/{doc_id}/export?format=csv").text)))
+    total = next(r for r in rows if r["field"] == "total")
+    assert total["human_decision"] == "rejected" and total["human_value"] == ""

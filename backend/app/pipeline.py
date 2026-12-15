@@ -341,5 +341,6 @@ def process_document(
         rule_results=[_run_rule(name, final_texts, today) for name in RULE_INPUTS],
         warnings=warnings,
         recovery_events=recovery_events,
+        validated_on=today.isoformat(),
     )
     return ensure_derived(result, today)

@@ -56,13 +56,22 @@ def _recovery_status(record: FieldRecord, result: DocumentResult) -> str:
     return "unsuccessful" if _attempted(record, result) else "not_attempted"
 
 
+_CONFIRMING = ("totals", "date", "gstin")
+
+
+def _confirms(rule: str, field: str) -> bool:
+    """A passing check counts as 'passed' for a field only when it confirms it: totals, date and GSTIN, or the
+    field's own invoice-number format. The GST-rate check is a hint and a presence check proves nothing."""
+    return rule in _CONFIRMING or (rule == "invoice_number" and field == "invoice_number")
+
+
 def _validation_result(record: FieldRecord, result: DocumentResult) -> str:
-    """failed only when this field itself caused a failed check; passed when a covering check passed;
-    not_checked when no check covers it (or the checks that cover it failed for other fields)."""
+    """failed only when this field itself caused a failed check; passed when a confirming check covering it
+    passed; not_checked otherwise (no check, only hints, or the checks that cover it failed for other fields)."""
     covering = [v for v in result.validations if record.field in v.fields]
     if any(v.status == "failed" and record.field in v.failing_fields for v in covering):
         return "failed"
-    return "passed" if any(v.status == "passed" for v in covering) else "not_checked"
+    return "passed" if any(v.status == "passed" and _confirms(v.rule, record.field) for v in covering) else "not_checked"
 
 
 def _field_row(record: FieldRecord, result: DocumentResult) -> dict:
@@ -84,7 +93,9 @@ def _field_row(record: FieldRecord, result: DocumentResult) -> dict:
         "validation_result": _validation_result(record, result),
         "source_page": record.source.page if record.source else None,
         "human_decision": review.decision if review else None,
-        "human_value": review.value if review else None,
+        # a rejection is not an update: the rejected reading is reported separately and is never the person's value
+        "human_value": review.value if review and review.decision != "rejected" else None,
+        "rejected_reading": review.value if review and review.decision == "rejected" else None,
         "human_note": review.note if review else None,
     }
 
@@ -116,7 +127,8 @@ def _corrections(result: DocumentResult) -> list[dict]:
             out.append({
                 "field": record.field,
                 "original_value": r.previous_value if r.previous_value is not None else record.original_value,
-                "updated_value": r.value,
+                "updated_value": None if r.decision == "rejected" else r.value,
+                "rejected_reading": r.value if r.decision == "rejected" else None,
                 "decision": r.decision, "validation": r.validation, "at": r.at, "note": r.note,
             })
     return out

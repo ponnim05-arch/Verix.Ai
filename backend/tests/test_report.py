@@ -60,7 +60,7 @@ def test_validation_result_per_field_and_validations_with_explanations():
     doc = build_report(make(), now=NOW)["documents"][0]
     rows = {r["field"]: r for r in doc["fields"]}
     assert rows["date"]["validation_result"] == "failed"  # an unread date cannot be checked
-    assert rows["tax"]["validation_result"] in ("passed", "failed")
+    assert rows["tax"]["validation_result"] in ("passed", "failed", "not_checked")
     failed = [v for v in doc["validations"] if v["status"] == "failed"]
     assert failed and all(v["reason"] and v["suggestion"] and v["expected"] for v in failed)
     assert len(failed) == doc["summary"]["validations_failed"]
@@ -131,8 +131,8 @@ def test_verified_field_is_not_failed_because_of_another_fields_check():
     assert rows["invoice_number"]["validation_result"] == "passed"
     assert rows["date"]["validation_result"] == "passed"
     assert rows["total"]["validation_result"] == "failed"
-    # the totals check failed only because total was unread; subtotal is covered by a passing rate check
-    assert rows["subtotal"]["validation_result"] == "passed"
+    # the totals check failed only because total was unread; the rate check is a hint and confirms nothing
+    assert rows["subtotal"]["validation_result"] == "not_checked"
     assert rows["gstin"]["validation_result"] == "failed"  # unread GSTIN is the cause of its own failed check
 
 
@@ -151,3 +151,41 @@ def test_field_in_a_failed_check_it_did_not_cause_and_no_passing_check_is_not_ch
     rows = {r["field"]: r for r in doc["fields"]}
     assert rows["subtotal"]["validation_result"] == "not_checked"  # totals failed for tax; gst_rate failed for tax
     assert rows["tax"]["validation_result"] == "failed"
+
+
+# ----------------------------------------------------------------------------- review fixes (I3, M2)
+def test_a_rejected_review_is_never_presented_as_the_persons_updated_value():
+    fields = rich_fields()
+    fields[2].review = Review(decision="rejected", value="25,000.00", at=AT, previous_value="25,0O0.00")
+    fields[5].review = Review(decision="corrected", value="Acme Ltd", at=AT, previous_value="Acme Lt", validation="not_checked")
+    doc = build_report(make(fields), now=NOW)["documents"][0]
+    rows = {r["field"]: r for r in doc["fields"]}
+    assert rows["total"]["human_decision"] == "rejected" and rows["total"]["human_value"] is None
+    assert rows["total"]["rejected_reading"] == "25,000.00"
+    assert rows["customer_name"]["human_value"] == "Acme Ltd" and rows["customer_name"]["rejected_reading"] is None
+    corrections = {c["field"]: c for c in doc["human_corrections"]}
+    assert corrections["total"]["updated_value"] is None and corrections["total"]["rejected_reading"] == "25,000.00"
+    assert corrections["total"]["original_value"] == "25,0O0.00" and corrections["total"]["decision"] == "rejected"
+    assert corrections["customer_name"]["updated_value"] == "Acme Ltd" and corrections["customer_name"]["rejected_reading"] is None
+
+
+def test_a_hint_alone_never_makes_a_field_passed():
+    """tax is covered by totals (failed: total unread) and by the gst_rate hint (passed): that is not_checked."""
+    from docfactory import verified, needs_review
+
+    fields = [verified("subtotal", "1,000.00"), verified("tax", "180.00"), needs_review("total", None)]
+    doc = build_report(make(fields), now=NOW)["documents"][0]
+    assert next(v for v in doc["validations"] if v["rule"] == "gst_rate")["status"] == "passed"
+    rows = {r["field"]: r for r in doc["fields"]}
+    assert rows["subtotal"]["validation_result"] == "not_checked"
+    assert rows["tax"]["validation_result"] == "not_checked"
+    assert rows["total"]["validation_result"] == "failed"
+
+
+def test_a_confirming_check_still_makes_a_field_passed():
+    from docfactory import verified
+
+    fields = [verified("subtotal", "1,000.00"), verified("tax", "180.00"), verified("total", "1,180.00"),
+              verified("date", "01/01/2025"), verified("invoice_number", "INV-001")]
+    rows = {r["field"]: r["validation_result"] for r in build_report(make(fields), now=NOW)["documents"][0]["fields"]}
+    assert rows["subtotal"] == rows["tax"] == rows["total"] == rows["date"] == rows["invoice_number"] == "passed"

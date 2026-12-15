@@ -18,6 +18,8 @@ DEFAULT_MANUAL_RECOVERY_ATTEMPTS = 5
 MAX_RECOVERY_ATTEMPTS = 10
 DEFAULT_MAX_RECOVERY_RUNS = 3
 MAX_RECOVERY_RUNS = 100
+DEFAULT_MANUAL_RECOVERY_SECONDS = 45
+MAX_MANUAL_RECOVERY_SECONDS = 600
 DEFAULT_RECOVERIES_PER_10MIN = 30
 WINDOW_SECONDS = 600
 
@@ -60,6 +62,13 @@ def manual_recovery_attempts_from_env(env: Mapping[str, str]) -> int:
     """VERIX_MANUAL_RECOVERY_ATTEMPTS: attempts per field in a manual recovery run (1 to 10, default 5)."""
     return _int_setting(
         env, "VERIX_MANUAL_RECOVERY_ATTEMPTS", DEFAULT_MANUAL_RECOVERY_ATTEMPTS, MAX_RECOVERY_ATTEMPTS, minimum=1
+    )
+
+
+def manual_recovery_seconds_from_env(env: Mapping[str, str]) -> int:
+    """VERIX_MANUAL_RECOVERY_SECONDS: time limit of one manual recovery run (1 to 600, default 45); checked between fields."""
+    return _int_setting(
+        env, "VERIX_MANUAL_RECOVERY_SECONDS", DEFAULT_MANUAL_RECOVERY_SECONDS, MAX_MANUAL_RECOVERY_SECONDS, minimum=1
     )
 
 

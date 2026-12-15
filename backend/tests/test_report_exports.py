@@ -305,3 +305,13 @@ def test_single_pdf_page_one_is_not_left_mostly_empty_and_validation_is_consiste
     head = csv_rows[0]
     by_field = {r[head.index("field")]: r[head.index("validation_result")] for r in csv_rows[1:]}
     assert by_field["invoice_number"] == "passed" and by_field["total"] == "failed"
+
+
+def test_the_pdf_says_rejected_instead_of_showing_the_rejected_reading_as_updated(env):
+    client, app = env
+    fields = rich_fields()
+    fields[2].review = Review(decision="rejected", value="REJECTED-READING-9", at=AT, previous_value="25,0O0.00")
+    doc_id = store_doc(client, app, fields)
+    text = flat(pdf_text(pdf_doc(client.get(f"/api/documents/{doc_id}/export?format=pdf"))))
+    section = text[text.index("Human corrections"):]
+    assert "Rejected" in section and "REJECTED-READING-9" not in section

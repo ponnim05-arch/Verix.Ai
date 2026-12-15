@@ -34,6 +34,7 @@ from app.limits import (
     limit_from_env,
     max_docs_from_env,
     manual_recovery_attempts_from_env,
+    manual_recovery_seconds_from_env,
     max_ocr_jobs_from_env,
     max_recovery_runs_from_env,
     recoveries_limit_from_env,
@@ -124,6 +125,7 @@ def create_app(
     recover_limiter = SlidingWindowLimiter(recoveries_limit_from_env(os.environ))
     max_recovery_runs = max_recovery_runs_from_env(os.environ)
     manual_attempts = manual_recovery_attempts_from_env(os.environ)
+    manual_seconds = manual_recovery_seconds_from_env(os.environ)
     recovering: set[tuple[str, str]] = set()  # (workspace, document) with a recovery in flight
     recovering_lock = threading.Lock()
 
@@ -303,6 +305,8 @@ def create_app(
                 change(result)
             except ReviewRejected as exc:
                 raise HTTPException(exc.status, exc.message) from exc
+            if result.validated_on is None:  # an old row: pin the date its checks are judged on from now on
+                result.validated_on = datetime.now(timezone.utc).date().isoformat()
             return result
 
         result = store.mutate(request.state.workspace, doc_id, apply)
@@ -367,7 +371,8 @@ def create_app(
                 collector = ErrorCollector(provider, label)
                 try:
                     outcome = recover_document(
-                        current, page, collector, fields=names, budget=RecoveryBudget(max_attempts=manual_attempts)
+                        current, page, collector, fields=names, budget=RecoveryBudget(max_attempts=manual_attempts),
+                        max_seconds=manual_seconds,
                     )
                 except OcrUnavailable as exc:
                     log.error("OCR unavailable: %s", exc)
