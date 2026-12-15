@@ -1,4 +1,4 @@
-import { fieldLabel, formatWhen } from '../lib/fields'
+import { fieldLabel, formatWhen, VALIDATION_LINE } from '../lib/fields'
 import { fieldConfidence } from '../lib/confidence'
 import type { FieldRecord } from '../types'
 import { ConfidenceChip, ConfidenceSignals } from './ConfidenceChip'
@@ -52,10 +52,15 @@ export function EvidencePanel({ field, imageUrl, docName }: Props) {
           <dd>{field.final_value !== null ? <strong className="mono">{field.final_value}</strong> : <span className="value-missing">Not verified</span>}</dd>
           {field.review && (
             <>
-              <dt>Your value (not machine-verified)</dt>
+              <dt>{field.review.decision === 'rejected' ? 'Rejected reading' : 'Your value (not machine-verified)'}</dt>
               <dd>
                 <strong className="mono">{field.review.value}</strong>
-                <span className="value-sub">{field.review.decision === 'rejected' ? 'You rejected this.' : 'You decided this.'} {formatWhen(field.review.at)}</span>
+                <span className="value-sub">
+                  {field.review.decision === 'rejected' ? 'Rejected by you.' : 'You decided this.'} {formatWhen(field.review.at)}
+                </span>
+                {field.review.decision !== 'rejected' && field.review.validation && (
+                  <span className="value-sub">{VALIDATION_LINE[field.review.validation]}</span>
+                )}
               </dd>
             </>
           )}

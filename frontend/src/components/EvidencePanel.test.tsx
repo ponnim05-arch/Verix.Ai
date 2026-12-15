@@ -45,6 +45,21 @@ describe('EvidencePanel', () => {
     expect(screen.getByText('Reviewed by you')).toBeInTheDocument()
   })
 
+  it('shows a rejection as the rejected reading, not as a value you entered', () => {
+    const rejected: FieldRecord = { ...base, state: 'rejected', review: { at: '2026-12-15T10:00:00Z', decision: 'rejected', value: '(no reading)' } }
+    render(<EvidencePanel field={rejected} imageUrl="/p.png" docName="a.png" />)
+    expect(screen.getByText('Rejected reading')).toBeInTheDocument()
+    expect(screen.getByText('(no reading)')).toBeInTheDocument()
+    expect(screen.getByText(/Rejected by you/)).toBeInTheDocument()
+    expect(screen.queryByText('Your value (not machine-verified)')).not.toBeInTheDocument()
+  })
+
+  it('shows what you accepted and the check on it', () => {
+    const accepted: FieldRecord = { ...base, state: 'human_reviewed', review: { at: '2026-12-15T10:00:00Z', decision: 'accepted_suggestion', value: '25,000.00', validation: 'failed' } }
+    render(<EvidencePanel field={accepted} imageUrl="/p.png" docName="a.png" />)
+    expect(screen.getByText('Your value fails the checks — still not machine-verified')).toBeInTheDocument()
+  })
+
   it('labels a machine suggestion as not verified', () => {
     const pending: FieldRecord = { ...base, state: 'pending_verification', suggestion: { value: '25,000.00', method: 'arithmetic', validation: 'not_checked', basis: 'subtotal + tax', at: 't' } }
     render(<EvidencePanel field={pending} imageUrl="/p.png" docName="a.png" />)

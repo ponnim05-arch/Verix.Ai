@@ -166,6 +166,8 @@ const OUTCOMES: Record<Outcome, { label: string; tone: Tone }> = {
   not_processed: { label: 'Not Processed', tone: 'neutral' },
 }
 
+export const outcomeInfo = (outcome: Outcome) => ({ outcome, ...OUTCOMES[outcome] })
+
 export function documentOutcome(doc: DocumentResult): { outcome: Outcome; label: string; tone: Tone } {
   let outcome = doc.outcome
   if (!outcome) {
@@ -175,7 +177,7 @@ export function documentOutcome(doc: DocumentResult): { outcome: Outcome; label:
     else if (open > 0) outcome = 'needs_review'
     else outcome = c.recovered > 0 ? 'recovered' : 'verified'
   }
-  return { outcome, ...OUTCOMES[outcome] }
+  return outcomeInfo(outcome)
 }
 
 const when = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -239,3 +241,10 @@ export function sortValidations(validations: Validation2[]): Validation2[] {
     )
     .map((x) => x.v)
 }
+
+// What the checks said about a person's own value. It is information only: the field never becomes machine-verified.
+export const VALIDATION_LINE = {
+  passed: 'Your value passes the checks — still not machine-verified',
+  failed: 'Your value fails the checks — still not machine-verified',
+  not_checked: 'No check could test your value — still not machine-verified',
+} as const

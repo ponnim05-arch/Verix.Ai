@@ -26,9 +26,12 @@ export interface Sample {
 
 export type ExportFormat = 'json' | 'csv' | 'pdf'
 
+export type ReviewDecision = 'confirmed' | 'corrected' | 'accepted_suggestion' | 'rejected'
+
+// A person's decision. It never verifies anything. `rejected` carries no value: the server keeps the rejected reading.
 export interface ReviewInput {
-  decision: 'confirmed' | 'corrected'
-  value: string
+  decision: ReviewDecision
+  value?: string
   note?: string
 }
 

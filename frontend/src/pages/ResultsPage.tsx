@@ -1,27 +1,26 @@
 import { useEffect, useRef, useState } from 'react'
-import { deleteDocument, exportUrl, getDocument, imageUrl, removeReview, reviewField } from '../api'
+import { deleteDocument, getDocument, imageUrl, removeReview, reviewField } from '../api'
 import type { ReviewInput } from '../apitypes'
 import { ConfirmAction } from '../components/ConfirmAction'
+import { DownloadLink } from '../components/DownloadLink'
 import { EvidencePanel } from '../components/EvidencePanel'
 import { FieldTable } from '../components/FieldTable'
+import { RecoveryPanel } from '../components/RecoveryPanel'
 import { Link } from '../components/Link'
 import { SourceOverlay } from '../components/SourceOverlay'
 import { SummaryStrip } from '../components/SummaryStrip'
 import { TrustRibbon } from '../components/TrustRibbon'
 import { ValidationChecks } from '../components/ValidationDetails'
 import { countFields, fieldLabel, formatWhen, plural, ribbonText } from '../lib/fields'
+import { useRecovery } from '../lib/useRecovery'
 import { navigate } from '../router'
 import { useToast } from '../toast-context'
 import type { DocumentResult } from '../types'
 import { useWorkspace } from '../workspace-context'
 
 export function ResultsPage({ docId }: { docId: string }) {
-  const { summaries, applyDocument, refresh } = useWorkspace()
-  const toast = useToast()
   const [doc, setDoc] = useState<DocumentResult | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [selected, setSelected] = useState<string | null>(null)
-  const evidence = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     let live = true
@@ -40,14 +39,33 @@ export function ResultsPage({ docId }: { docId: string }) {
     )
   }
   if (!doc) return <p className="muted-text">Loading the document.</p>
+  return <DocumentView key={doc.id} doc={doc} onDoc={setDoc} />
+}
 
+function DocumentView({ doc, onDoc }: { doc: DocumentResult; onDoc: (doc: DocumentResult) => void }) {
+  const { summaries, applyDocument, refresh } = useWorkspace()
+  const toast = useToast()
+  const [selected, setSelected] = useState<string | null>(null)
+  const evidence = useRef<HTMLDivElement>(null)
   const changed = (next: DocumentResult) => {
-    setDoc(next)
+    onDoc(next)
     applyDocument(next)
   }
+  const recovery = useRecovery({
+    doc,
+    onResult: (next) => {
+      changed(next)
+      void refresh() // the library and the totals follow the server
+    },
+    onSettled: (note) => { if (note.kind !== 'error') toast(note.message) },
+  })
   const review = async (field: string, input: ReviewInput) => {
     changed(await reviewField(doc.id, field, input))
-    toast(`Review saved for ${fieldLabel(field)}. It stays marked as not machine-verified.`)
+    toast(
+      input.decision === 'rejected'
+        ? `You rejected the reading for ${fieldLabel(field)}. It still needs a value from you.`
+        : `Review saved for ${fieldLabel(field)}. It stays marked as not machine-verified.`,
+    )
   }
   const unreview = async (field: string) => {
     changed(await removeReview(doc.id, field))
@@ -91,13 +109,15 @@ export function ResultsPage({ docId }: { docId: string }) {
           </div>
         </div>
         <div className="doc-actions">
-          <a className="btn btn-secondary" href={exportUrl('json', doc.id)} download>Export JSON</a>
-          <a className="btn btn-secondary" href={exportUrl('csv', doc.id)} download>Export CSV</a>
+          <DownloadLink format="pdf" id={doc.id}>Export PDF</DownloadLink>
+          <DownloadLink format="json" id={doc.id}>Export JSON</DownloadLink>
+          <DownloadLink format="csv" id={doc.id}>Export CSV</DownloadLink>
           <ConfirmAction label="Delete" question="Delete this document and its page image?" confirmLabel="Delete document" onConfirm={remove} />
         </div>
       </header>
 
       <SummaryStrip doc={doc} />
+      <RecoveryPanel doc={doc} control={recovery} />
 
       <div className="split">
         <div className="doc-side">
@@ -122,10 +142,17 @@ export function ResultsPage({ docId }: { docId: string }) {
             rules={doc.rule_results}
             validations={validations}
             events={doc.recovery_events ?? []}
+            reviewEvents={doc.events ?? []}
             selected={focus?.field}
             onSelect={select}
             onReview={review}
             onRemoveReview={unreview}
+            retry={{
+              run: (field) => void recovery.run([field]),
+              running: recovery.running,
+              target: recovery.target,
+              note: recovery.note && recovery.note.docId === doc.id && recovery.note.target ? { field: recovery.note.target, kind: recovery.note.kind, message: recovery.note.message } : null,
+            }}
           />
         </section>
       </div>

@@ -36,11 +36,6 @@ function Item({ item, onReview, onRemove }: { item: QueueItem; onReview: (i: Que
         <p className="queue-reading">
           {field.original_value !== null ? <>Read as: <code className="mono">{field.original_value}</code></> : <span className="value-missing">Could not read</span>}
         </p>
-        {field.suggestion && (
-          <p className="queue-reading">
-            Machine suggestion (not verified): <code className="mono">{field.suggestion.value}</code>
-          </p>
-        )}
         <div className="queue-conf"><ConfidenceChip field={field} /></div>
         {isReviewed(field) ? (
           <ReviewedNote field={field} onRemove={() => onRemove(item)} />

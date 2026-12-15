@@ -107,3 +107,12 @@ export const imageUrl = (id: string) => `/api/documents/${id}/image`
 
 export const exportUrl = (format: ExportFormat, id?: string) =>
   id ? `/api/documents/${id}/export?format=${format}` : `/api/export?format=${format}`
+
+// The report as a file, fetched in the page so a failure can be explained (a bare download link fails silently). The file
+// name is the server's when it is a plain name; anything with a path in it is replaced.
+export async function fetchExport(format: ExportFormat, id?: string): Promise<{ blob: Blob; filename: string }> {
+  const response = await send(exportUrl(format, id))
+  const named = /filename="?([^";]+)"?/.exec(response.headers.get('Content-Disposition') ?? '')?.[1]
+  const safe = named && /^[A-Za-z0-9._-]+$/.test(named) && !named.includes('..') ? named : `verix-report.${format}`
+  return { blob: await response.blob(), filename: safe }
+}

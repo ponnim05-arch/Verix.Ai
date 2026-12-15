@@ -1,8 +1,9 @@
 import { useId, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { ReviewInput } from '../apitypes'
-import { formatWhen } from '../lib/fields'
-import type { FieldRecord } from '../types'
+import { formatWhen, VALIDATION_LINE } from '../lib/fields'
+import type { Event, FieldRecord } from '../types'
+import { ConfirmAction } from './ConfirmAction'
 
 interface Props {
   field: FieldRecord
@@ -31,6 +32,7 @@ export function ReviewForm({ field, onSave }: Props) {
 
   const extra = note.trim() ? { note: note.trim() } : {}
   const confirm = () => save({ decision: 'confirmed', value: field.original_value as string, ...extra })
+  const suggestion = field.suggestion
   const correct = (e: FormEvent) => {
     e.preventDefault()
     if (busy || !value.trim()) return
@@ -39,9 +41,34 @@ export function ReviewForm({ field, onSave }: Props) {
 
   return (
     <form className="review-form" onSubmit={correct} data-review-form>
+      {suggestion && (
+        <div className="review-suggestion">
+          <p className="review-suggestion-line">
+            <span className="reviewed-label">Machine suggestion (not verified)</span>
+            <code className="mono suggestion-value">{suggestion.value}</code>
+          </p>
+          <div className="review-confirm">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              data-focus
+              disabled={busy}
+              onClick={() => void save({ decision: 'accepted_suggestion', value: suggestion.value, ...extra })}
+            >
+              Accept suggestion
+            </button>
+            <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void save({ decision: 'rejected', ...extra })}>
+              Reject
+            </button>
+          </div>
+          <p className="review-hint">
+            Accepting records your approval. It is not machine verification: the field stays Needs Human Review and shows as Reviewed by you.
+          </p>
+        </div>
+      )}
       {field.original_value !== null && (
         <div className="review-confirm">
-          <button type="button" className="btn btn-secondary" data-focus disabled={busy} onClick={() => void confirm()}>
+          <button type="button" className="btn btn-secondary" data-focus={suggestion ? undefined : true} disabled={busy} onClick={() => void confirm()}>
             Confirm reading
           </button>
           <span className="review-hint">if it matches the page</span>
@@ -59,7 +86,7 @@ export function ReviewForm({ field, onSave }: Props) {
             maxLength={200}
             value={value}
             disabled={busy}
-            data-focus={field.original_value === null ? true : undefined}
+            data-focus={field.original_value === null && !suggestion ? true : undefined}
             onChange={(e) => setValue(e.target.value)}
           />
         </div>
@@ -85,41 +112,61 @@ export function ReviewForm({ field, onSave }: Props) {
   )
 }
 
+const DECISION_LINE = {
+  confirmed: 'You confirmed what the document reads.',
+  corrected: 'You entered a different value.',
+  accepted_suggestion: 'You accepted the machine suggestion. That is your approval, not machine verification.',
+  rejected: 'You rejected the machine reading or suggestion. No value was entered.',
+} as const
+
+// The audit trail of the person's decisions on one field, oldest first, kept after a review is removed.
+export function ReviewHistory({ events }: { events: Event[] }) {
+  if (events.length === 0) return null
+  return (
+    <section className="review-history" aria-label="Human review history">
+      <h4>Human review history</h4>
+      <ul>
+        {events.map((e, i) => (
+          <li key={`${e.at}-${i}`}>
+            <time className="mono tl-time" dateTime={e.at}>{formatWhen(e.at)}</time> <span>{e.message}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 export function ReviewedNote({ field, onRemove }: { field: FieldRecord; onRemove?: () => Promise<void> }) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const review = field.review
   if (!review) return null
-
-  async function remove() {
-    if (!onRemove) return
-    setBusy(true)
-    setError(null)
-    try {
-      await onRemove()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not remove the review.')
-      setBusy(false)
-    }
-  }
-
+  const rejected = review.decision === 'rejected'
   return (
-    <div className="reviewed-note">
+    <div className={`reviewed-note${rejected ? ' reviewed-rejected' : ''}`}>
+      {rejected && <p className="reviewed-title">Rejected by you</p>}
       <div className="reviewed-line">
-        <span className="reviewed-label">Your value (not machine-verified)</span>
+        <span className="reviewed-label">{rejected ? 'Rejected reading' : 'Your value (not machine-verified)'}</span>
         <span className="mono reviewed-value">{review.value}</span>
       </div>
+      {!rejected && review.previous_value != null && review.previous_value !== review.value && (
+        <div className="reviewed-line">
+          <span className="reviewed-label">Machine reading was</span>
+          <code className="mono">{review.previous_value}</code>
+        </div>
+      )}
+      {!rejected && review.validation && <p className={`reviewed-check reviewed-check-${review.validation}`}>{VALIDATION_LINE[review.validation]}</p>}
       <p className="reviewed-meta">
-        {review.decision === 'confirmed' ? 'You confirmed what the document reads.' : 'You entered a different value.'}{' '}
-        {formatWhen(review.at)}
+        {DECISION_LINE[review.decision]} {formatWhen(review.at)}
       </p>
       {review.note && <p className="reviewed-meta">{review.note}</p>}
       {onRemove && (
-        <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void remove()}>
-          Remove review
-        </button>
+        <ConfirmAction
+          label="Remove review"
+          question="Remove your review? The field goes back to waiting for a person."
+          confirmLabel="Remove my review"
+          className="btn btn-quiet"
+          onConfirm={onRemove}
+        />
       )}
-      {error && <p role="alert" className="form-error">{error}</p>}
     </div>
   )
 }

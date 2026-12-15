@@ -32,6 +32,7 @@ describe('ResultsPage', () => {
     expect(screen.getAllByRole('img', { name: '1 verified, 0 recovered, 1 needs review' }).length).toBeGreaterThan(0)
     expect(screen.getByText(/1 rule passed of 1|0 rules passed of 1/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Export CSV' })).toHaveAttribute('href', '/api/documents/d1/export?format=csv')
+    expect(screen.getByRole('link', { name: 'Export PDF' })).toHaveAttribute('href', '/api/documents/d1/export?format=pdf')
   })
 
   it('keeps a reviewed field indigo and unverified after a correction is saved', async () => {
