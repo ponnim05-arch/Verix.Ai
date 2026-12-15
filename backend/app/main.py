@@ -8,14 +8,15 @@ from typing import Annotated
 
 import cv2
 import httpx
-from fastapi import FastAPI, Header, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, Header, HTTPException, Request, Response, UploadFile
+from fastapi.responses import JSONResponse
 
-from app.db import DocumentSummary, Store
+from app.db import DocumentSummary, StorageUnavailable, Store
 from app.loader import SUPPORTED_SUFFIXES, UnsupportedDocument, load_first_page
 from app.pipeline import OcrUnavailable, process_document
 from app.recovery import VisionProvider
 from app.schema import DocumentResult
+from app.supabase_backend import make_store
 from app.vision import ErrorCollector, InvalidVisionSettings, make_provider, provider_from_request
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
@@ -25,14 +26,19 @@ def create_app(
     data_dir: Path | None = None,
     vision: VisionProvider | None = None,
     http_client: httpx.Client | None = None,
+    store: Store | None = None,
 ) -> FastAPI:
     data_dir = Path(data_dir or os.environ.get("VERIX_DATA_DIR", "./data"))
     uploads = data_dir / "uploads"
     uploads.mkdir(parents=True, exist_ok=True)
-    store = Store(str(data_dir / "verix.db"), data_dir / "pages")
+    store = store or make_store(os.environ)
     server_default = vision or make_provider(os.environ, client=http_client)
 
     app = FastAPI(title="VERIX")
+
+    @app.exception_handler(StorageUnavailable)
+    def storage_unavailable(request: Request, exc: StorageUnavailable) -> JSONResponse:
+        return JSONResponse({"detail": "Storage is unavailable. Try again shortly."}, status_code=503)
 
     @app.post("/api/documents", status_code=201)
     def upload_document(
@@ -91,11 +97,11 @@ def create_app(
         return result
 
     @app.get("/api/documents/{doc_id}/image")
-    def get_image(doc_id: str) -> FileResponse:
-        path = store.image_path(doc_id)
-        if path is None:
+    def get_image(doc_id: str) -> Response:
+        png = store.image_bytes(doc_id)
+        if png is None:
             raise HTTPException(404, "Image not found.")
-        return FileResponse(path, media_type="image/png")
+        return Response(content=png, media_type="image/png")
 
     return app
 

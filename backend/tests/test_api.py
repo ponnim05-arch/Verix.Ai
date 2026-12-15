@@ -87,10 +87,10 @@ def test_image_endpoint_rejects_unknown_or_unsafe_ids(client, bad_id):
     assert client.get(f"/api/documents/{bad_id}/image").status_code == 404
 
 
-def test_original_upload_is_not_kept(client, clean_bytes, tmp_path):
+def test_original_upload_is_not_kept(client, clean_bytes, tmp_path, memory_backend):
     upload(client, "invoice.png", clean_bytes)
-    leftovers = [p for p in (tmp_path / "data").rglob("*") if p.is_file() and p.suffix == ".png"]
-    assert len(leftovers) == 1  # only the stored page image
+    assert list((tmp_path / "data" / "uploads").iterdir()) == []  # the temporary original is gone
+    assert len(memory_backend.images) == 1  # only the stored page image
 
 
 def test_create_app_builds_its_vision_provider_from_the_environment(monkeypatch, tmp_path, blurred_bytes):
@@ -243,7 +243,7 @@ def test_bad_vision_settings_are_a_422_and_store_nothing(spy_app, blurred_bytes,
     assert client.get("/api/documents").json() == [] and seen == []
 
 
-def test_the_key_is_never_written_to_disk(spy_app, blurred_bytes):
+def test_the_key_is_never_written_to_disk_or_storage(spy_app, blurred_bytes, memory_backend):
     client, _, _, data_dir = spy_app
     created = with_headers(
         client, blurred_bytes, **{"X-Vision-Provider": "openrouter", "X-Vision-Key": USER_KEY}
@@ -252,6 +252,7 @@ def test_the_key_is_never_written_to_disk(spy_app, blurred_bytes):
     for path in data_dir.rglob("*"):
         if path.is_file():
             assert USER_KEY.encode() not in path.read_bytes(), path
+    assert USER_KEY not in json.dumps(memory_backend.rows)
 
 
 def test_a_rejected_user_key_is_reported_as_a_warning_not_hidden(tmp_path, blurred_bytes):
