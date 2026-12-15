@@ -6,8 +6,10 @@ with a rule whose inputs are missing goes to human review. A recovered value mus
 source region AND pass the rules. A value is never derived from arithmetic alone.
 """
 
+import os
 import uuid
-from datetime import date
+from collections.abc import Callable
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -16,14 +18,20 @@ import pytesseract
 from app.config import FIELDS
 from app.confidence import ACCEPT_THRESHOLD, decide, level_for, score_field, score_signals
 from app.derived import ensure_derived
+from app.diagnose import diagnose, strategy_for
+from app.events import iso_utc
 from app.extract import Candidate, extract_candidates
+from app.limits import recovery_attempts_from_env
 from app.loader import LoadedPage, load_first_page
 from app.ocr import Word, ocr_words
 from app.recovery import NullVisionProvider, RecoveryBudget, VisionProvider, recover_field
+from app.recovery_log import field_events
 from app.rules import RULE_INPUTS, present, run_rule
 from app.schema import (
-    Attempt, Confidence, DocumentResult, FieldRecord, FieldStatus, RuleResult, Signal, Source,
+    Attempt, Confidence, DocumentResult, FieldRecord, FieldStatus, RecoveryEvent, RuleResult, Signal, Source,
+    ValidationState,
 )
+from app.suggest import make_suggestion
 
 # FIELDS lives in app.config; RULE_INPUTS, present and run_rule live in app.rules.
 
@@ -55,6 +63,26 @@ def _confirmed(rules: list[RuleResult]) -> bool:
         and all(r.passed for r in rules)
         and any(r.name in CONFIRMING_RULES for r in rules)
     )
+
+
+def make_accept(field: str, texts: Texts, today: date) -> Callable[[str], str | None]:
+    """Acceptance of a re-read of `field`: a note only when every applicable rule passes and one is confirming."""
+
+    def accept(text: str) -> str | None:
+        rules = _applicable(field, {**texts, field: text}, today)
+        return "; ".join(r.detail for r in rules) if _confirmed(rules) else None
+
+    return accept
+
+
+def make_judge(field: str, texts: Texts, today: date) -> Callable[[str], ValidationState]:
+    """How a reading that was not accepted fares: `failed` if a confirming rule fails on it, else `not_checked`."""
+
+    def judge(text: str) -> ValidationState:
+        rules = [r for r in _applicable(field, {**texts, field: text}, today) if r.name in CONFIRMING_RULES]
+        return "failed" if any(not r.passed for r in rules) else "not_checked"
+
+    return judge
 
 
 def _checkable(field: str, texts: Texts) -> bool:
@@ -165,12 +193,15 @@ def process_document(
     path: Path,
     *,
     vision: VisionProvider | None = None,
-    budget: RecoveryBudget = RecoveryBudget(),
+    budget: RecoveryBudget | None = None,
     today: date | None = None,
     loaded: LoadedPage | None = None,
+    now: Callable[[], datetime] | None = None,
 ) -> DocumentResult:
     vision = vision or NullVisionProvider()
+    budget = budget or RecoveryBudget(max_attempts=recovery_attempts_from_env(os.environ))
     today = today or date.today()
+    clock_now = now or (lambda: datetime.now(timezone.utc))
     path = Path(path)
     loaded = loaded or load_first_page(path)
     image = loaded.image
@@ -180,6 +211,7 @@ def process_document(
     texts: Texts = {f: (candidates[f].text or None) if f in candidates else None for f in FIELDS}
     records: dict[str, FieldRecord] = {}
     conflicted: set[str] = set()
+    trails: dict[str, tuple] = {}  # field -> (diagnosis, outcome, OCR confidence of the original reading)
 
     for field in FIELDS:
         if field not in candidates:
@@ -245,16 +277,13 @@ def process_document(
         )
         cand = candidates[suspect]
 
-        def accept(text: str, field: str = suspect) -> str | None:
-            trial = {**texts, field: text}
-            rules = _applicable(field, trial, today)
-            if _confirmed(rules):
-                return "; ".join(r.detail for r in rules)
-            return None
-
+        original_conf = cand.conf if cand.text else None
+        diag = diagnose(suspect, cand.text or None, original_conf, texts, today, has_region=True)
         outcome = recover_field(
-            image, suspect, cand.bbox, accept=accept, vision=vision, budget=budget
+            image, suspect, cand.bbox, accept=make_accept(suspect, texts, today), vision=vision, budget=budget,
+            steps=strategy_for(diag.category), judge=make_judge(suspect, texts, today),
         )
+        trails[suspect] = (diag, outcome, original_conf)
         if outcome.value is not None:
             texts[suspect] = outcome.value
             records[suspect] = FieldRecord(
@@ -275,6 +304,27 @@ def process_document(
     read_texts: Texts = {
         r.field: r.final_value if r.final_value is not None else r.original_value for r in ordered
     }
+    # Suggestions (never values): a field a person must still review may carry one candidate.
+    stamp = iso_utc(clock_now())
+    by_name = {r.field: r for r in ordered}
+    suggestions = {r.field: make_suggestion(r, by_name, today, stamp) for r in ordered}
+    ordered = [r.model_copy(update={"suggestion": suggestions[r.field]}) for r in ordered]
+    recovery_events: list[RecoveryEvent] = []
+    for r in ordered:
+        trail = trails.get(r.field)
+        if trail is None and r.suggestion is None:
+            continue
+        if trail is None:
+            conf = candidates[r.field].conf if r.field in candidates and candidates[r.field].text else None
+            diag = diagnose(r.field, r.original_value, conf, read_texts, today, has_region=r.field in candidates)
+            attempts, validations, recovered = [], [], False
+        else:
+            diag, outcome, conf = trail
+            attempts, validations, recovered = outcome.attempts, outcome.validations, outcome.value is not None
+        recovery_events += field_events(
+            run=0, field=r.field, original_value=r.original_value, original_conf=conf, diagnosis=diag,
+            attempts=attempts, validations=validations, recovered=recovered, suggestion=r.suggestion, at=stamp,
+        )
     ordered = [
         r.model_copy(update={
             "confidence": field_confidence(
@@ -290,5 +340,6 @@ def process_document(
         fields=ordered,
         rule_results=[_run_rule(name, final_texts, today) for name in RULE_INPUTS],
         warnings=warnings,
+        recovery_events=recovery_events,
     )
     return ensure_derived(result, today)

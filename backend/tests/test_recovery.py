@@ -145,3 +145,91 @@ def test_an_exception_in_the_acceptance_check_is_a_failed_attempt_never_a_crash(
     )
     assert outcome.value is None and outcome.verification is None
     assert len(outcome.attempts) == 3
+
+
+# --- T2: strategy steps, plan, per-attempt validation ---
+
+from app import recovery as recovery_module  # noqa: E402
+from app.recovery import plan_steps  # noqa: E402
+
+
+def test_default_steps_are_the_legacy_chain_enhance_alt_vision():
+    assert plan_steps(None, 3) == ["enhance_reocr", "alt_ocr", "vision_model"]
+
+
+def test_plan_reserves_the_last_slot_for_vision_when_the_budget_is_short():
+    ladder = ["alt_ocr", "preprocess_binarize", "enhance_reocr", "preprocess_contrast", "vision_model"]
+    assert plan_steps(ladder, 3) == ["alt_ocr", "preprocess_binarize", "vision_model"]
+    assert plan_steps(ladder, 2) == ["alt_ocr", "vision_model"]
+    assert plan_steps(ladder, 1) == ["alt_ocr"]
+    assert plan_steps(ladder, 5) == ladder
+    assert plan_steps(ladder, 9) == ladder
+
+
+def test_plan_without_vision_in_the_ladder_is_just_a_prefix():
+    assert plan_steps(["alt_ocr", "enhance_reocr", "preprocess_contrast"], 2) == ["alt_ocr", "enhance_reocr"]
+
+
+def test_a_missing_value_ladder_plans_nothing():
+    assert plan_steps([], 3) == []
+
+
+@pytest.mark.parametrize("step", ["preprocess_contrast", "preprocess_binarize", "enhance_reocr", "alt_ocr"])
+def test_each_preprocess_step_re_reads_a_clean_total(clean, step):
+    outcome = recover_field(
+        clean, "total", TOTAL, accept=lambda t: "ok" if parse_amount(t) == Decimal("25000") else None,
+        vision=NullVisionProvider(), steps=[step],
+    )
+    assert [a.method for a in outcome.attempts] == [step]
+    assert outcome.attempts[0].result  # every step really re-reads the region
+    if step != "alt_ocr":  # the enlarged single-word read glues "Rs." to the digits: it reads, but needs its rule to judge
+        assert outcome.value is not None
+
+
+def test_deskew_step_straightens_a_skewed_crop_and_reads_it(clean, monkeypatch):
+    monkeypatch.setattr(recovery_module, "_skew_angle", lambda gray: 0.0)
+    outcome = recover_field(clean, "total", TOTAL, accept=lambda t: None, vision=NullVisionProvider(),
+                            steps=["preprocess_deskew", "alt_ocr"])
+    assert [a.method for a in outcome.attempts] == ["alt_ocr"]  # no skew detected: the step would change nothing
+    monkeypatch.setattr(recovery_module, "_skew_angle", lambda gray: 2.0)
+    outcome = recover_field(clean, "total", TOTAL, accept=lambda t: None, vision=NullVisionProvider(),
+                            steps=["preprocess_deskew", "alt_ocr"])
+    assert [a.method for a in outcome.attempts] == ["preprocess_deskew", "alt_ocr"]
+
+
+def test_steps_run_in_the_given_order_within_the_budget(blurred):
+    outcome = recover_field(
+        blurred, "total", TOTAL, accept=lambda t: None, vision=FakeVision("x"),
+        steps=["alt_ocr", "preprocess_binarize", "enhance_reocr", "preprocess_contrast", "vision_model"],
+        budget=RecoveryBudget(max_attempts=3),
+    )
+    assert [a.method for a in outcome.attempts] == ["alt_ocr", "preprocess_binarize", "vision_model"]
+
+
+def test_each_attempt_reports_a_validation_result(blurred):
+    def judge(text):
+        return "failed" if text == "wrong" else "not_checked"
+
+    outcome = recover_field(
+        blurred, "total", TOTAL, accept=accept_25000, vision=FakeVision("25,000.00"), judge=judge,
+    )
+    assert len(outcome.validations) == len(outcome.attempts)
+    assert outcome.validations[-1] == "passed"
+    assert all(v == "not_checked" for v in outcome.validations[:-1])  # no reading -> not checked
+
+
+def test_judge_failure_is_reported_as_failed_for_a_reading_that_misses_the_rule(blurred):
+    outcome = recover_field(
+        blurred, "total", TOTAL, accept=accept_25000, vision=FakeVision("26,000.00"),
+        judge=lambda t: "failed",
+    )
+    assert outcome.value is None
+    assert outcome.validations[-1] == "failed"
+
+
+def test_a_crashing_judge_is_not_checked_never_a_crash(blurred):
+    def judge(text):
+        raise ValueError("x")
+
+    outcome = recover_field(blurred, "total", TOTAL, accept=accept_25000, vision=FakeVision("26,000.00"), judge=judge)
+    assert outcome.validations[-1] == "not_checked"

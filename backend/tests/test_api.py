@@ -370,7 +370,7 @@ def test_upload_returns_confidence_state_validations_and_summary(client, clean_b
     total = next(f for f in body["fields"] if f["field"] == "total")
     assert total["state"] == "verified"
     assert total["confidence"]["estimated"] is True and total["confidence"]["signals"]
-    assert body["recovery_events"] == [] and body["recovery_runs"] == 0
+    assert {e["field"] for e in body["recovery_events"]} <= {"gstin"} and body["recovery_runs"] == 0
 
 
 def test_get_completes_an_old_stored_row_without_writing(client, sqlite_backend):

@@ -122,3 +122,24 @@ def test_client_ip_ignores_the_forwarded_header_unless_the_proxy_is_trusted():
     assert client_ip("10.0.0.1", "not an ip", trust_proxy=True) == "10.0.0.1"
     assert client_ip(None, None, trust_proxy=False) == "unknown"
     assert client_ip("10.0.0.1", "::1", trust_proxy=True) == "::1"
+
+
+def test_recovery_settings_from_env():
+    from app.limits import (
+        manual_recovery_attempts_from_env, max_recovery_runs_from_env, recoveries_limit_from_env,
+        recovery_attempts_from_env,
+    )
+
+    assert recovery_attempts_from_env({}) == 3
+    assert manual_recovery_attempts_from_env({}) == 5
+    assert max_recovery_runs_from_env({}) == 3
+    assert recoveries_limit_from_env({}) == 30
+    assert recovery_attempts_from_env({"VERIX_RECOVERY_ATTEMPTS": "2"}) == 2
+    assert manual_recovery_attempts_from_env({"VERIX_MANUAL_RECOVERY_ATTEMPTS": "4"}) == 4
+    assert max_recovery_runs_from_env({"VERIX_MAX_RECOVERY_RUNS": "7"}) == 7
+    assert recoveries_limit_from_env({"VERIX_RECOVERIES_PER_10MIN": "0"}) == 0
+    for bad in ("", "x", "-1", "0", "99", "２"):  # a recovery needs at least one attempt, at most 10
+        assert recovery_attempts_from_env({"VERIX_RECOVERY_ATTEMPTS": bad}) == 3
+        assert manual_recovery_attempts_from_env({"VERIX_MANUAL_RECOVERY_ATTEMPTS": bad}) == 5
+    for bad in ("", "x", "-1", "0", "9999"):
+        assert max_recovery_runs_from_env({"VERIX_MAX_RECOVERY_RUNS": bad}) == 3

@@ -164,3 +164,16 @@ def run_rule(name: str, texts: dict[str, str | None], today: date) -> RuleResult
     if name == "date":
         return check_date(texts.get("date") or None, today)
     return check_gstin(texts.get("gstin") or None)
+
+
+def parse_date(text: str | None) -> date | None:
+    """The calendar date `text` writes in one of the accepted formats, else None (never a guess)."""
+    candidate = (text or "").strip()
+    if not candidate.isascii():  # strptime would accept non-ASCII digits
+        return None
+    for fmt in _DATE_FORMATS:
+        try:
+            return datetime.strptime(candidate, fmt).date()
+        except ValueError:
+            continue
+    return None

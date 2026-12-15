@@ -19,6 +19,9 @@ _STEP_LABELS = {
     "enhance_reocr": "Enhanced re-read of",
     "alt_ocr": "Alternative OCR of",
     "vision_model": "Vision model read of",
+    "preprocess_contrast": "Contrast-enhanced re-read of",
+    "preprocess_deskew": "Deskewed re-read of",
+    "preprocess_binarize": "Binarized re-read of",
 }
 
 
