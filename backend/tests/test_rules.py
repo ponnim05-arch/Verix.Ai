@@ -66,3 +66,18 @@ def test_gstin_accepts_valid_format():
 def test_gstin_rejects_short_value_and_missing():
     assert check_gstin("27AAPFU0939F1Z").passed is False
     assert check_gstin(None).passed is False
+
+
+def test_gstin_checksum_rejects_a_one_character_change():
+    # same pattern as the valid 27AAPFU0939F1ZV but the digit before Z is wrong: format fine, checksum not
+    result = check_gstin("27AAPFU0939F1ZW")
+    assert result.passed is False
+    assert "check" in result.detail.lower()
+
+
+def test_gstin_checksum_rejects_a_changed_body_character():
+    assert check_gstin("27AAPFU0938F1ZV").passed is False
+
+
+def test_gstin_checksum_accepts_valid_and_strips_whitespace():
+    assert check_gstin(" 27AAPFU0939F1ZV ").passed is True

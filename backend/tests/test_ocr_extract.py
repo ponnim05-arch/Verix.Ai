@@ -48,3 +48,51 @@ def test_ocr_region_reads_the_value(clean):
     assert word is not None
     assert word.text == truth["total"]
     assert 0.0 <= word.conf <= 1.0
+
+
+def _line(y, *pairs):
+    """Words on one line: (text, x0) pairs, each 100 wide and 40 tall."""
+    return [Word(text, 0.95, (x, y, x + 100, y + 40)) for text, x in pairs]
+
+
+def test_due_date_line_does_not_satisfy_date_even_when_first():
+    words = (
+        _line(100, ("Due", 100), ("Date", 220), ("30/04/2025", 500))
+        + _line(200, ("Invoice", 100), ("Date", 220), ("14/03/2025", 500))
+    )
+    assert extract_candidates(words)["date"].text == "14/03/2025"
+
+
+def test_only_a_due_date_means_no_date_candidate():
+    words = _line(100, ("Due", 100), ("Date", 220), ("30/04/2025", 500))
+    assert "date" not in extract_candidates(words)
+
+
+def test_invoice_date_first_is_kept_as_before():
+    words = (
+        _line(100, ("Invoice", 100), ("Date", 220), ("14/03/2025", 500))
+        + _line(200, ("Due", 100), ("Date", 220), ("30/04/2025", 500))
+    )
+    assert extract_candidates(words)["date"].text == "14/03/2025"
+
+
+def test_sub_total_does_not_satisfy_total_and_total_does_not_satisfy_subtotal():
+    words = (
+        _line(100, ("Sub", 100), ("Total", 220), ("Rs.", 500), ("1,000.00", 620))
+        + _line(200, ("Total", 100), ("Rs.", 500), ("1,180.00", 620))
+    )
+    found = extract_candidates(words)
+    assert found["total"].text == "Rs. 1,180.00"
+    assert found["subtotal"].text == "Rs. 1,000.00"
+
+
+def test_one_word_subtotal_does_not_satisfy_total():
+    words = _line(100, ("Subtotal", 100), ("Rs.", 500), ("1,000.00", 620))
+    found = extract_candidates(words)
+    assert "total" not in found
+    assert found["subtotal"].text == "Rs. 1,000.00"
+
+
+def test_only_a_sub_total_line_means_no_total_candidate():
+    words = _line(100, ("Sub", 100), ("Total", 220), ("Rs.", 500), ("1,000.00", 620))
+    assert "total" not in extract_candidates(words)

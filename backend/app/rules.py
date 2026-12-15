@@ -10,6 +10,16 @@ _GST_RATES = (0, 5, 12, 18, 28)
 _GST_TOLERANCE_POINTS = Decimal("0.5")
 _DATE_FORMATS = ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d")
 _GSTIN = re.compile(r"^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
+_GSTIN_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def gstin_check_char(first14: str) -> str:
+    """The GSTIN check character: mod-36 over the first 14 characters, weights 1,2,1,2,..."""
+    total = 0
+    for i, ch in enumerate(first14):
+        product = _GSTIN_ALPHABET.index(ch) * (1 if i % 2 == 0 else 2)
+        total += product // 36 + product % 36
+    return _GSTIN_ALPHABET[(36 - total % 36) % 36]
 
 
 def _missing(name: str, fields: list[str], **inputs: object) -> RuleResult | None:
@@ -101,9 +111,20 @@ def check_gstin(text: str | None) -> RuleResult:
     absent = _missing("gstin", fields, gstin=text)
     if absent:
         return absent
-    if _GSTIN.match(text.strip()):
+    value = text.strip()
+    if _GSTIN.match(value):
+        if gstin_check_char(value[:14]) != value[14]:
+            return RuleResult(
+                name="gstin",
+                passed=False,
+                detail=f"{text!r} has the right format but fails the GSTIN check character",
+                fields=fields,
+            )
         return RuleResult(
-            name="gstin", passed=True, detail="matches GSTIN format", fields=fields
+            name="gstin",
+            passed=True,
+            detail="matches GSTIN format and check character",
+            fields=fields,
         )
     return RuleResult(
         name="gstin", passed=False, detail=f"{text!r} is not a valid GSTIN format", fields=fields
