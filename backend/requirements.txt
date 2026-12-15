@@ -9,4 +9,4 @@ pillow
 numpy
 httpx
 pytest
-supabase>=2.34,<3
+cryptography>=42
