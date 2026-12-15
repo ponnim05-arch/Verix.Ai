@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import os
 import re
 import secrets
@@ -39,10 +40,12 @@ from app.schema import DocumentResult, Event
 from app.storage import make_store
 from app.vision import ErrorCollector, InvalidVisionSettings, make_provider, provider_from_request
 
+log = logging.getLogger("verix.api")
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 UPLOAD_OVERHEAD_BYTES = 64 * 1024  # multipart framing around the file
 EXPORT_FORMATS = {"json": "application/json", "csv": "text/csv; charset=utf-8"}
 BUSY_MESSAGE = "The server is busy. Try again in a moment."
+OCR_UNAVAILABLE_MESSAGE = "Text recognition is unavailable on the server."
 RATE_MESSAGE = "Too many uploads. Wait a few minutes and try again."
 FULL_MESSAGE = "This workspace holds the maximum number of documents. Delete some documents and try again."
 WORKSPACE_COOKIE = "verix_ws"
@@ -160,9 +163,11 @@ def create_app(
                 result = process_document(temp, vision=collector, loaded=loaded)
                 result.warnings.extend(collector.errors)
             except UnsupportedDocument as exc:
-                raise HTTPException(422, f"Cannot read this document: {exc}") from exc
+                log.info("unreadable document: %s", exc)
+                raise HTTPException(422, exc.public) from exc
             except OcrUnavailable as exc:
-                raise HTTPException(503, f"Text recognition is unavailable on the server: {exc}") from exc
+                log.error("OCR unavailable: %s", exc)
+                raise HTTPException(503, OCR_UNAVAILABLE_MESSAGE) from exc
             finally:
                 temp.unlink(missing_ok=True)
             result.filename = filename

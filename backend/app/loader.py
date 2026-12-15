@@ -14,8 +14,19 @@ MAX_PIXELS = 16_000_000  # decoding cap; an A4 page at 200 dpi is about 3.9 mill
 MAX_SIDE = 4000  # a larger accepted page is downscaled to this long side before OCR
 
 
+GENERIC_MESSAGE = "Cannot read this document. Use a clear PDF, JPG or PNG."
+TOO_LARGE_MESSAGE = "Cannot read this document: the page is too large to process."
+
+
 class UnsupportedDocument(Exception):
-    """The file is not a supported type, cannot be decoded, or is too large to process."""
+    """The file is not a supported type, cannot be decoded, or is too large to process.
+
+    str(exc) is for the server log only (it can name a temp file). `public` is what the client is told.
+    """
+
+    def __init__(self, detail: str, public: str = GENERIC_MESSAGE):
+        super().__init__(detail)
+        self.public = public
 
 
 @dataclass
@@ -46,7 +57,9 @@ def _fit(image: np.ndarray) -> np.ndarray:
 
 
 def _too_large(width: float, height: float) -> UnsupportedDocument:
-    return UnsupportedDocument(f"page is too large to process ({width:.0f} x {height:.0f} pixels)")
+    return UnsupportedDocument(
+        f"page is too large to process ({width:.0f} x {height:.0f} pixels)", public=TOO_LARGE_MESSAGE
+    )
 
 
 def _load_image(path: Path) -> np.ndarray:

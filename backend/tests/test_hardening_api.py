@@ -270,3 +270,39 @@ def test_a_non_ascii_vision_gstin_is_not_a_500(tmp_path):
     gstin = next(f for f in response.json()["fields"] if f["field"] == "gstin")
     assert gstin["status"] == "needs_review" and gstin["final_value"] is None
 
+
+
+# --- M1: error bodies never contain file-system paths ---
+
+
+@pytest.mark.parametrize("name", ["fake.png", "fake.pdf", "fake.jpg"])
+def test_an_unreadable_document_gets_a_fixed_message_without_paths(client, name):
+    response = post(client, name=name, data=b"just some text, not a document")
+    assert response.status_code == 422
+    assert response.json() == {"detail": "Cannot read this document. Use a clear PDF, JPG or PNG."}
+
+
+def test_a_password_protected_or_empty_pdf_gets_a_fixed_message(client, tmp_path):
+    import pymupdf
+
+    pdf = tmp_path / "locked.pdf"
+    with pymupdf.open() as doc:
+        doc.new_page()
+        doc.save(pdf, encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="x", owner_pw="y")
+    response = post(client, name="locked.pdf", data=pdf.read_bytes())
+    assert response.status_code == 422
+    assert "/" not in response.json()["detail"]
+    assert response.json()["detail"].startswith("Cannot read this document")
+
+
+def test_ocr_unavailable_is_a_fixed_503(client, monkeypatch):
+    from app import main
+    from app.pipeline import OcrUnavailable
+
+    def boom(*a, **k):
+        raise OcrUnavailable("/usr/bin/tesseract missing")
+
+    monkeypatch.setattr(main, "process_document", boom)
+    response = client.post("/api/samples/clean")
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Text recognition is unavailable on the server."}

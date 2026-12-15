@@ -115,7 +115,7 @@ def test_missing_tesseract_returns_503_and_stores_nothing(client, clean_bytes, m
     monkeypatch.setattr(pipeline, "ocr_words", missing)
     response = upload(client, "invoice.png", clean_bytes)
     assert response.status_code == 503
-    assert "Tesseract" in response.json()["detail"]
+    assert response.json() == {"detail": "Text recognition is unavailable on the server."}
     assert client.get("/api/documents").json() == []
 
 
