@@ -143,17 +143,25 @@ class SqliteBackend:
                 " WHERE workspace = ? ORDER BY created_at DESC, id DESC",
                 (workspace,),
             ).fetchall()
-            return [
-                {
-                    "id": r[0],
-                    "filename": self._dec("filename", r[0], r[1]).decode(),
-                    "created_at": r[2],
-                    "verified": r[3],
-                    "recovered": r[4],
-                    "needs_review": r[5],
-                }
-                for r in rows
-            ]
+            listed = []
+            for r in rows:
+                try:
+                    filename = self._dec("filename", r[0], r[1]).decode()
+                except (DecryptionError, UnicodeDecodeError) as exc:
+                    # One damaged row must not lock the whole library; log the class only, never the row.
+                    log.error("skipping an unreadable document row: %s", type(exc).__name__)
+                    continue
+                listed.append(
+                    {
+                        "id": r[0],
+                        "filename": filename,
+                        "created_at": r[2],
+                        "verified": r[3],
+                        "recovered": r[4],
+                        "needs_review": r[5],
+                    }
+                )
+            return listed
 
         return self._run("list_documents", work)
 

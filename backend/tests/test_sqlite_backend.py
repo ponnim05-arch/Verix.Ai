@@ -199,3 +199,44 @@ def test_database_files_are_private_to_the_owner(tmp_path):
         if candidate.exists():
             assert stat.S_IMODE(candidate.stat().st_mode) == 0o600, candidate.name
     backend.close()
+
+
+# --- M2: one damaged row must not lock the whole library ---
+
+
+def test_a_damaged_row_is_skipped_in_listing_but_503_on_a_direct_read(tmp_path, caplog):
+    import logging
+    import os
+    import sqlite3
+    import uuid
+
+    from app.crypto import Vault
+    from app.db import StorageUnavailable, Store
+    from app.schema import DocumentResult, FieldRecord, FieldStatus
+
+    path = tmp_path / "d.sqlite3"
+    store = Store(SqliteBackend(path, Vault(os.urandom(32))))
+    ws = "c" * 64
+    good, bad = uuid.uuid4().hex, uuid.uuid4().hex
+    for doc_id in (good, bad):
+        store.save(
+            ws,
+            DocumentResult(
+                id=doc_id, filename="x.png", rule_results=[],
+                fields=[FieldRecord(field="total", original_value=None, final_value=None, status=FieldStatus.NEEDS_REVIEW)],
+            ),
+            b"png",
+        )
+    raw = sqlite3.connect(path)
+    raw.execute("UPDATE documents SET filename = x'00', result = x'00' WHERE id = ?", (bad,))
+    raw.commit()
+    raw.close()
+
+    with caplog.at_level(logging.ERROR, logger="verix.storage"):
+        assert [d.id for d in store.list(ws)] == [good]
+    assert "DecryptionError" in caplog.text and "x.png" not in caplog.text and bad not in caplog.text
+    with pytest.raises(StorageUnavailable):
+        store.get(ws, bad)
+    assert store.get(ws, good) is not None
+    assert store.delete(ws, bad) is True  # a damaged row can still be removed
+    assert store.stats(ws)["documents"] == 1
