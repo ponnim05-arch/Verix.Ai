@@ -37,6 +37,27 @@ class RuleResult(_Model):
     fields: list[str]
 
 
+class Review(_Model):
+    """A person's decision on a field the machine could not verify.
+
+    It never changes the field's status or final_value: the field stays needs_review.
+    """
+
+    decision: Literal["confirmed", "corrected"]
+    value: Annotated[str, Field(min_length=1, max_length=200)]
+    note: Annotated[str, Field(max_length=500)] | None = None
+    at: str
+
+
+class Event(_Model):
+    """One line of the document's audit timeline."""
+
+    at: str
+    kind: Literal["upload", "ocr", "rule", "recovery", "vision", "review", "export"]
+    field: str | None = None
+    message: Annotated[str, Field(max_length=500)]
+
+
 class FieldRecord(_Model):
     field: str
     original_value: str | None
@@ -46,6 +67,7 @@ class FieldRecord(_Model):
     recovery_history: list[Attempt] = Field(default_factory=list)
     verification: str | None = None
     reviewed_by: str | None = None
+    review: Review | None = None
 
     @model_validator(mode="after")
     def _enforce_status_rules(self) -> "FieldRecord":
@@ -57,6 +79,8 @@ class FieldRecord(_Model):
                 raise ValueError(f"{self.status.value} requires a verification note")
             if self.final_value is None:
                 raise ValueError(f"{self.status.value} requires a final_value")
+        if self.review is not None and self.status != FieldStatus.NEEDS_REVIEW:
+            raise ValueError("only a needs_review field can carry a human review")
         if self.status == FieldStatus.RECOVERED_VERIFIED and not self.recovery_history:
             raise ValueError("recovered_verified requires a recovery_history")
         return self
@@ -68,3 +92,4 @@ class DocumentResult(_Model):
     fields: list[FieldRecord]
     rule_results: list[RuleResult]
     warnings: list[str] = Field(default_factory=list)
+    events: list[Event] = Field(default_factory=list)

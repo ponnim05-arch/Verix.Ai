@@ -70,3 +70,55 @@ def test_json_schema_is_frontend_friendly():
     for name in ("FieldRecord", "Source", "Attempt", "RuleResult"):
         assert defs[name]["additionalProperties"] is False, name
     assert schema["additionalProperties"] is False
+
+
+def test_human_review_never_changes_status_or_final_value():
+    from app.schema import Review
+
+    review = Review(decision="corrected", value="25,000", note="read from the paper copy", at="2026-12-15T10:00:00Z")
+    field = FieldRecord(
+        field="total",
+        original_value="2,500",
+        final_value=None,
+        status=FieldStatus.NEEDS_REVIEW,
+        review=review,
+    )
+    assert field.status == FieldStatus.NEEDS_REVIEW
+    assert field.final_value is None
+    assert field.review.value == "25,000"
+
+
+def test_review_decision_is_closed_and_value_is_bounded():
+    from app.schema import Review
+
+    with pytest.raises(ValidationError):
+        Review(decision="approved", value="1", at="2026-12-15T10:00:00Z")
+    with pytest.raises(ValidationError):
+        Review(decision="corrected", value="x" * 201, at="2026-12-15T10:00:00Z")
+    with pytest.raises(ValidationError):
+        Review(decision="corrected", value="", at="2026-12-15T10:00:00Z")
+
+
+def test_only_needs_review_fields_can_carry_a_review():
+    from app.schema import Review
+
+    with pytest.raises(ValidationError):
+        FieldRecord(
+            field="total",
+            original_value="25,000",
+            final_value="25,000",
+            status=FieldStatus.VERIFIED,
+            verification="subtotal + tax matches total",
+            review=Review(decision="confirmed", value="25,000", at="2026-12-15T10:00:00Z"),
+        )
+
+
+def test_document_events_default_empty_and_are_closed():
+    from app.schema import DocumentResult, Event
+
+    doc = DocumentResult(id="a" * 32, filename="x.png", fields=[], rule_results=[])
+    assert doc.events == []
+    event = Event(at="2026-12-15T10:00:00Z", kind="review", field="total", message="Human corrected the total")
+    assert event.kind == "review"
+    with pytest.raises(ValidationError):
+        Event(at="2026-12-15T10:00:00Z", kind="mystery", message="x")

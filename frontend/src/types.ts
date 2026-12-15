@@ -5,7 +5,12 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type Field = string;
+export type At = string;
+export type Field = string | null;
+export type Kind = "upload" | "ocr" | "rule" | "recovery" | "vision" | "review" | "export";
+export type Message = string;
+export type Events = Event[];
+export type Field1 = string;
 export type FinalValue = string | null;
 export type OriginalValue = string | null;
 export type Attempt1 = number;
@@ -13,6 +18,10 @@ export type Confidence = number | null;
 export type Method = "ocr" | "enhance_reocr" | "alt_ocr" | "vision_model";
 export type Result = string | null;
 export type RecoveryHistory = Attempt[];
+export type At1 = string;
+export type Decision = "confirmed" | "corrected";
+export type Note = string | null;
+export type Value = string;
 export type ReviewedBy = string | null;
 /**
  * @minItems 4
@@ -33,17 +42,28 @@ export type RuleResults = RuleResult[];
 export type Warnings = string[];
 
 export interface DocumentResult {
+  events?: Events;
   fields: Fields;
   filename: Filename;
   id: Id;
   rule_results: RuleResults;
   warnings?: Warnings;
 }
+/**
+ * One line of the document's audit timeline.
+ */
+export interface Event {
+  at: At;
+  field?: Field;
+  kind: Kind;
+  message: Message;
+}
 export interface FieldRecord {
-  field: Field;
+  field: Field1;
   final_value: FinalValue;
   original_value: OriginalValue;
   recovery_history?: RecoveryHistory;
+  review?: Review | null;
   reviewed_by?: ReviewedBy;
   source?: Source | null;
   status: FieldStatus;
@@ -54,6 +74,17 @@ export interface Attempt {
   confidence: Confidence;
   method: Method;
   result: Result;
+}
+/**
+ * A person's decision on a field the machine could not verify.
+ *
+ * It never changes the field's status or final_value: the field stays needs_review.
+ */
+export interface Review {
+  at: At1;
+  decision: Decision;
+  note?: Note;
+  value: Value;
 }
 export interface Source {
   bbox: Bbox;

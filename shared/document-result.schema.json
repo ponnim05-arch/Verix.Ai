@@ -49,6 +49,53 @@
       "title": "Attempt",
       "type": "object"
     },
+    "Event": {
+      "additionalProperties": false,
+      "description": "One line of the document's audit timeline.",
+      "properties": {
+        "at": {
+          "title": "At",
+          "type": "string"
+        },
+        "field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Field"
+        },
+        "kind": {
+          "enum": [
+            "upload",
+            "ocr",
+            "rule",
+            "recovery",
+            "vision",
+            "review",
+            "export"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "message": {
+          "maxLength": 500,
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "kind",
+        "message"
+      ],
+      "title": "Event",
+      "type": "object"
+    },
     "FieldRecord": {
       "additionalProperties": false,
       "properties": {
@@ -84,6 +131,17 @@
           },
           "title": "Recovery History",
           "type": "array"
+        },
+        "review": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Review"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "reviewed_by": {
           "anyOf": [
@@ -141,6 +199,50 @@
       ],
       "title": "FieldStatus",
       "type": "string"
+    },
+    "Review": {
+      "additionalProperties": false,
+      "description": "A person's decision on a field the machine could not verify.\n\nIt never changes the field's status or final_value: the field stays needs_review.",
+      "properties": {
+        "at": {
+          "title": "At",
+          "type": "string"
+        },
+        "decision": {
+          "enum": [
+            "confirmed",
+            "corrected"
+          ],
+          "title": "Decision",
+          "type": "string"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "maxLength": 500,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Note"
+        },
+        "value": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "decision",
+        "value",
+        "at"
+      ],
+      "title": "Review",
+      "type": "object"
     },
     "RuleResult": {
       "additionalProperties": false,
@@ -201,6 +303,13 @@
   },
   "additionalProperties": false,
   "properties": {
+    "events": {
+      "items": {
+        "$ref": "#/$defs/Event"
+      },
+      "title": "Events",
+      "type": "array"
+    },
     "fields": {
       "items": {
         "$ref": "#/$defs/FieldRecord"
