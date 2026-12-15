@@ -53,6 +53,14 @@ class Backend(Protocol):
     def stats(self, workspace: str) -> dict: ...
 
 
+def _load(data: dict) -> DocumentResult:
+    """A stored result that no longer fits the contract is a storage fault (fixed 503), never a traceback."""
+    try:
+        return DocumentResult.model_validate(data)
+    except ValueError as exc:  # pydantic.ValidationError
+        raise StorageUnavailable("Stored result could not be loaded") from exc
+
+
 def _counts(result: DocumentResult) -> tuple[int, int, int]:
     def count(status: FieldStatus) -> int:
         return sum(f.status == status for f in result.fields)
@@ -84,8 +92,10 @@ class Store:
         if not _ID.fullmatch(doc_id):
             return None
         data = self.backend.get_document(workspace, doc_id)
+        if data is None:
+            return None
         # Older rows lack the derived fields: complete them in memory. A read never writes.
-        return ensure_derived(DocumentResult.model_validate(data)) if data is not None else None
+        return ensure_derived(_load(data))
 
     def image_bytes(self, workspace: str, doc_id: str) -> bytes | None:
         if not _ID.fullmatch(doc_id):
@@ -117,7 +127,7 @@ class Store:
         changed: list[DocumentResult] = []
 
         def transform(data: dict) -> tuple[dict, int, int, int]:
-            result = ensure_derived(change(ensure_derived(DocumentResult.model_validate(data))))
+            result = ensure_derived(change(ensure_derived(_load(data))))
             changed.append(result)
             return (result.model_dump(mode="json"), *_counts(result))
 
