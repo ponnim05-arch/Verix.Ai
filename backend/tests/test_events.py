@@ -121,3 +121,16 @@ def test_is_deterministic_and_pure():
 def test_events_never_carry_a_review_note():
     d = doc([needs_review("total", "1")])
     assert all("note" not in e.message.lower() for e in build_events(d, NOW))
+
+
+def test_append_event_keeps_the_timeline_bounded_by_dropping_the_oldest_review_or_export():
+    from app.events import MAX_EVENTS, append_event
+    from app.schema import Event
+
+    d = doc([needs_review("total", "1")])
+    d.events = build_events(d, NOW)
+    for i in range(MAX_EVENTS + 20):
+        append_event(d, Event(at=AT, kind="review", field="total", message=f"Review corrected for total {i}"))
+    assert len(d.events) == MAX_EVENTS
+    assert d.events[0].kind == "upload"  # the original history is never dropped
+    assert d.events[-1].message.endswith(str(MAX_EVENTS + 19))

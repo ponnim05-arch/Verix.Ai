@@ -13,6 +13,7 @@ from typing import Annotated
 
 import cv2
 import httpx
+from fastapi.exceptions import RequestValidationError
 from fastapi import FastAPI, Header, HTTPException, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
 
@@ -22,6 +23,7 @@ from app.limits import SlidingWindowLimiter, limit_from_env
 from app.loader import SUPPORTED_SUFFIXES, UnsupportedDocument, load_first_page
 from app.pipeline import OcrUnavailable, process_document
 from app.recovery import VisionProvider
+from app.review import ReviewBody, ReviewRejected, apply_review, remove_review
 from app.schema import DocumentResult
 from app.storage import make_store
 from app.vision import ErrorCollector, InvalidVisionSettings, make_provider, provider_from_request
@@ -146,6 +148,11 @@ def create_app(
         finally:
             slots.release()
 
+    @app.exception_handler(RequestValidationError)
+    def invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
+        # The default body echoes the rejected input (a note, a value): send a fixed string instead.
+        return JSONResponse({"detail": "The request is not valid."}, status_code=422)
+
     @app.post("/api/documents", status_code=201)
     def upload_document(
         request: Request,
@@ -188,6 +195,29 @@ def create_app(
         if not store.delete(request.state.workspace, doc_id):
             raise HTTPException(404, "Document not found.")
         return Response(status_code=204)
+
+    def edit_review(request: Request, doc_id: str, change) -> DocumentResult:
+        workspace = request.state.workspace
+        result = store.get(workspace, doc_id)
+        if result is None:
+            raise HTTPException(404, "Document not found.")
+        try:
+            change(result)
+        except ReviewRejected as exc:
+            raise HTTPException(exc.status, exc.message) from exc
+        if not store.update(workspace, result):
+            raise HTTPException(404, "Document not found.")
+        return result
+
+    @app.put("/api/documents/{doc_id}/fields/{field_name}/review")
+    def put_review(request: Request, doc_id: str, field_name: str, body: ReviewBody) -> DocumentResult:
+        now = datetime.now(timezone.utc)
+        return edit_review(request, doc_id, lambda r: apply_review(r, field_name, body, now))
+
+    @app.delete("/api/documents/{doc_id}/fields/{field_name}/review")
+    def delete_review(request: Request, doc_id: str, field_name: str) -> DocumentResult:
+        now = datetime.now(timezone.utc)
+        return edit_review(request, doc_id, lambda r: remove_review(r, field_name, now))
 
     @app.get("/api/documents/{doc_id}/image")
     def get_image(request: Request, doc_id: str) -> Response:

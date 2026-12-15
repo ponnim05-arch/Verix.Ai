@@ -75,3 +75,20 @@ def build_events(result: DocumentResult, now: datetime) -> list[Event]:
         )
     )
     return events
+
+
+MAX_EVENTS = 300
+_TRIMMABLE = ("review", "export")
+
+
+def append_event(result: DocumentResult, event: Event) -> None:
+    """Append to the timeline, keeping it bounded: when full, the oldest review/export line goes first.
+
+    The upload, OCR, rule and recovery history is never dropped.
+    """
+    if len(result.events) >= MAX_EVENTS:
+        for index, old in enumerate(result.events):
+            if old.kind in _TRIMMABLE:
+                del result.events[index]
+                break
+    result.events.append(event)
