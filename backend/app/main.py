@@ -19,7 +19,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi import FastAPI, Header, HTTPException, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
 
-from app.events import append_event, build_events, iso_utc
+from app.events import build_events
 from app.db import DocumentSummary, StorageUnavailable, Store
 from app.export import to_csv
 from app.limits import (
@@ -36,7 +36,7 @@ from app.pipeline import OcrUnavailable, process_document
 from app.recovery import VisionProvider
 from app.review import ReviewBody, ReviewRejected, apply_review, remove_review
 from app.samples import SAMPLE_NAMES, SAMPLES, render_sample
-from app.schema import DocumentResult, Event
+from app.schema import DocumentResult
 from app.storage import make_store
 from app.vision import ErrorCollector, InvalidVisionSettings, make_provider, provider_from_request
 
@@ -296,15 +296,8 @@ def create_app(
     @app.get("/api/documents/{doc_id}/export")
     def export_document(request: Request, doc_id: str, format: str = "json") -> Response:
         check_format(format)
-        workspace = request.state.workspace
-        result = store.mutate(
-            workspace,
-            doc_id,
-            lambda r: append_event(
-                r, Event(at=iso_utc(datetime.now(timezone.utc)), kind="export", message=f"Exported as {format}")
-            )
-            or r,
-        )
+        # Read-only: a GET never writes (the `export` event kind stays in the schema but is not recorded).
+        result = store.get(request.state.workspace, doc_id)
         if result is None:
             raise HTTPException(404, "Document not found.")
         return export_response(result, format)

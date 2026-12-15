@@ -255,8 +255,7 @@ def test_single_document_json_export(client, clean_bytes):
     assert response.headers["content-disposition"] == 'attachment; filename="verix-export.json"'
     body = response.json()
     assert body["id"] == doc["id"] and body["fields"] == doc["fields"]
-    assert body["events"][-1]["kind"] == "export"
-    assert body["events"][-1]["message"] == "Exported as json"
+    assert body["events"] == doc["events"]  # exporting records nothing
 
 
 def test_single_document_csv_export_is_injection_safe_and_named_by_us(client, clean_bytes):
@@ -273,12 +272,17 @@ def test_single_document_csv_export_is_injection_safe_and_named_by_us(client, cl
     assert all(not c.startswith(("=", "+", "-", "@", "\t", "\r")) for r in rows for c in r)
 
 
-def test_single_export_appends_an_export_event_that_is_stored(client, clean_bytes):
+def test_single_export_is_read_only(client, app, clean_bytes):
     doc = upload(client, "invoice.png", clean_bytes)
-    client.get(f"/api/documents/{doc['id']}/export?format=csv")
-    stored = client.get(f"/api/documents/{doc['id']}").json()
-    assert [e["kind"] for e in stored["events"]].count("export") == 1
-    assert stored["events"][-1]["message"] == "Exported as csv"
+    before = client.get(f"/api/documents/{doc['id']}").json()
+    calls = []
+    app.state.store.backend.update_result = lambda *a, **k: calls.append(a)
+    app.state.store.backend.mutate_result = lambda *a, **k: calls.append(a)
+    assert client.get(f"/api/documents/{doc['id']}/export?format=csv").status_code == 200
+    assert client.get(f"/api/documents/{doc['id']}/export?format=json").status_code == 200
+    assert calls == []  # a GET never writes
+    assert client.get(f"/api/documents/{doc['id']}").json() == before
+    assert "export" not in [e["kind"] for e in before["events"]]
 
 
 def test_export_shows_the_human_review_columns(client, blurred_bytes):
