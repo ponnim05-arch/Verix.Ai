@@ -26,6 +26,7 @@ from app.loader import SUPPORTED_SUFFIXES, UnsupportedDocument, load_first_page
 from app.pipeline import OcrUnavailable, process_document
 from app.recovery import VisionProvider
 from app.review import ReviewBody, ReviewRejected, apply_review, remove_review
+from app.samples import SAMPLE_NAMES, SAMPLES, render_sample
 from app.schema import DocumentResult, Event
 from app.storage import make_store
 from app.vision import ErrorCollector, InvalidVisionSettings, make_provider, provider_from_request
@@ -178,6 +179,24 @@ def create_app(
         if len(data) > MAX_UPLOAD_BYTES:
             raise HTTPException(413, "File is larger than 15 MB.")
         return process_bytes(request, data, original, suffix, provider, label)
+
+    @app.get("/api/samples")
+    def list_samples() -> list[dict]:
+        return [{"name": s.name, "title": s.title, "description": s.description} for s in SAMPLES]
+
+    @app.post("/api/samples/{name}", status_code=201)
+    def create_sample(
+        request: Request,
+        name: str,
+        x_vision_provider: Annotated[str | None, Header()] = None,
+        x_vision_key: Annotated[str | None, Header()] = None,
+        x_vision_model: Annotated[str | None, Header()] = None,
+    ) -> DocumentResult:
+        provider, label = choose_vision(x_vision_provider, x_vision_key, x_vision_model)
+        if name not in SAMPLE_NAMES:
+            raise HTTPException(404, "Sample not found.")
+        # Same path as an upload: the PNG is rendered in memory and only touches the upload temp file.
+        return process_bytes(request, render_sample(name), f"sample-{name}.png", ".png", provider, label)
 
     @app.get("/api/documents")
     def list_documents(request: Request) -> list[DocumentSummary]:
