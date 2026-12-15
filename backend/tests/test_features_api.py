@@ -238,3 +238,109 @@ def unread_total_doc(client):
         path = Path(tmp) / "missing.png"
         make_invoice(path, subtotal=S, tax=T, omit_total=True)
         return upload(client, "missing.png", path.read_bytes())
+
+
+# --- C3: export ---
+
+
+def parse_csv(text):
+    return list(csv.reader(io.StringIO(text)))
+
+
+def test_single_document_json_export(client, clean_bytes):
+    doc = upload(client, "invoice.png", clean_bytes)
+    response = client.get(f"/api/documents/{doc['id']}/export?format=json")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/json")
+    assert response.headers["content-disposition"] == 'attachment; filename="verix-export.json"'
+    body = response.json()
+    assert body["id"] == doc["id"] and body["fields"] == doc["fields"]
+    assert body["events"][-1]["kind"] == "export"
+    assert body["events"][-1]["message"] == "Exported as json"
+
+
+def test_single_document_csv_export_is_injection_safe_and_named_by_us(client, clean_bytes):
+    doc = upload(client, "=HYPERLINK(x).png", clean_bytes)
+    assert doc["filename"] == "=HYPERLINK(x).png"
+    response = client.get(f"/api/documents/{doc['id']}/export?format=csv")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/csv")
+    assert response.headers["content-disposition"] == 'attachment; filename="verix-export.csv"'
+    assert "HYPERLINK" not in response.headers["content-disposition"]
+    rows = parse_csv(response.text)
+    assert len(rows) == 8  # header + seven fields
+    assert {r[1] for r in rows[1:]} == {"'=HYPERLINK(x).png"}
+    assert all(not c.startswith(("=", "+", "-", "@", "\t", "\r")) for r in rows for c in r)
+
+
+def test_single_export_appends_an_export_event_that_is_stored(client, clean_bytes):
+    doc = upload(client, "invoice.png", clean_bytes)
+    client.get(f"/api/documents/{doc['id']}/export?format=csv")
+    stored = client.get(f"/api/documents/{doc['id']}").json()
+    assert [e["kind"] for e in stored["events"]].count("export") == 1
+    assert stored["events"][-1]["message"] == "Exported as csv"
+
+
+def test_export_shows_the_human_review_columns(client, blurred_bytes):
+    doc = upload(client, "blurred.png", blurred_bytes)
+    client.put(review_url(doc, "total"), json={"decision": "corrected", "value": "25,000.00", "note": NOTE})
+    text = client.get(f"/api/documents/{doc['id']}/export?format=csv").text
+    row = next(r for r in parse_csv(text) if r[2] == "total")
+    assert row[3] == "needs_review" and row[5] == ""  # still no final value
+    assert row[6:8] == ["corrected", "25,000.00"]
+    assert NOTE not in text
+
+
+def test_library_export_covers_only_this_workspace(app, client, clean_bytes, blurred_bytes):
+    a = upload(client, "a.png", clean_bytes)
+    b = upload(client, "b.png", blurred_bytes)
+    stranger = TestClient(app)
+    upload(stranger, "theirs.png", clean_bytes)
+    as_json = client.get("/api/export?format=json")
+    assert as_json.status_code == 200
+    assert as_json.headers["content-disposition"] == 'attachment; filename="verix-export.json"'
+    assert {d["id"] for d in as_json.json()} == {a["id"], b["id"]}
+    rows = parse_csv(client.get("/api/export?format=csv").text)
+    assert {r[0] for r in rows[1:]} == {a["id"], b["id"]}
+    assert "theirs.png" not in client.get("/api/export?format=csv").text
+    # a library export does not add events to the documents
+    assert "export" not in [e["kind"] for e in client.get(f"/api/documents/{a['id']}").json()["events"]]
+
+
+def test_empty_library_exports_cleanly(client):
+    assert client.get("/api/export?format=json").json() == []
+    assert len(parse_csv(client.get("/api/export?format=csv").text)) == 1
+
+
+def test_unknown_format_is_400_and_unknown_document_404(client, clean_bytes):
+    doc = upload(client, "invoice.png", clean_bytes)
+    assert client.get(f"/api/documents/{doc['id']}/export?format=xml").status_code == 400
+    assert client.get("/api/export?format=xml").status_code == 400
+    assert client.get("/api/export?format=").status_code == 400
+    assert client.get(f"/api/documents/{'0' * 32}/export?format=json").status_code == 404
+    assert client.get(f"/api/documents/{doc['id']}/export").status_code == 200  # json by default
+
+
+def test_another_workspace_cannot_export_a_document(app, client, clean_bytes):
+    doc = upload(client, "invoice.png", clean_bytes)
+    assert TestClient(app).get(f"/api/documents/{doc['id']}/export?format=json").status_code == 404
+
+
+# --- C4 / C6: summaries and health ---
+
+
+def test_summaries_carry_created_at(client, clean_bytes):
+    upload(client, "invoice.png", clean_bytes)
+    summary = client.get("/api/documents").json()[0]
+    assert summary["created_at"].endswith("Z") and summary["created_at"].startswith("20")
+    assert set(summary) == {"id", "filename", "created_at", "verified", "recovered", "needs_review"}
+
+
+def test_health_is_ok_and_touches_no_storage(app, monkeypatch):
+    def boom(*args, **kwargs):
+        raise AssertionError("health must not touch storage")
+
+    for name in ("list", "get", "stats", "save", "update", "delete", "delete_all", "image_bytes"):
+        monkeypatch.setattr(app.state.store, name, boom)
+    response = TestClient(app).get("/api/health")
+    assert response.status_code == 200 and response.json() == {"status": "ok"}

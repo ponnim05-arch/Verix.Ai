@@ -1,6 +1,7 @@
 """HTTP API. Uploaded originals are deleted after processing; only the page image is kept."""
 
 import hashlib
+import json
 import os
 import re
 import secrets
@@ -17,20 +18,22 @@ from fastapi.exceptions import RequestValidationError
 from fastapi import FastAPI, Header, HTTPException, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
 
-from app.events import build_events
+from app.events import append_event, build_events, iso_utc
 from app.db import DocumentSummary, StorageUnavailable, Store
+from app.export import to_csv
 from app.limits import SlidingWindowLimiter, limit_from_env
 from app.loader import SUPPORTED_SUFFIXES, UnsupportedDocument, load_first_page
 from app.pipeline import OcrUnavailable, process_document
 from app.recovery import VisionProvider
 from app.review import ReviewBody, ReviewRejected, apply_review, remove_review
-from app.schema import DocumentResult
+from app.schema import DocumentResult, Event
 from app.storage import make_store
 from app.vision import ErrorCollector, InvalidVisionSettings, make_provider, provider_from_request
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 UPLOAD_OVERHEAD_BYTES = 64 * 1024  # multipart framing around the file
 MAX_PARALLEL_OCR = 3
+EXPORT_FORMATS = {"json": "application/json", "csv": "text/csv; charset=utf-8"}
 BUSY_MESSAGE = "The server is busy. Try again in a moment."
 RATE_MESSAGE = "Too many uploads. Wait a few minutes and try again."
 WORKSPACE_COOKIE = "verix_ws"
@@ -58,6 +61,7 @@ def create_app(
     server_default = vision or make_provider(os.environ, client=http_client)
 
     app = FastAPI(title="VERIX")
+    app.state.store = store
     app.state.ocr_slots = threading.BoundedSemaphore(MAX_PARALLEL_OCR)
     upload_limiter = SlidingWindowLimiter(limit_from_env(os.environ))
 
@@ -153,6 +157,10 @@ def create_app(
         # The default body echoes the rejected input (a note, a value): send a fixed string instead.
         return JSONResponse({"detail": "The request is not valid."}, status_code=422)
 
+    @app.get("/api/health")
+    def health() -> dict:
+        return {"status": "ok"}
+
     @app.post("/api/documents", status_code=201)
     def upload_document(
         request: Request,
@@ -218,6 +226,52 @@ def create_app(
     def delete_review(request: Request, doc_id: str, field_name: str) -> DocumentResult:
         now = datetime.now(timezone.utc)
         return edit_review(request, doc_id, lambda r: remove_review(r, field_name, now))
+
+    def export_response(results: list[DocumentResult] | DocumentResult, fmt: str) -> Response:
+        if fmt == "json":
+            payload = (
+                [r.model_dump(mode="json") for r in results]
+                if isinstance(results, list)
+                else results.model_dump(mode="json")
+            )
+            body = json.dumps(payload, indent=2)
+        else:
+            body = to_csv(results if isinstance(results, list) else [results])
+        return Response(
+            content=body,
+            media_type=EXPORT_FORMATS[fmt],
+            headers={"Content-Disposition": f'attachment; filename="verix-export.{fmt}"'},
+        )
+
+    def check_format(fmt: str) -> None:
+        if fmt not in EXPORT_FORMATS:
+            raise HTTPException(400, "Unknown format. Use json or csv.")
+
+    @app.get("/api/documents/{doc_id}/export")
+    def export_document(request: Request, doc_id: str, format: str = "json") -> Response:
+        check_format(format)
+        workspace = request.state.workspace
+        result = store.get(workspace, doc_id)
+        if result is None:
+            raise HTTPException(404, "Document not found.")
+        append_event(
+            result,
+            Event(at=iso_utc(datetime.now(timezone.utc)), kind="export", message=f"Exported as {format}"),
+        )
+        if not store.update(workspace, result):
+            raise HTTPException(404, "Document not found.")
+        return export_response(result, format)
+
+    @app.get("/api/export")
+    def export_library(request: Request, format: str = "json") -> Response:
+        check_format(format)
+        workspace = request.state.workspace
+        results = []
+        for summary in store.list(workspace):
+            result = store.get(workspace, summary.id)
+            if result is not None:
+                results.append(result)
+        return export_response(results, format)
 
     @app.get("/api/documents/{doc_id}/image")
     def get_image(request: Request, doc_id: str) -> Response:
