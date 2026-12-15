@@ -93,15 +93,34 @@ def main() -> int:
         attempt("unknown id has no image", lambda: store.image_bytes(uuid.uuid4().hex) is None)
         attempt("unknown id has no result", lambda: store.get(uuid.uuid4().hex) is None)
     finally:
-        # Always remove what this run created, whatever happened above.
+        # Always remove what this run created, whatever happened above. The image and the row
+        # are removed independently: a failure of one must not skip the other.
+        failed = []
         try:
             backend.delete_image(doc_id)
-            backend.client.table(TABLE).delete().eq("id", doc_id).execute()
-            cleaned = True
         except Exception as error:
-            cleaned = False
-            print(f"cleanup error: {type(error).__name__}")
-        attempt("cleanup removed row and image", lambda: cleaned and store.get(doc_id) is None and store.image_bytes(doc_id) is None)
+            failed.append(("image", type(error).__name__))
+        try:
+            backend.client.table(TABLE).delete().eq("id", doc_id).execute()
+        except Exception as error:
+            failed.append(("row", type(error).__name__))
+        for what, error_name in failed:
+            print(f"cleanup FAILED to remove the {what} ({error_name}): remove it by hand, id {doc_id}")
+
+        def gone(read) -> bool:
+            try:
+                return read(doc_id) is None
+            except Exception:
+                return False
+
+        image_gone = gone(store.image_bytes)
+        row_gone = gone(store.get)
+        attempt("cleanup removed row and image", lambda: not failed and image_gone and row_gone)
+        if failed or not (image_gone and row_gone):
+            # Never masks an earlier failure: failures already counted stay counted.
+            for what, is_gone in (("image", image_gone), ("row", row_gone)):
+                if not is_gone:
+                    print(f"still present after cleanup: the {what}, id {doc_id}: remove it by hand")
 
     print("all checks passed" if failures == 0 else f"{failures} check(s) failed")
     return 0 if failures == 0 else 1
