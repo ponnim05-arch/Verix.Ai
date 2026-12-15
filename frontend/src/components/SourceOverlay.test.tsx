@@ -28,3 +28,9 @@ describe('SourceOverlay', () => {
     expect(screen.queryByTestId('source-box')).not.toBeInTheDocument()
   })
 })
+
+it('names the box for assistive technology', () => {
+  render(<SourceOverlay imageUrl="/p.png" bbox={[100, 200, 300, 260]} label="Total" />)
+  loadImage(1000, 2000)
+  expect(screen.getByRole('img', { name: 'Source region of Total' })).toBeInTheDocument()
+})

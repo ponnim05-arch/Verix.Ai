@@ -1,5 +1,17 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { uploadDocument } from './api'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  ApiError,
+  deleteAll,
+  deleteDocument,
+  exportUrl,
+  getStats,
+  listDocuments,
+  listSamples,
+  removeReview,
+  reviewField,
+  runSample,
+  uploadDocument,
+} from './api'
 import { saveSettings } from './settings'
 
 beforeEach(() => localStorage.clear())
@@ -35,4 +47,74 @@ it('never puts the key in the URL', async () => {
   saveSettings({ provider: 'nvidia', apiKey: 'nvapi-secret', model: '' })
   await uploadDocument(new File(['x'], 'a.png'))
   expect(String(fetchMock.mock.calls[0][0])).not.toContain('nvapi-secret')
+})
+
+describe('library, review and export calls', () => {
+  const ok = (body: unknown, status = 200) => ({ ok: true, status, json: async () => body })
+
+  it('lists documents and reads stats from the same origin', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(ok([{ id: 'a' }])).mockResolvedValueOnce(ok({ documents: 1 }))
+    vi.stubGlobal('fetch', fetchMock)
+    expect(await listDocuments()).toEqual([{ id: 'a' }])
+    expect(await getStats()).toEqual({ documents: 1 })
+    expect(fetchMock.mock.calls.map((c) => c[0])).toEqual(['/api/documents', '/api/stats'])
+  })
+
+  it('lists samples and runs one with the same vision headers as an upload', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(ok({ id: 'abc' }, 201))
+    vi.stubGlobal('fetch', fetchMock)
+    saveSettings({ provider: 'openrouter', apiKey: 'sk-mine', model: '' })
+    await listSamples()
+    await runSample('blurred_total')
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/samples')
+    const [url, init] = fetchMock.mock.calls[1]
+    expect(url).toBe('/api/samples/blurred_total')
+    expect(init.method).toBe('POST')
+    expect(init.headers).toEqual({ 'X-Vision-Provider': 'openrouter', 'X-Vision-Key': 'sk-mine' })
+    expect(String(url)).not.toContain('sk-mine')
+  })
+
+  it('sends a review as JSON with PUT and removes it with DELETE', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(ok({ id: 'd1' }))
+    vi.stubGlobal('fetch', fetchMock)
+    await reviewField('d1', 'total', { decision: 'corrected', value: '25,000.00', note: 'blurred' })
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('/api/documents/d1/fields/total/review')
+    expect(init.method).toBe('PUT')
+    expect(init.headers['Content-Type']).toBe('application/json')
+    expect(JSON.parse(init.body)).toEqual({ decision: 'corrected', value: '25,000.00', note: 'blurred' })
+    await removeReview('d1', 'total')
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/documents/d1/fields/total/review')
+    expect(fetchMock.mock.calls[1][1].method).toBe('DELETE')
+  })
+
+  it('deletes one document or all of them and accepts an empty 204', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce({ ok: true, status: 204 }).mockResolvedValueOnce(ok({ deleted: 3 }))
+    vi.stubGlobal('fetch', fetchMock)
+    await deleteDocument('d1')
+    expect(await deleteAll()).toEqual({ deleted: 3 })
+    expect(fetchMock.mock.calls[0]).toEqual(['/api/documents/d1', { method: 'DELETE' }])
+    expect(fetchMock.mock.calls[1]).toEqual(['/api/documents', { method: 'DELETE' }])
+  })
+
+  it('builds export links for one document and for the library', () => {
+    expect(exportUrl('csv')).toBe('/api/export?format=csv')
+    expect(exportUrl('json', 'd1')).toBe('/api/documents/d1/export?format=json')
+  })
+
+  it('shows the server error verbatim and keeps the status', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({ ok: false, status: 429, json: async () => ({ detail: 'Too many uploads. Wait a few minutes and try again.' }) }),
+    )
+    const error = await runSample('clean').catch((e) => e)
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error.message).toBe('Too many uploads. Wait a few minutes and try again.')
+    expect(error.status).toBe(429)
+  })
+
+  it('explains a network failure without exposing internals', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
+    await expect(getStats()).rejects.toThrow(/could not reach the server/i)
+  })
 })
