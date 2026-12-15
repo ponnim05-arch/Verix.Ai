@@ -95,3 +95,50 @@ def test_oversized_image_is_rejected_before_decoding(invoice_png, monkeypatch):
     monkeypatch.setattr(loader, "MAX_PIXELS", 1_000_000)
     with pytest.raises(UnsupportedDocument, match="too large"):
         load_first_page(invoice_png)
+
+
+# --- I2c: page pixel cap 16 MP, long side at most 4000 px ---
+
+
+def test_the_pixel_cap_is_16_megapixels():
+    assert loader.MAX_PIXELS == 16_000_000
+    assert loader.MAX_SIDE == 4000
+
+
+def test_a_blank_6300_square_png_is_rejected_before_decoding(tmp_path, monkeypatch):
+    import cv2
+    import numpy as np
+
+    path = tmp_path / "blank.png"
+    cv2.imwrite(str(path), np.full((6300, 6300, 3), 255, np.uint8))
+    decoded = []
+    monkeypatch.setattr(cv2, "imdecode", lambda *a, **k: decoded.append(1))
+    with pytest.raises(UnsupportedDocument, match="too large"):
+        load_first_page(path)
+    assert decoded == []
+
+
+def test_a_wide_page_under_the_cap_is_downscaled_to_4000_on_the_long_side(tmp_path):
+    import cv2
+    import numpy as np
+
+    path = tmp_path / "wide.png"
+    cv2.imwrite(str(path), np.full((1000, 5000, 3), 255, np.uint8))  # 5 MP, long side 5000
+    image = load_first_page(path).image
+    assert image.shape == (800, 4000, 3)
+    assert image.dtype.name == "uint8"
+
+
+def test_a_page_within_4000_px_is_not_resized(invoice_png):
+    assert load_first_page(invoice_png).image.shape == (2339, 1654, 3)
+
+
+def test_a_large_pdf_page_is_downscaled_too(tmp_path):
+    import pymupdf
+
+    pdf = tmp_path / "a3.pdf"
+    with pymupdf.open() as doc:
+        doc.new_page(width=17 * 72, height=22 * 72)  # 3400 x 4400 px at 200 dpi, 15 MP
+        doc.save(pdf)
+    image = load_first_page(pdf).image
+    assert max(image.shape[:2]) == 4000

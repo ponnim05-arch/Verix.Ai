@@ -21,7 +21,15 @@ from fastapi.responses import JSONResponse
 from app.events import append_event, build_events, iso_utc
 from app.db import DocumentSummary, StorageUnavailable, Store
 from app.export import to_csv
-from app.limits import SlidingWindowLimiter, limit_from_env
+from app.limits import (
+    SlidingWindowLimiter,
+    client_ip,
+    ip_limit_from_env,
+    limit_from_env,
+    max_docs_from_env,
+    max_ocr_jobs_from_env,
+    trust_proxy_from_env,
+)
 from app.loader import SUPPORTED_SUFFIXES, UnsupportedDocument, load_first_page
 from app.pipeline import OcrUnavailable, process_document
 from app.recovery import VisionProvider
@@ -33,10 +41,10 @@ from app.vision import ErrorCollector, InvalidVisionSettings, make_provider, pro
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 UPLOAD_OVERHEAD_BYTES = 64 * 1024  # multipart framing around the file
-MAX_PARALLEL_OCR = 3
 EXPORT_FORMATS = {"json": "application/json", "csv": "text/csv; charset=utf-8"}
 BUSY_MESSAGE = "The server is busy. Try again in a moment."
 RATE_MESSAGE = "Too many uploads. Wait a few minutes and try again."
+FULL_MESSAGE = "This workspace holds the maximum number of documents. Delete some documents and try again."
 WORKSPACE_COOKIE = "verix_ws"
 COOKIE_MAX_AGE = 31536000
 _TOKEN = re.compile(r"^[A-Za-z0-9_-]{32,64}$")
@@ -63,8 +71,11 @@ def create_app(
 
     app = FastAPI(title="VERIX")
     app.state.store = store
-    app.state.ocr_slots = threading.BoundedSemaphore(MAX_PARALLEL_OCR)
+    app.state.ocr_slots = threading.BoundedSemaphore(max_ocr_jobs_from_env(os.environ))
+    app.state.max_docs = max_docs_from_env(os.environ)
     upload_limiter = SlidingWindowLimiter(limit_from_env(os.environ))
+    ip_limiter = SlidingWindowLimiter(ip_limit_from_env(os.environ))
+    trust_proxy = trust_proxy_from_env(os.environ)
 
     @app.middleware("http")
     async def workspace_and_headers(request: Request, call_next):
@@ -126,9 +137,19 @@ def create_app(
         if not slots.acquire(blocking=False):
             raise HTTPException(429, BUSY_MESSAGE, headers={"Retry-After": "5"})
         try:
-            wait = upload_limiter.hit(request.state.workspace)
+            # The per-IP limit comes first: a client that sends no cookie gets a new workspace each time.
+            address = client_ip(
+                request.client.host if request.client else None,
+                request.headers.get("x-forwarded-for"),
+                trust_proxy,
+            )
+            wait = ip_limiter.hit(address)
+            if wait is None:
+                wait = upload_limiter.hit(request.state.workspace)
             if wait is not None:
                 raise HTTPException(429, RATE_MESSAGE, headers={"Retry-After": str(wait)})
+            if app.state.max_docs and store.stats(request.state.workspace)["documents"] >= app.state.max_docs:
+                raise HTTPException(409, FULL_MESSAGE)
             temp = uploads / f"{uuid.uuid4().hex}{suffix}"
             temp.write_bytes(data)
             try:

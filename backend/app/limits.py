@@ -1,5 +1,6 @@
 """In-memory abuse limits: a per-workspace sliding window. State is per process and not persisted."""
 
+import ipaddress
 import math
 import threading
 import time
@@ -7,17 +8,61 @@ from collections import deque
 from collections.abc import Callable, Mapping
 
 DEFAULT_UPLOADS_PER_10MIN = 20
+DEFAULT_UPLOADS_PER_IP_10MIN = 60
 MAX_UPLOADS_PER_10MIN = 10_000
+DEFAULT_MAX_DOCS_PER_WORKSPACE = 200
+DEFAULT_MAX_OCR_JOBS = 2
+MAX_OCR_JOBS = 16
 WINDOW_SECONDS = 600
+
+
+def _int_setting(env: Mapping[str, str], name: str, default: int, maximum: int, minimum: int = 0) -> int:
+    """A whole number between minimum and maximum; anything else (text, negative, non-ASCII digits) is the default."""
+    raw = (env.get(name) or "").strip()
+    if not (raw.isascii() and raw.isdigit()):
+        return default
+    value = int(raw)
+    return value if minimum <= value <= maximum else default
 
 
 def limit_from_env(env: Mapping[str, str]) -> int:
     """VERIX_UPLOADS_PER_10MIN: 0 turns the limit off; anything unusable falls back to the default."""
-    raw = (env.get("VERIX_UPLOADS_PER_10MIN") or "").strip()
-    if not raw.isdigit():
-        return DEFAULT_UPLOADS_PER_10MIN
-    value = int(raw)
-    return value if value <= MAX_UPLOADS_PER_10MIN else DEFAULT_UPLOADS_PER_10MIN
+    return _int_setting(env, "VERIX_UPLOADS_PER_10MIN", DEFAULT_UPLOADS_PER_10MIN, MAX_UPLOADS_PER_10MIN)
+
+
+def ip_limit_from_env(env: Mapping[str, str]) -> int:
+    """VERIX_UPLOADS_PER_IP_10MIN: per client address, 0 = off."""
+    return _int_setting(env, "VERIX_UPLOADS_PER_IP_10MIN", DEFAULT_UPLOADS_PER_IP_10MIN, MAX_UPLOADS_PER_10MIN)
+
+
+def max_docs_from_env(env: Mapping[str, str]) -> int:
+    """VERIX_MAX_DOCS_PER_WORKSPACE: stored documents per workspace, 0 = off."""
+    return _int_setting(env, "VERIX_MAX_DOCS_PER_WORKSPACE", DEFAULT_MAX_DOCS_PER_WORKSPACE, 1_000_000)
+
+
+def max_ocr_jobs_from_env(env: Mapping[str, str]) -> int:
+    """VERIX_MAX_OCR_JOBS: parallel OCR jobs, at least 1."""
+    return _int_setting(env, "VERIX_MAX_OCR_JOBS", DEFAULT_MAX_OCR_JOBS, MAX_OCR_JOBS, minimum=1)
+
+
+def trust_proxy_from_env(env: Mapping[str, str]) -> bool:
+    return (env.get("VERIX_TRUST_PROXY") or "").strip() == "1"
+
+
+def client_ip(peer: str | None, forwarded_for: str | None, trust_proxy: bool) -> str:
+    """The address a request counts against.
+
+    The socket peer, unless the deployment says a trusted proxy sits in front (VERIX_TRUST_PROXY=1). Then
+    the LAST X-Forwarded-For entry is used: it is the one the proxy appended, while anything before it
+    can be written by the client. A header that is missing or not an address falls back to the peer.
+    """
+    if trust_proxy and forwarded_for:
+        last = forwarded_for.split(",")[-1].strip()
+        try:
+            return str(ipaddress.ip_address(last))
+        except ValueError:
+            pass
+    return peer or "unknown"
 
 
 class SlidingWindowLimiter:

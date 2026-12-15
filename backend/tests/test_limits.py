@@ -77,3 +77,48 @@ def test_idle_keys_are_forgotten():
 def test_limit_from_env_falls_back_to_the_default_on_nonsense(raw, expected):
     env = {} if raw is None else {"VERIX_UPLOADS_PER_10MIN": raw}
     assert limit_from_env(env) == expected
+
+
+# --- I2: per-IP limit, client IP, document cap, OCR job cap ---
+
+from app.limits import (  # noqa: E402
+    client_ip,
+    ip_limit_from_env,
+    max_docs_from_env,
+    max_ocr_jobs_from_env,
+)
+
+
+@pytest.mark.parametrize(
+    "raw,expected", [(None, 60), ("", 60), ("5", 5), ("0", 0), ("abc", 60), ("-1", 60), ("²", 60), ("100000", 60)]
+)
+def test_ip_limit_from_env(raw, expected):
+    env = {} if raw is None else {"VERIX_UPLOADS_PER_IP_10MIN": raw}
+    assert ip_limit_from_env(env) == expected
+
+
+@pytest.mark.parametrize("raw,expected", [(None, 200), ("50", 50), ("0", 0), ("x", 200), ("-4", 200)])
+def test_max_docs_from_env(raw, expected):
+    env = {} if raw is None else {"VERIX_MAX_DOCS_PER_WORKSPACE": raw}
+    assert max_docs_from_env(env) == expected
+
+
+@pytest.mark.parametrize("raw,expected", [(None, 2), ("1", 1), ("4", 4), ("0", 2), ("x", 2), ("99", 2)])
+def test_max_ocr_jobs_from_env(raw, expected):
+    env = {} if raw is None else {"VERIX_MAX_OCR_JOBS": raw}
+    assert max_ocr_jobs_from_env(env) == expected
+
+
+def test_a_non_ascii_digit_setting_does_not_crash():
+    assert limit_from_env({"VERIX_UPLOADS_PER_10MIN": "²"}) == 20
+    assert limit_from_env({"VERIX_UPLOADS_PER_10MIN": "٥"}) == 20
+
+
+def test_client_ip_ignores_the_forwarded_header_unless_the_proxy_is_trusted():
+    assert client_ip("10.0.0.1", "6.6.6.6", trust_proxy=False) == "10.0.0.1"
+    assert client_ip("10.0.0.1", "1.2.3.4, 6.6.6.6", trust_proxy=True) == "6.6.6.6"  # the last entry
+    assert client_ip("10.0.0.1", " 6.6.6.6 ", trust_proxy=True) == "6.6.6.6"
+    assert client_ip("10.0.0.1", None, trust_proxy=True) == "10.0.0.1"
+    assert client_ip("10.0.0.1", "not an ip", trust_proxy=True) == "10.0.0.1"
+    assert client_ip(None, None, trust_proxy=False) == "unknown"
+    assert client_ip("10.0.0.1", "::1", trust_proxy=True) == "::1"

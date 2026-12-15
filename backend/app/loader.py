@@ -10,7 +10,8 @@ from PIL import Image
 
 SUPPORTED_SUFFIXES = {".pdf", ".png", ".jpg", ".jpeg"}
 PDF_DPI = 200
-MAX_PIXELS = 40_000_000  # an A4 page at 200 dpi is about 3.9 million
+MAX_PIXELS = 16_000_000  # decoding cap; an A4 page at 200 dpi is about 3.9 million
+MAX_SIDE = 4000  # a larger accepted page is downscaled to this long side before OCR
 
 
 class UnsupportedDocument(Exception):
@@ -33,6 +34,17 @@ def load_first_page(path: Path) -> LoadedPage:
     return LoadedPage(_load_image(path), 1)
 
 
+def _fit(image: np.ndarray) -> np.ndarray:
+    """Downscale so the long side is at most MAX_SIDE. Done before OCR, so every bbox and the stored image agree."""
+    height, width = image.shape[:2]
+    longest = max(height, width)
+    if longest <= MAX_SIDE:
+        return image
+    scale = MAX_SIDE / longest
+    size = (max(1, round(width * scale)), max(1, round(height * scale)))
+    return cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+
+
 def _too_large(width: float, height: float) -> UnsupportedDocument:
     return UnsupportedDocument(f"page is too large to process ({width:.0f} x {height:.0f} pixels)")
 
@@ -52,7 +64,7 @@ def _load_image(path: Path) -> np.ndarray:
         raise UnsupportedDocument(f"cannot read image: {exc}") from exc
     if image is None:
         raise UnsupportedDocument("cannot decode image")
-    return image
+    return _fit(image)
 
 
 def _load_pdf(path: Path) -> LoadedPage:
@@ -69,7 +81,7 @@ def _load_pdf(path: Path) -> LoadedPage:
                 raise _too_large(width, height)
             pix = page.get_pixmap(dpi=PDF_DPI, colorspace=pymupdf.csRGB, alpha=False)
             rgb = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3)
-            return LoadedPage(np.ascontiguousarray(rgb[:, :, ::-1]), doc.page_count)
+            return LoadedPage(_fit(np.ascontiguousarray(rgb[:, :, ::-1])), doc.page_count)
     except UnsupportedDocument:
         raise
     except Exception as exc:  # PyMuPDF raises several unrelated error types

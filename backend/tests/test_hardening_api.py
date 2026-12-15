@@ -129,16 +129,15 @@ def test_default_limit_is_twenty(tmp_path, monkeypatch):
     assert codes[:20] == [422] * 20 and codes[20] == 429
 
 
-def test_at_most_three_ocr_jobs_run_at_once(tmp_path, monkeypatch):
+def test_at_most_two_ocr_jobs_run_at_once(tmp_path, monkeypatch):
     client, app = make_client(tmp_path, monkeypatch, per_10min=0)
     slots = app.state.ocr_slots
-    held = [slots.acquire(blocking=False) for _ in range(3)]
+    held = [slots.acquire(blocking=False) for _ in range(2)]
     assert all(held)
     busy = post(client)
     assert busy.status_code == 429 and busy.json() == {"detail": BUSY}
     slots.release()
     assert post(client).status_code == 422  # a slot is free again (and the file is unreadable)
-    slots.release()
     slots.release()
 
 
@@ -146,15 +145,115 @@ def test_the_slot_is_released_after_errors(tmp_path, monkeypatch):
     client, app = make_client(tmp_path, monkeypatch, per_10min=0)
     for _ in range(10):
         assert post(client).status_code == 422
-    assert all(app.state.ocr_slots.acquire(blocking=False) for _ in range(3))
+    assert all(app.state.ocr_slots.acquire(blocking=False) for _ in range(2))
 
 
 def test_a_busy_server_does_not_use_up_the_workspace_quota(tmp_path, monkeypatch):
     client, app = make_client(tmp_path, monkeypatch, per_10min=1)
     slots = app.state.ocr_slots
-    for _ in range(3):
+    for _ in range(2):
         slots.acquire(blocking=False)
     assert post(client).json() == {"detail": BUSY}
-    for _ in range(3):
+    for _ in range(2):
         slots.release()
     assert post(client).status_code == 422  # the quota was untouched
+
+
+# --- I2: per-IP upload limit, document cap, OCR job cap ---
+
+
+def ip_client(tmp_path, monkeypatch, trust=None, per_ws=0, per_ip=2):
+    monkeypatch.setenv("VERIX_UPLOADS_PER_10MIN", str(per_ws))
+    monkeypatch.setenv("VERIX_UPLOADS_PER_IP_10MIN", str(per_ip))
+    if trust is None:
+        monkeypatch.delenv("VERIX_TRUST_PROXY", raising=False)
+    else:
+        monkeypatch.setenv("VERIX_TRUST_PROXY", trust)
+    return TestClient(create_app(data_dir=tmp_path / "data", vision=NullVisionProvider()))
+
+
+def fresh_post(client, headers=None):
+    """A request with no cookie at all: a brand-new workspace every time."""
+    client.cookies.clear()
+    return post(client, headers=headers)
+
+
+def test_the_ip_limit_stops_cookieless_uploads(tmp_path, monkeypatch):
+    client = ip_client(tmp_path, monkeypatch)
+    assert fresh_post(client).status_code == 422
+    assert fresh_post(client).status_code == 422
+    third = fresh_post(client)
+    assert third.status_code == 429
+    assert third.json() == {"detail": "Too many uploads. Wait a few minutes and try again."}
+    assert 1 <= int(third.headers["retry-after"]) <= 600
+
+
+def test_a_spoofed_forwarded_header_does_not_bypass_the_ip_limit_when_untrusted(tmp_path, monkeypatch):
+    client = ip_client(tmp_path, monkeypatch, trust=None)
+    codes = [fresh_post(client, {"X-Forwarded-For": f"9.9.9.{i}"}).status_code for i in range(4)]
+    assert codes == [422, 422, 429, 429]
+    client = ip_client(tmp_path, monkeypatch, trust="0")
+    codes = [fresh_post(client, {"X-Forwarded-For": f"9.9.8.{i}"}).status_code for i in range(4)]
+    assert codes == [422, 422, 429, 429]
+
+
+def test_a_trusted_proxy_makes_the_last_forwarded_entry_the_client(tmp_path, monkeypatch):
+    client = ip_client(tmp_path, monkeypatch, trust="1")
+    # a client can prepend anything; only the last entry (added by the proxy) counts
+    a = {"X-Forwarded-For": "1.1.1.1, 7.7.7.7"}
+    a2 = {"X-Forwarded-For": "2.2.2.2, 7.7.7.7"}
+    b = {"X-Forwarded-For": "1.1.1.1, 8.8.8.8"}
+    assert fresh_post(client, a).status_code == 422
+    assert fresh_post(client, a2).status_code == 422
+    assert fresh_post(client, a).status_code == 429  # same proxy-added address
+    assert fresh_post(client, b).status_code == 422  # another client
+
+
+def test_the_ip_limit_zero_is_off(tmp_path, monkeypatch):
+    client = ip_client(tmp_path, monkeypatch, per_ip=0)
+    assert all(fresh_post(client).status_code == 422 for _ in range(30))
+
+
+def test_the_default_ip_limit_is_sixty(tmp_path, monkeypatch):
+    monkeypatch.delenv("VERIX_UPLOADS_PER_IP_10MIN", raising=False)
+    monkeypatch.setenv("VERIX_UPLOADS_PER_10MIN", "0")
+    client = TestClient(create_app(data_dir=tmp_path / "data", vision=NullVisionProvider()))
+    codes = [fresh_post(client).status_code for _ in range(61)]
+    assert codes[:60] == [422] * 60 and codes[60] == 429
+
+
+def test_the_document_cap_is_a_409_telling_the_user_to_delete_some(tmp_path, monkeypatch):
+    monkeypatch.setenv("VERIX_MAX_DOCS_PER_WORKSPACE", "2")
+    monkeypatch.setenv("VERIX_UPLOADS_PER_10MIN", "0")
+    monkeypatch.setenv("VERIX_UPLOADS_PER_IP_10MIN", "0")
+    client = TestClient(create_app(data_dir=tmp_path / "data", vision=NullVisionProvider()))
+    assert client.post("/api/samples/clean").status_code == 201
+    assert client.post("/api/samples/clean").status_code == 201
+    full = client.post("/api/samples/clean")
+    assert full.status_code == 409
+    assert full.json() == {"detail": "This workspace holds the maximum number of documents. Delete some documents and try again."}
+    doc = client.get("/api/documents").json()[0]
+    assert client.delete(f"/api/documents/{doc['id']}").status_code == 204
+    assert client.post("/api/samples/clean").status_code == 201
+    other = TestClient(client.app)  # another workspace is not affected
+    assert other.post("/api/samples/clean").status_code == 201
+
+
+def test_the_document_cap_zero_is_off(tmp_path, monkeypatch):
+    monkeypatch.setenv("VERIX_MAX_DOCS_PER_WORKSPACE", "0")
+    client = TestClient(create_app(data_dir=tmp_path / "data", vision=NullVisionProvider()))
+    assert client.app.state.max_docs == 0
+
+
+def test_the_document_cap_defaults_to_200(tmp_path, monkeypatch):
+    monkeypatch.delenv("VERIX_MAX_DOCS_PER_WORKSPACE", raising=False)
+    assert create_app(data_dir=tmp_path / "data", vision=NullVisionProvider()).state.max_docs == 200
+
+
+def test_the_ocr_job_cap_is_configurable_and_defaults_to_two(tmp_path, monkeypatch):
+    monkeypatch.delenv("VERIX_MAX_OCR_JOBS", raising=False)
+    app = create_app(data_dir=tmp_path / "a", vision=NullVisionProvider())
+    assert [app.state.ocr_slots.acquire(blocking=False) for _ in range(3)] == [True, True, False]
+    monkeypatch.setenv("VERIX_MAX_OCR_JOBS", "1")
+    app = create_app(data_dir=tmp_path / "b", vision=NullVisionProvider())
+    assert [app.state.ocr_slots.acquire(blocking=False) for _ in range(2)] == [True, False]
