@@ -71,6 +71,7 @@ Put these in your environment (never in code, and never commit a key):
 | `VERIX_ENCRYPTION_KEY` | Urlsafe base64 of 32 random bytes; encrypts everything stored. See Storage | unset (a key file is created in the data dir) |
 | `VERIX_REQUIRE_KEY` | `1` makes the server refuse to start without `VERIX_ENCRYPTION_KEY` (use this in production) | unset |
 | `VERIX_DB_PATH` | Where the SQLite file lives | `<VERIX_DATA_DIR>/verix.sqlite3` |
+| `VERIX_UPLOADS_PER_10MIN` | Uploads (and samples) allowed per workspace in 10 minutes; `0` turns the limit off. At most 3 documents are read at once server-wide | `20` |
 | `VERIX_DATA_DIR` | Data directory: the database, the key file (when no env key) and temporary uploads | `./data` |
 
 Uploaded originals are deleted after processing; only the page image and the result are kept, encrypted, in SQLite (see Storage below).
@@ -89,6 +90,26 @@ Results and page images are kept in one SQLite file (`VERIX_DB_PATH`, default `d
 - **Workspaces:** each browser gets a random token in an HttpOnly, SameSite=Lax cookie `verix_ws` (Secure over HTTPS). Only its SHA-256 is stored. Every read, delete and stat is scoped to it, so on a public link one visitor cannot list or open another's documents. Clearing cookies means losing access to that workspace's documents (they stay encrypted on disk). Real accounts come in Phase 4.
 - **Deleting:** `DELETE /api/documents/{id}` removes one document, `DELETE /api/documents` removes every document in your workspace. `GET /api/stats` returns your totals.
 - **Unrelated to the Settings page key:** the per-user vision key on the Settings page is a browser-held OpenRouter or NVIDIA key and is never stored on the server.
+
+## API
+
+All endpoints are scoped to your workspace cookie. Errors are fixed strings that never echo what you sent.
+
+| Endpoint | What it does |
+|---|---|
+| `GET /api/health` | `{"status":"ok"}`, no storage access |
+| `POST /api/documents` | Upload a PDF, JPG or PNG (max 15 MB, rejected by `Content-Length` before it is read). 201 with the result, including a server-built `events` timeline. 429 when over the upload limit or the server is busy |
+| `GET /api/documents`, `GET /api/documents/{id}`, `DELETE ...`, `GET .../image` | Library list (with `created_at`), one result, delete, page image |
+| `PUT /api/documents/{id}/fields/{field}/review` | `{decision: confirmed or corrected, value, note?}` on a field that needs review. It records your decision in `review` and a `review` event; the field stays `needs_review` and is never shown as verified. 409 if the field was verified by the machine; "confirmed" must equal the machine reading |
+| `DELETE /api/documents/{id}/fields/{field}/review` | Remove that review |
+| `GET /api/documents/{id}/export?format=json\|csv` | One document. Adds an `export` event |
+| `GET /api/export?format=json\|csv` | Every document in your workspace |
+| `GET /api/samples`, `POST /api/samples/{name}` | Generated demo invoices (`clean`, `blurred_total`, `wrong_total`, `missing_total`, `bad_gstin`) run through the same pipeline as an upload |
+| `GET /api/stats`, `DELETE /api/documents` | Your totals; delete everything in your workspace |
+
+CSV columns: `document_id, filename, field, status, original_value, final_value, human_decision, human_value, verification`. Cells that start with `=`, `+`, `-`, `@`, tab or CR get a leading `'` so a spreadsheet never runs them as formulas. The download is always named `verix-export.csv` or `.json`. Review notes are kept out of exports and events.
+
+Vision headers (`X-Vision-Provider`, `X-Vision-Key`, `X-Vision-Model`) are validated server-side: a key is 8 to 400 visible ASCII characters without spaces, a model matches `[A-Za-z0-9._:/-]{1,100}`, and a key or model without a provider is a 422. The upload limit is in memory per process, so it resets on restart and is per server instance.
 
 ## Settings page: every user brings their own provider and key
 
