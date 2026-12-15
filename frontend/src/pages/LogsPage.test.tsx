@@ -17,6 +17,9 @@ const doc: DocumentResult = {
     { at: '2026-12-15T10:00:00Z', kind: 'upload', message: 'Uploaded new.png' },
     { at: '2026-12-15T10:00:02Z', kind: 'recovery', field: 'total', message: 'Re-read total' },
     { at: '2026-12-15T10:00:03Z', kind: 'rule', field: 'total', message: 'Totals do not match' },
+    { at: '2026-12-15T10:00:04Z', kind: 'rule', message: 'Totals check failed: expected 25000 but read 26000' },
+    { at: '2026-12-15T10:00:04Z', kind: 'rule', message: 'Date check passed: valid' },
+    { at: '2026-12-15T10:00:05Z', kind: 'rule', message: 'Verification finished: 0 verified, 0 recovered, 7 needs review' },
   ],
   fields: [{
     field: 'total', original_value: 'Rs. 2,5O0', final_value: null, status: 'needs_review',
@@ -45,6 +48,17 @@ describe('LogsPage', () => {
     const trail = screen.getByRole('list', { name: 'Recovery trail' })
     expect(within(trail).getByText('Original reading')).toBeInTheDocument()
     expect(within(trail).getByText(/Enhanced re-read/)).toBeInTheDocument()
+  })
+
+  it('marks failed rule events as failed and never as passed', async () => {
+    show()
+    const failed = (await screen.findByText(/Totals check failed/)).closest('li')
+    expect(failed).toHaveClass('tl-rule-failed')
+    expect(failed).not.toHaveClass('tl-rule-passed')
+    expect(screen.getByText(/Date check passed/).closest('li')).toHaveClass('tl-rule-passed')
+    const finished = screen.getByText(/Verification finished/).closest('li')
+    expect(finished).not.toHaveClass('tl-rule-passed')
+    expect(finished).not.toHaveClass('tl-rule-failed')
   })
 
   it('filters the timeline by kind', async () => {

@@ -21,8 +21,12 @@ async function failure(response: Response): Promise<ApiError> {
   return new ApiError(`Request failed (${response.status})`, response.status)
 }
 
-// Every call is same-origin: the workspace cookie travels with it. A refused connection becomes a plain sentence.
-async function send(url: string, init?: RequestInit): Promise<Response> {
+// The server sets the workspace cookie on the first response that arrives without one. Parallel first requests
+// would each get a different cookie and the last would win, so the very first request goes out alone and the
+// others wait for it (afterwards the cookie is in the browser and nothing waits).
+let firstRequest: Promise<unknown> | null = null
+
+async function attempt(url: string, init?: RequestInit): Promise<Response> {
   let response: Response
   try {
     response = init === undefined ? await fetch(url) : await fetch(url, init)
@@ -31,6 +35,22 @@ async function send(url: string, init?: RequestInit): Promise<Response> {
   }
   if (!response.ok) throw await failure(response)
   return response
+}
+
+// Every call is same-origin: the workspace cookie travels with it. A refused connection becomes a plain sentence.
+async function send(url: string, init?: RequestInit): Promise<Response> {
+  if (firstRequest !== null) {
+    await firstRequest
+    return attempt(url, init)
+  }
+  const pending = attempt(url, init)
+  firstRequest = pending.then(
+    () => undefined,
+    (e: unknown) => {
+      if (e instanceof ApiError && e.status === 0) firstRequest = null // never reached the server: no cookie yet
+    },
+  )
+  return pending
 }
 
 async function json<T>(url: string, init?: RequestInit): Promise<T> {

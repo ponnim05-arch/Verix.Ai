@@ -74,7 +74,8 @@
 .tl-time { margin-left: auto; color: var(--muted); font-size: var(--t-13); }
 .tl-recovery .tl-icon, .tl-vision .tl-icon { color: var(--recovered-text); border-color: var(--recovered-fill); }
 .tl-review .tl-icon { color: var(--reviewed-text); border-color: var(--reviewed-fill); }
-.tl-rule .tl-icon { color: var(--verified-text); border-color: var(--verified-fill); }
+.tl-rule-passed .tl-icon { color: var(--verified-text); border-color: var(--verified-fill); }
+.tl-rule-failed .tl-icon { color: var(--review-text); border-color: var(--review-fill); }
 .attempt-block + .attempt-block { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
 .attempt-block h3 { margin-bottom: 10px; }
 

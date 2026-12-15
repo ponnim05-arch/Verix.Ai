@@ -3,7 +3,7 @@ import { getDocument } from '../api'
 import { KindIcon } from '../components/Icons'
 import { Link } from '../components/Link'
 import { RecoveryTrail } from '../components/RecoveryTrail'
-import { KIND_LABELS, fieldLabel, formatClock, formatWhen } from '../lib/fields'
+import { KIND_LABELS, fieldLabel, formatClock, formatWhen, timelineClass } from '../lib/fields'
 import type { DocumentResult, Kind } from '../types'
 import { useWorkspace } from '../workspace-context'
 
@@ -78,7 +78,7 @@ export function LogsPage() {
             ) : (
               <ol className="timeline">
                 {shown.map((e, i) => (
-                  <li key={`${e.at}-${i}`} className={`tl-${e.kind}`}>
+                  <li key={`${e.at}-${i}`} className={timelineClass(e)}>
                     <span className="tl-icon"><KindIcon kind={e.kind} /></span>
                     <div>
                       <p className="tl-head">

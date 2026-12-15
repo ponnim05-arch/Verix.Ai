@@ -118,3 +118,35 @@ describe('library, review and export calls', () => {
     await expect(getStats()).rejects.toThrow(/could not reach the server/i)
   })
 })
+
+describe('first visit', () => {
+  it('fires the first request alone, so the browser is given exactly one workspace cookie', async () => {
+    vi.resetModules()
+    const api = await import('./api')
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const fetchMock = vi.fn().mockImplementation(async () => {
+      if (fetchMock.mock.calls.length === 1) await gate // the cookie-minting response is still in flight
+      return { ok: true, json: async () => [] }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const all = Promise.all([api.listDocuments(), api.getStats(), api.listSamples()])
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    release()
+    await all
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    await api.listDocuments() // later calls do not wait
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+  })
+
+  it('does not hold the others back for ever when the first request fails', async () => {
+    vi.resetModules()
+    const api = await import('./api')
+    const fetchMock = vi.fn().mockRejectedValueOnce(new TypeError('offline')).mockResolvedValue({ ok: true, json: async () => [] })
+    vi.stubGlobal('fetch', fetchMock)
+    const [first, second] = await Promise.allSettled([api.listDocuments(), api.listSamples()])
+    expect(first.status).toBe('rejected')
+    expect(second.status).toBe('fulfilled')
+  })
+})

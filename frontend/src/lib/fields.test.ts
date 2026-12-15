@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DocumentResult, FieldRecord } from '../types'
-import { countFields, isReviewed, needsPerson, summaryCounts } from './fields'
+import { countFields, isReviewed, needsPerson, summaryCounts, timelineClass } from './fields'
 
 const f = (over: Partial<FieldRecord>): FieldRecord => ({
   field: 'total',
@@ -39,5 +39,16 @@ describe('field helpers', () => {
     expect(summaryCounts(summary)).toEqual({ verified: 3, recovered: 1, needsReview: 2, reviewed: 0 })
     const doc = { id: 'a', filename: 'x', rule_results: [], fields: [f({}), f({ field: 'd', review })] } as DocumentResult
     expect(summaryCounts(summary, doc)).toEqual({ verified: 0, recovered: 0, needsReview: 1, reviewed: 1 })
+  })
+})
+
+describe('timelineClass', () => {
+  it('colours a rule event by its outcome, never green for a failure', () => {
+    expect(timelineClass({ kind: 'rule', message: 'Totals check passed: ok' })).toBe('tl-rule tl-rule-passed')
+    expect(timelineClass({ kind: 'rule', message: 'Totals check failed: expected 1 but read 2' })).toBe('tl-rule tl-rule-failed')
+    expect(timelineClass({ kind: 'rule', message: 'Verification finished: 0 verified, 0 recovered, 7 needs review' })).toBe('tl-rule')
+  })
+  it('leaves other kinds alone', () => {
+    expect(timelineClass({ kind: 'upload', message: 'x failed: y' })).toBe('tl-upload')
   })
 })

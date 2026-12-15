@@ -70,6 +70,16 @@ export function ribbonText({ verified, recovered, needsReview, reviewed }: Count
   return parts.join(', ')
 }
 
+// Class of a timeline row. A rule event is coloured by the rule's outcome (the server writes "<label> passed:" or
+// "<label> failed:"); the closing "Verification finished" summary is neutral. Only a passed rule is ever green.
+export function timelineClass(event: { kind: string; message: string }): string {
+  const base = `tl-${event.kind}`
+  if (event.kind !== 'rule') return base
+  if (/ passed: /.test(event.message)) return `${base} tl-rule-passed`
+  if (/ failed: /.test(event.message)) return `${base} tl-rule-failed`
+  return base
+}
+
 export const KIND_LABELS: Record<Kind, string> = {
   upload: 'Upload',
   ocr: 'Text read',
