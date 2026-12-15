@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { ApiError } from '../api'
 import type { RecoverResponse } from '../apitypes'
 import type { DocumentResult, FieldRecord } from '../types'
-import { recoverableFields, recoveryError, recoveryOutcome } from './recovery'
+import { canRetryField, recoverableFields, recoveryError, recoveryOutcome } from './recovery'
 
 const field = (over: Partial<FieldRecord>): FieldRecord => ({ field: 'total', original_value: 'x', final_value: null, status: 'needs_review', source: { page: 1, bbox: [1, 2, 3, 4] }, ...over })
 const doc = (fields: FieldRecord[], runs = 0): DocumentResult => ({ id: 'd', filename: 'f.png', rule_results: [], fields, recovery_runs: runs })
@@ -20,6 +20,24 @@ describe('recoverableFields', () => {
   })
 })
 
+describe('canRetryField', () => {
+  it('is true only for fields a confirming rule (totals, date, GSTIN) can settle', () => {
+    for (const name of ['subtotal', 'tax', 'total', 'date', 'gstin']) expect(canRetryField(field({ field: name })), name).toBe(true)
+    for (const name of ['invoice_number', 'customer_name']) expect(canRetryField(field({ field: name })), name).toBe(false)
+  })
+
+  it('needs a source region and no review', () => {
+    expect(canRetryField(field({ source: null }))).toBe(false)
+    expect(canRetryField(field({ review: { at: 't', decision: 'rejected', value: 'v' } }))).toBe(false)
+    expect(canRetryField(field({ status: 'verified', final_value: '1' }))).toBe(false)
+  })
+
+  it('keeps invoice number and customer name out of the whole-run list', () => {
+    const d = doc([field({ field: 'invoice_number' }), field({ field: 'customer_name' }), field({ field: 'date' })])
+    expect(recoverableFields(d).map((f) => f.field)).toEqual(['date'])
+  })
+})
+
 describe('recoveryOutcome', () => {
   const before = doc([field({ field: 'total' }), field({ field: 'tax' })], 0)
   const response = (result: DocumentResult, recovered: string[], still: string[]): RecoverResponse => ({ result, recovered, still_needs_review: still })
@@ -28,14 +46,14 @@ describe('recoveryOutcome', () => {
     const after = doc([field({ field: 'total', status: 'recovered_verified', final_value: '1' }), field({ field: 'tax', status: 'verified', final_value: '2' })], 1)
     const o = recoveryOutcome(before, response(after, ['total', 'tax'], []))
     expect(o.kind).toBe('success')
-    expect(o.message).toBe('Recovered 2 fields, verified by rule.')
+    expect(o.message).toBe('Recovered Total, GST, verified by rule.')
   })
 
   it('reports a partial result with the server counts', () => {
     const after = doc([field({ field: 'total', status: 'recovered_verified', final_value: '1' }), field({ field: 'tax' })], 1)
     const o = recoveryOutcome(before, response(after, ['total'], ['tax']))
     expect(o.kind).toBe('partial')
-    expect(o.message).toBe('Recovered 1, 1 still needs review.')
+    expect(o.message).toBe('Recovered Total; 1 still needs review.')
   })
 
   it('does not count a field you already reviewed as still needing review', () => {

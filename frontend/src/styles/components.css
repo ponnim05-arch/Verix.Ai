@@ -49,7 +49,7 @@
 .trail-meta { grid-column: 2; color: var(--muted); font-size: var(--t-13); }
 .rule-list { display: grid; gap: 6px; font-size: var(--t-13); }
 .rule-mark { font-weight: 600; }
-.rule-ok .rule-mark { color: var(--verified-text); }
+.rule-ok .rule-mark { color: var(--heading); }
 .rule-bad .rule-mark { color: var(--review-text); }
 .checks { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 14px; }
 .checks summary { cursor: pointer; font-weight: 600; color: var(--heading); display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
@@ -164,7 +164,7 @@ details.validation > summary::-webkit-details-marker { display: none; }
 .validation-label { font-size: var(--t-14); }
 .validation-severity { margin-left: auto; color: var(--muted); font-size: var(--t-13); }
 .check-status { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; font-size: var(--t-13); }
-.check-passed { color: var(--verified-text); }
+.check-passed { color: var(--heading); }
 .check-failed { color: var(--danger); }
 .check-not_applicable, .check-other { color: var(--muted); }
 .validation-body { display: grid; grid-template-columns: minmax(110px, 150px) minmax(0, 1fr); gap: 8px 16px; margin: 0; padding: 4px 14px 14px; border-top: 1px solid var(--line); font-size: var(--t-13); }
@@ -191,7 +191,7 @@ article.validation .validation-body { border-top: 1px solid var(--line); }
 .rt-facts dt { color: var(--muted); }
 .rt-facts dd { margin: 0; overflow-wrap: anywhere; }
 .rt-result { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; }
-.rt-result-passed { color: var(--verified-text); }
+.rt-result-passed { color: var(--heading); }
 .rt-result-failed { color: var(--danger); }
 .rt-result-not_checked { color: var(--muted); }
 .outcome { display: inline-flex; align-items: center; gap: 4px; padding: 1px 9px; border-radius: 999px; font-size: var(--t-13); font-weight: 500; white-space: nowrap; }

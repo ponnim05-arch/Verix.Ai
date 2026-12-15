@@ -26,7 +26,7 @@ export function RecoveryPanel({ doc, control }: { doc: DocumentResult; control: 
             A new reading is only kept when a rule confirms it; otherwise the original value stays and goes to a person.
           </p>
         ) : (
-          <p className="muted-text">Nothing to retry: the fields left are already reviewed by you or have no source region to re-read.</p>
+          <p className="muted-text">Nothing to retry: the fields left are already reviewed by you, have no source region to re-read, or no rule could confirm a new reading (invoice number, customer name).</p>
         )}
         <p className="muted-text recovery-runs">Recovery runs used: {doc.recovery_runs ?? 0}</p>
       </div>

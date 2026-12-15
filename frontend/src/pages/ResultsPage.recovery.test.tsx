@@ -77,7 +77,7 @@ describe('Retry with Intelligent Recovery', () => {
     vi.mocked(api.recoverDocument).mockResolvedValue({ result: after, recovered: ['total'], still_needs_review: ['tax'] })
     show()
     await userEvent.click(await retry())
-    expect((await screen.findAllByText('Recovered 1, 1 still needs review.')).length).toBeGreaterThan(0)
+    expect((await screen.findAllByText('Recovered Total; 1 still needs review.')).length).toBeGreaterThan(0)
     const row = document.querySelector('[data-field="total"]') as HTMLElement
     expect(within(row).getByText('2,500.00')).toBeInTheDocument()
     expect(within(row).getByText('Recovered — verified by rule', { selector: '.chip' })).toBeInTheDocument()
@@ -131,6 +131,20 @@ describe('Retry with Intelligent Recovery', () => {
     await userEvent.click(within(row).getByRole('button', { name: 'Why' }))
     await userEvent.click(within(row).getByRole('button', { name: 'Retry recovery for this field' }))
     await waitFor(() => expect(api.recoverDocument).toHaveBeenCalledWith('d1', ['total'], expect.anything()))
+  })
+
+  it('offers no per-field retry on a field no confirming rule covers', async () => {
+    const invoice: FieldRecord = { field: 'invoice_number', original_value: 'I', final_value: null, status: 'needs_review', state: 'needs_review', source: { page: 1, bbox: [1, 1, 2, 2] } }
+    const customer: FieldRecord = { ...invoice, field: 'customer_name', original_value: 'A' }
+    vi.mocked(api.getDocument).mockResolvedValue({ ...base, fields: [invoice, customer, blurred, tax] })
+    show()
+    await retry()
+    for (const name of ['invoice_number', 'customer_name']) {
+      const row = document.querySelector(`[data-field="${name}"]`) as HTMLElement
+      await userEvent.click(within(row).getByRole('button', { name: 'Why' }))
+      expect(within(row).queryByRole('button', { name: 'Retry recovery for this field' })).not.toBeInTheDocument()
+    }
+    expect(screen.getByText(/Re-reads 2 fields/)).toBeInTheDocument()
   })
 
   it('offers no per-field retry on a verified field or one you reviewed', async () => {

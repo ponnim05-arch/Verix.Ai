@@ -1,7 +1,8 @@
 import { useId, useState } from 'react'
 import type { ReviewInput } from '../apitypes'
 import { fieldConfidence, isLowConfidence } from '../lib/confidence'
-import { fieldLabel, fieldState, isReviewed, needsPerson, plural, sortValidations, STATE_LABELS } from '../lib/fields'
+import { fieldLabel, fieldState, isReviewed, plural, sortValidations, STATE_LABELS } from '../lib/fields'
+import { canRetryField } from '../lib/recovery'
 import type { StateName } from '../lib/fields'
 import type { Event, FieldRecord, RecoveryEvent, RuleResult, Validation2 } from '../types'
 import { ConfidenceChip, ConfidenceSignals } from './ConfidenceChip'
@@ -118,7 +119,7 @@ function Row({ field, allFields, rules, validations, events, reviewHistory, sele
               ))}
             </ul>
           )}
-          {retry && needsPerson(field) && field.source != null && (
+          {retry && canRetryField(field) && (
             <div className="why-retry">
               <button
                 type="button"
