@@ -68,9 +68,29 @@ Put these in your environment (never in code, and never commit a key):
 | `NVIDIA_API_KEY` | Your NVIDIA API catalog key (used when the provider is `nvidia`) | unset (vision off) |
 | `VERIX_VISION_MODEL` | Vision model id for the chosen provider | `openai/gpt-6.1-terra` (OpenRouter), `nvidia/nemotron-nano-12b-v2-vl` (NVIDIA) |
 | `VERIX_VISION_REASONING_EFFORT` | OpenRouter only: reasoning effort sent to the model; `omit` leaves it out (some models reject `none`) | `none` |
-| `VERIX_DATA_DIR` | Where results and page images are stored | `./data` |
+| `SUPABASE_URL` | Your Supabase project URL, `https://<project-ref>.supabase.co` (HTTPS only). Required; the server will not start without it | unset |
+| `SUPABASE_SERVICE_KEY` | Your Supabase service key. Required; server only, never in the browser or git | unset |
+| `VERIX_DATA_DIR` | Temporary uploads only (originals are deleted after processing) | `./data` |
 
-Uploaded originals are deleted after processing; only the page image and the result are kept.
+Uploaded originals are deleted after processing; only the page image and the result are kept, in Supabase (see Storage below).
+
+## Storage
+
+Results and page images are kept in Supabase, not on the server's disk.
+
+- **Table:** `public.verix_documents` holds the id, filename, counts and the full result as JSON. Create it by running `backend/migrations/001_verix_documents.sql` once on your project.
+- **Bucket:** the private `verix-documents` bucket holds one page image per document, as `<id>.png`. Images are never served by a public or signed link: the API streams the bytes itself.
+- **Access:** the table has Row-Level Security on with no policies, and `anon` and `authenticated` have no access. Only the backend can read or write, using the service key. Set `SUPABASE_URL` (HTTPS only, `https://<project-ref>.supabase.co`) and `SUPABASE_SERVICE_KEY` in `backend/.env`.
+- **The service key is server-only.** It bypasses Row-Level Security, so never put it in the browser, in the frontend, or in git. `backend/.env` is git-ignored. If Supabase is unreachable the API returns HTTP 503 "Storage is unavailable", with no key or URL in the text.
+- **Unrelated to the Settings page key:** the per-user vision key on the Settings page is a browser-held OpenRouter or NVIDIA key. It has nothing to do with the Supabase service key.
+
+To check that your project and key work end to end (it writes one small test row and image, reads them back, then deletes both):
+
+```bash
+cd backend && set -a && . ./.env && set +a && python scripts/check_supabase.py
+```
+
+Every line should say `ok` and the exit code should be 0. The script never prints the URL or key.
 
 ## Settings page: every user brings their own provider and key
 
