@@ -4,6 +4,7 @@ Any failure returns None, never a guess. API keys come only from the environment
 """
 
 import base64
+import re
 from collections.abc import Mapping
 from decimal import Decimal
 from typing import Literal
@@ -223,9 +224,11 @@ class ErrorCollector:
         return value
 
 
-MAX_KEY_CHARS = 512
-MAX_MODEL_CHARS = 200
+MIN_KEY_CHARS = 8
+MAX_KEY_CHARS = 400
 PROVIDERS = ("none", "openrouter", "nvidia")
+_KEY_FORMAT = re.compile(r"^[\x21-\x7e]+$")  # printable ASCII, no spaces
+_MODEL_FORMAT = re.compile(r"^[A-Za-z0-9._:/-]{1,100}$")
 
 
 class InvalidVisionSettings(ValueError):
@@ -233,10 +236,16 @@ class InvalidVisionSettings(ValueError):
 
 
 def provider_from_request(
-    provider: str, key: str | None, model: str | None, client: httpx.Client | None = None
+    provider: str | None, key: str | None, model: str | None, client: httpx.Client | None = None
 ) -> VisionProvider:
-    """Build a provider from one request's own settings. The key is used for that request only."""
-    choice = (provider or "").strip().lower()
+    """Build a provider from one request's own settings. The key is used for that request only.
+
+    A key or model sent without a provider is rejected (it would otherwise be silently ignored).
+    Every message is a fixed string: none can contain the key.
+    """
+    if provider is None:
+        raise InvalidVisionSettings("A vision key or model needs a vision provider too.")
+    choice = provider.strip().lower()
     if choice not in PROVIDERS:
         raise InvalidVisionSettings(f"Unknown vision provider. Use one of: {', '.join(PROVIDERS)}.")
     if choice == "none":
@@ -245,9 +254,11 @@ def provider_from_request(
     model = (model or "").strip()
     if not key:
         raise InvalidVisionSettings(f"An API key is required for {choice}.")
-    if len(key) > MAX_KEY_CHARS or not key.isprintable():
-        raise InvalidVisionSettings("The API key is not valid.")
-    if len(model) > MAX_MODEL_CHARS or not model.isprintable():
+    if not MIN_KEY_CHARS <= len(key) <= MAX_KEY_CHARS or not _KEY_FORMAT.fullmatch(key):
+        raise InvalidVisionSettings(
+            "The API key is not valid: use 8 to 400 visible characters without spaces."
+        )
+    if model and not _MODEL_FORMAT.fullmatch(model):
         raise InvalidVisionSettings("The model name is not valid.")
     key_var = "NVIDIA_API_KEY" if choice == "nvidia" else "OPENROUTER_API_KEY"
     env = {"VERIX_VISION_PROVIDER": choice, key_var: key}

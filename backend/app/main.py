@@ -4,6 +4,7 @@ import hashlib
 import os
 import re
 import secrets
+import threading
 import uuid
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from fastapi import FastAPI, Header, HTTPException, Request, Response, UploadFil
 from fastapi.responses import JSONResponse
 
 from app.db import DocumentSummary, StorageUnavailable, Store
+from app.limits import SlidingWindowLimiter, limit_from_env
 from app.loader import SUPPORTED_SUFFIXES, UnsupportedDocument, load_first_page
 from app.pipeline import OcrUnavailable, process_document
 from app.recovery import VisionProvider
@@ -23,6 +25,10 @@ from app.storage import make_store
 from app.vision import ErrorCollector, InvalidVisionSettings, make_provider, provider_from_request
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
+UPLOAD_OVERHEAD_BYTES = 64 * 1024  # multipart framing around the file
+MAX_PARALLEL_OCR = 3
+BUSY_MESSAGE = "The server is busy. Try again in a moment."
+RATE_MESSAGE = "Too many uploads. Wait a few minutes and try again."
 WORKSPACE_COOKIE = "verix_ws"
 COOKIE_MAX_AGE = 31536000
 _TOKEN = re.compile(r"^[A-Za-z0-9_-]{32,64}$")
@@ -48,6 +54,8 @@ def create_app(
     server_default = vision or make_provider(os.environ, client=http_client)
 
     app = FastAPI(title="VERIX")
+    app.state.ocr_slots = threading.BoundedSemaphore(MAX_PARALLEL_OCR)
+    upload_limiter = SlidingWindowLimiter(limit_from_env(os.environ))
 
     @app.middleware("http")
     async def workspace_and_headers(request: Request, call_next):
@@ -56,7 +64,16 @@ def create_app(
         if minted:
             token = secrets.token_urlsafe(32)
         request.state.workspace = workspace_key(token)
-        response = await call_next(request)
+        declared = request.headers.get("content-length", "")
+        if (
+            request.method == "POST"
+            and request.url.path == "/api/documents"
+            and declared.isdigit()
+            and int(declared) > MAX_UPLOAD_BYTES + UPLOAD_OVERHEAD_BYTES
+        ):  # refused before the body is read or spooled
+            response = JSONResponse({"detail": "File is larger than 15 MB."}, status_code=413)
+        else:
+            response = await call_next(request)
         if minted:
             secure = (
                 request.url.scheme == "https"
@@ -80,6 +97,52 @@ def create_app(
     def storage_unavailable(request: Request, exc: StorageUnavailable) -> JSONResponse:
         return JSONResponse({"detail": "Storage is unavailable. Try again shortly."}, status_code=503)
 
+    def choose_vision(
+        provider_header: str | None, key_header: str | None, model_header: str | None
+    ) -> tuple[VisionProvider, str]:
+        """The server default, or the caller's own provider and key for this request only (never stored or logged)."""
+        if provider_header is None and key_header is None and model_header is None:
+            return server_default, "server setting"
+        try:
+            provider = provider_from_request(provider_header, key_header, model_header, client=http_client)
+        except InvalidVisionSettings as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return provider, (provider_header or "").strip().lower()
+
+    def process_bytes(
+        request: Request, data: bytes, filename: str, suffix: str, provider: VisionProvider, label: str
+    ) -> DocumentResult:
+        """The one processing path for uploads and samples: limits, temp file, pipeline, storage."""
+        slots: threading.BoundedSemaphore = app.state.ocr_slots
+        if not slots.acquire(blocking=False):
+            raise HTTPException(429, BUSY_MESSAGE, headers={"Retry-After": "5"})
+        try:
+            wait = upload_limiter.hit(request.state.workspace)
+            if wait is not None:
+                raise HTTPException(429, RATE_MESSAGE, headers={"Retry-After": str(wait)})
+            temp = uploads / f"{uuid.uuid4().hex}{suffix}"
+            temp.write_bytes(data)
+            try:
+                loaded = load_first_page(temp)
+                page = loaded.image
+                collector = ErrorCollector(provider, label)
+                result = process_document(temp, vision=collector, loaded=loaded)
+                result.warnings.extend(collector.errors)
+            except UnsupportedDocument as exc:
+                raise HTTPException(422, f"Cannot read this document: {exc}") from exc
+            except OcrUnavailable as exc:
+                raise HTTPException(503, f"Text recognition is unavailable on the server: {exc}") from exc
+            finally:
+                temp.unlink(missing_ok=True)
+            result.filename = filename
+            ok, png = cv2.imencode(".png", page)
+            if not ok:
+                raise HTTPException(500, "Could not store the page image.")
+            store.save(request.state.workspace, result, png.tobytes())
+            return result
+        finally:
+            slots.release()
+
     @app.post("/api/documents", status_code=201)
     def upload_document(
         request: Request,
@@ -88,16 +151,7 @@ def create_app(
         x_vision_key: Annotated[str | None, Header()] = None,
         x_vision_model: Annotated[str | None, Header()] = None,
     ) -> DocumentResult:
-        # A user's own provider and key travel with this request only: never stored or logged.
-        provider, label = server_default, "server setting"
-        if x_vision_provider is not None:
-            label = x_vision_provider.strip().lower()
-            try:
-                provider = provider_from_request(
-                    x_vision_provider, x_vision_key, x_vision_model, client=http_client
-                )
-            except InvalidVisionSettings as exc:
-                raise HTTPException(422, str(exc)) from exc
+        provider, label = choose_vision(x_vision_provider, x_vision_key, x_vision_model)
         original = Path(file.filename or "upload").name
         suffix = Path(original).suffix.lower()
         if suffix not in SUPPORTED_SUFFIXES:
@@ -105,26 +159,7 @@ def create_app(
         data = file.file.read(MAX_UPLOAD_BYTES + 1)
         if len(data) > MAX_UPLOAD_BYTES:
             raise HTTPException(413, "File is larger than 15 MB.")
-        temp = uploads / f"{uuid.uuid4().hex}{suffix}"
-        temp.write_bytes(data)
-        try:
-            loaded = load_first_page(temp)
-            page = loaded.image
-            collector = ErrorCollector(provider, label)
-            result = process_document(temp, vision=collector, loaded=loaded)
-            result.warnings.extend(collector.errors)
-        except UnsupportedDocument as exc:
-            raise HTTPException(422, f"Cannot read this document: {exc}") from exc
-        except OcrUnavailable as exc:
-            raise HTTPException(503, f"Text recognition is unavailable on the server: {exc}") from exc
-        finally:
-            temp.unlink(missing_ok=True)
-        result.filename = original
-        ok, png = cv2.imencode(".png", page)
-        if not ok:
-            raise HTTPException(500, "Could not store the page image.")
-        store.save(request.state.workspace, result, png.tobytes())
-        return result
+        return process_bytes(request, data, original, suffix, provider, label)
 
     @app.get("/api/documents")
     def list_documents(request: Request) -> list[DocumentSummary]:

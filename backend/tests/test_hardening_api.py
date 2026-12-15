@@ -1,0 +1,160 @@
+"""Server-side input hardening: size before spooling, vision header validation, rate limits."""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import MAX_UPLOAD_BYTES, create_app
+from app.recovery import NullVisionProvider
+
+SECRET = "sk-secret-key-material-9999"
+
+
+@pytest.fixture
+def client(tmp_path):
+    return TestClient(create_app(data_dir=tmp_path / "data", vision=NullVisionProvider()))
+
+
+def post(client, headers=None, name="a.png", data=b"not an image"):
+    return client.post("/api/documents", files={"file": (name, data)}, headers=headers or {})
+
+
+# --- B3: Content-Length is checked before the body is read ---
+
+
+def test_huge_content_length_is_413_before_the_body_is_read(client):
+    response = client.post(
+        "/api/documents",
+        content=b"x",
+        headers={"Content-Length": str(MAX_UPLOAD_BYTES + 10_000_000), "Content-Type": "multipart/form-data; boundary=b"},
+    )
+    assert response.status_code == 413
+    assert response.json() == {"detail": "File is larger than 15 MB."}
+    assert "verix_ws" in response.headers["set-cookie"]
+    assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def test_a_content_length_just_over_the_limit_plus_overhead_is_413(client):
+    response = client.post(
+        "/api/documents",
+        content=b"x",
+        headers={"Content-Length": str(MAX_UPLOAD_BYTES + 70_000), "Content-Type": "multipart/form-data; boundary=b"},
+    )
+    assert response.status_code == 413
+
+
+def test_streamed_read_check_still_rejects_an_oversize_body(client):
+    assert post(client, data=b"0" * (MAX_UPLOAD_BYTES + 1)).status_code == 413
+
+
+# --- B4: vision header validation ---
+
+BAD_HEADERS = [
+    {"X-Vision-Provider": "openrouter", "X-Vision-Key": "short"},  # under 8 chars
+    {"X-Vision-Provider": "openrouter", "X-Vision-Key": "has space inside-" + SECRET},
+    {"X-Vision-Provider": "openrouter", "X-Vision-Key": SECRET + "k" * 400},  # over 400
+    {"X-Vision-Provider": "openrouter", "X-Vision-Key": SECRET + "é".encode("latin-1").decode("latin-1")},
+    {"X-Vision-Provider": "nvidia", "X-Vision-Key": SECRET, "X-Vision-Model": "bad model!"},
+    {"X-Vision-Provider": "nvidia", "X-Vision-Key": SECRET, "X-Vision-Model": "m" * 101},
+    {"X-Vision-Provider": "nvidia", "X-Vision-Key": SECRET, "X-Vision-Model": "a;b"},
+    {"X-Vision-Key": SECRET},  # key without a provider
+    {"X-Vision-Model": "qwen/qwen4-35b-a3b"},  # model without a provider
+    {"X-Vision-Key": SECRET, "X-Vision-Model": "qwen/qwen4-35b-a3b"},
+]
+
+
+@pytest.mark.parametrize("headers", BAD_HEADERS)
+def test_bad_vision_headers_are_422_and_never_echo_the_key(client, headers):
+    encoded = {k: v.encode("latin-1") for k, v in headers.items()}
+    response = client.post("/api/documents", files={"file": ("a.png", b"x")}, headers=encoded)
+    assert response.status_code == 422
+    assert SECRET not in response.text
+    detail = response.json()["detail"]
+    assert isinstance(detail, str) and "Cannot read this document" not in detail  # rejected up front
+    assert client.get("/api/documents").json() == []
+
+
+def test_good_vision_headers_pass_validation(client):
+    response = post(
+        client,
+        {"X-Vision-Provider": "openrouter", "X-Vision-Key": SECRET, "X-Vision-Model": "qwen/qwen4-35b-a3b:free"},
+    )
+    # the headers are accepted: the only complaint is the placeholder bytes not being an image
+    assert "Cannot read this document" in response.json()["detail"]
+
+
+def test_provider_none_with_no_key_is_still_allowed(client):
+    assert "Cannot read this document" in post(client, {"X-Vision-Provider": "none"}).json()["detail"]
+
+
+# --- B5: per-workspace rate limit and global OCR concurrency cap ---
+
+BUSY = "The server is busy. Try again in a moment."
+
+
+def make_client(tmp_path, monkeypatch, per_10min=None):
+    if per_10min is not None:
+        monkeypatch.setenv("VERIX_UPLOADS_PER_10MIN", str(per_10min))
+    app = create_app(data_dir=tmp_path / "data", vision=NullVisionProvider())
+    return TestClient(app), app
+
+
+def test_uploads_over_the_workspace_limit_get_429_with_retry_after(tmp_path, monkeypatch):
+    client, _ = make_client(tmp_path, monkeypatch, per_10min=2)
+    assert post(client, name="a.txt").status_code == 415  # rejected up front: not counted
+    assert post(client).status_code == 422  # reached OCR: counted
+    assert post(client).status_code == 422
+    third = post(client)
+    assert third.status_code == 429
+    assert third.json() == {"detail": "Too many uploads. Wait a few minutes and try again."}
+    assert 1 <= int(third.headers["retry-after"]) <= 600
+
+
+def test_the_limit_is_per_workspace(tmp_path, monkeypatch):
+    client, app = make_client(tmp_path, monkeypatch, per_10min=1)
+    other = TestClient(app)  # its own cookie jar = its own workspace
+    assert post(client).status_code == 422
+    assert post(client).status_code == 429
+    assert post(other).status_code == 422
+
+
+def test_limit_zero_turns_the_limit_off(tmp_path, monkeypatch):
+    client, _ = make_client(tmp_path, monkeypatch, per_10min=0)
+    assert all(post(client).status_code == 422 for _ in range(30))
+
+
+def test_default_limit_is_twenty(tmp_path, monkeypatch):
+    monkeypatch.delenv("VERIX_UPLOADS_PER_10MIN", raising=False)
+    client, _ = make_client(tmp_path, monkeypatch)
+    codes = [post(client).status_code for _ in range(21)]
+    assert codes[:20] == [422] * 20 and codes[20] == 429
+
+
+def test_at_most_three_ocr_jobs_run_at_once(tmp_path, monkeypatch):
+    client, app = make_client(tmp_path, monkeypatch, per_10min=0)
+    slots = app.state.ocr_slots
+    held = [slots.acquire(blocking=False) for _ in range(3)]
+    assert all(held)
+    busy = post(client)
+    assert busy.status_code == 429 and busy.json() == {"detail": BUSY}
+    slots.release()
+    assert post(client).status_code == 422  # a slot is free again (and the file is unreadable)
+    slots.release()
+    slots.release()
+
+
+def test_the_slot_is_released_after_errors(tmp_path, monkeypatch):
+    client, app = make_client(tmp_path, monkeypatch, per_10min=0)
+    for _ in range(10):
+        assert post(client).status_code == 422
+    assert all(app.state.ocr_slots.acquire(blocking=False) for _ in range(3))
+
+
+def test_a_busy_server_does_not_use_up_the_workspace_quota(tmp_path, monkeypatch):
+    client, app = make_client(tmp_path, monkeypatch, per_10min=1)
+    slots = app.state.ocr_slots
+    for _ in range(3):
+        slots.acquire(blocking=False)
+    assert post(client).json() == {"detail": BUSY}
+    for _ in range(3):
+        slots.release()
+    assert post(client).status_code == 422  # the quota was untouched
