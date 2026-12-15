@@ -4,6 +4,7 @@ Every failure is re-raised as `StorageUnavailable` with fixed text and no cause,
 or response body from the service can never reach a log line or an HTTP response.
 """
 
+import logging
 from collections.abc import Callable, Mapping
 from typing import TypeVar
 from urllib.parse import urlsplit
@@ -12,6 +13,8 @@ from storage3.exceptions import StorageApiError
 from supabase import create_client
 
 from app.db import Store, StorageUnavailable
+
+logger = logging.getLogger("verix.storage")
 
 TABLE = "verix_documents"
 BUCKET = "verix-documents"
@@ -39,7 +42,9 @@ class SupabaseBackend:
             return call()
         except StorageUnavailable:
             raise
-        except Exception:
+        except Exception as error:
+            # Operation and class name only: the message, URL and key must never be logged.
+            logger.error("storage %s failed: %s", operation, type(error).__name__)
             raise StorageUnavailable(f"Storage request failed: {operation}") from None
 
     def _bucket(self):

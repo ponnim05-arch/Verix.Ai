@@ -318,3 +318,67 @@ def test_make_store_hides_values_when_the_client_library_rejects_them(monkeypatc
     assert KEY not in str(exc.value)
     assert URL not in str(exc.value)
     assert exc.value.__suppress_context__ is True
+
+
+# ---- logging of translated failures -----------------------------------------------------
+
+LOGGER = "verix.storage"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [_api_error(), StorageApiError("server error", "internal", 500), httpx.ConnectError("refused")],
+    ids=lambda e: type(e).__name__,
+)
+def test_translated_failure_logs_operation_and_class_name(backend, client, caplog, error):
+    client.raises = error
+    with caplog.at_level("DEBUG", logger=LOGGER):
+        with pytest.raises(StorageUnavailable):
+            backend.get_document(ID)
+    records = [r for r in caplog.records if r.name == LOGGER]
+    assert len(records) == 1
+    assert records[0].levelname == "ERROR"
+    assert "get_document" in records[0].getMessage()
+    assert type(error).__name__ in records[0].getMessage()
+
+
+def test_logging_never_contains_the_message_url_or_key(backend, client, caplog):
+    client.raises = Exception(f"{KEY} {URL}")
+    with caplog.at_level("DEBUG"):
+        for call in CALLS:
+            with pytest.raises(StorageUnavailable):
+                call(backend)
+    records = [r for r in caplog.records if r.name == LOGGER]
+    assert len(records) == len(CALLS)
+    for record in records:
+        assert "Exception" in record.getMessage()
+        assert not record.exc_info
+        assert not record.exc_text
+        assert KEY not in repr(record.args) and URL not in repr(record.args)
+        assert KEY not in record.getMessage() and URL not in record.getMessage()
+    assert KEY not in caplog.text and URL not in caplog.text
+
+
+def test_programming_error_is_still_translated_but_its_class_is_logged(backend, client, caplog):
+    client.raises = TypeError(f"upload() got an unexpected argument {KEY}")
+    with caplog.at_level("DEBUG", logger=LOGGER):
+        with pytest.raises(StorageUnavailable):
+            backend.put_image(ID, b"x")
+    assert "put_image" in caplog.text and "TypeError" in caplog.text
+    assert KEY not in caplog.text
+
+
+def test_missing_object_and_success_log_nothing(backend, client, caplog):
+    with caplog.at_level("DEBUG"):
+        client.raises = StorageApiError("Object not found", "not_found", 404)
+        assert backend.get_image(ID) is None
+        client.raises = None
+        client.download_bytes = b"png"
+        backend.put_image(ID, b"png")
+        assert backend.get_image(ID) == b"png"
+        backend.delete_image(ID)
+        backend.insert_document({"id": ID})
+        client.table_data = []
+        assert backend.get_document(ID) is None
+        assert backend.list_documents() == []
+    assert [r for r in caplog.records if r.name == LOGGER] == []
