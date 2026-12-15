@@ -6,6 +6,7 @@ import re
 import secrets
 import threading
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 from typing import Annotated
@@ -15,6 +16,7 @@ import httpx
 from fastapi import FastAPI, Header, HTTPException, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
 
+from app.events import build_events
 from app.db import DocumentSummary, StorageUnavailable, Store
 from app.limits import SlidingWindowLimiter, limit_from_env
 from app.loader import SUPPORTED_SUFFIXES, UnsupportedDocument, load_first_page
@@ -135,6 +137,7 @@ def create_app(
             finally:
                 temp.unlink(missing_ok=True)
             result.filename = filename
+            result.events = build_events(result, datetime.now(timezone.utc))
             ok, png = cv2.imencode(".png", page)
             if not ok:
                 raise HTTPException(500, "Could not store the page image.")
