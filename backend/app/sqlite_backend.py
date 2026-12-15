@@ -7,6 +7,7 @@ All SQL is parameterised.
 
 import json
 import logging
+import os
 import sqlite3
 import threading
 from collections.abc import Callable
@@ -47,6 +48,10 @@ class SqliteBackend:
         self._run("open", self._open, path)
 
     def _open(self, path: Path | str) -> None:
+        # Create the file private before SQLite does: its -wal and -shm files copy the main file's mode.
+        if str(path) != ":memory:" and not Path(path).exists():
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
         self._conn = sqlite3.connect(str(path), check_same_thread=False)
         try:
             self._conn.execute("PRAGMA journal_mode=WAL")

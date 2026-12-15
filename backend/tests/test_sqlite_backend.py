@@ -181,3 +181,21 @@ def test_corrupt_database_is_storage_unavailable(tmp_path):
     with pytest.raises(StorageUnavailable) as exc:
         SqliteBackend(path, Vault(os.urandom(32)))
     assert str(tmp_path) not in str(exc.value)
+
+
+def test_database_files_are_private_to_the_owner(tmp_path):
+    import os
+    import stat
+
+    from app.crypto import Vault
+    from app.sqlite_backend import SqliteBackend
+
+    path = tmp_path / "private.sqlite3"
+    backend = SqliteBackend(path, Vault(os.urandom(32)))
+    backend.insert_document(
+        "ws", {"id": "a" * 32, "filename": "x.png", "result": {}, "image": b"png", "verified": 0, "recovered": 0, "needs_review": 0}
+    )
+    for candidate in (path, tmp_path / "private.sqlite3-wal", tmp_path / "private.sqlite3-shm"):
+        if candidate.exists():
+            assert stat.S_IMODE(candidate.stat().st_mode) == 0o600, candidate.name
+    backend.close()
