@@ -79,9 +79,9 @@ Uploaded originals are deleted after processing; only the page image and the res
 Results and page images are kept in Supabase, not on the server's disk.
 
 - **Table:** `public.verix_documents` holds the id, filename, counts and the full result as JSON. Create it by running `backend/migrations/001_verix_documents.sql` once on your project.
-- **Bucket:** the private `verix-documents` bucket holds one page image per document, as `<id>.png`. Images are never served by a public or signed link: the API streams the bytes itself.
+- **Bucket:** the private `verix-documents` bucket holds one page image per document, as `<id>.png`. The migration only creates the table, so create the bucket yourself: in the Supabase Dashboard (Storage > New bucket) or through the Storage API, create a **private** bucket named `verix-documents`. A public bucket is not acceptable. Images are never served by a public or signed link: the API streams the bytes itself.
 - **Access:** the table has Row-Level Security on with no policies, and `anon` and `authenticated` have no access. Only the backend can read or write, using the service key. Set `SUPABASE_URL` (HTTPS only, `https://<project-ref>.supabase.co`) and `SUPABASE_SERVICE_KEY` in `backend/.env`.
-- **The service key is server-only.** It bypasses Row-Level Security, so never put it in the browser, in the frontend, or in git. `backend/.env` is git-ignored. If Supabase is unreachable the API returns HTTP 503 "Storage is unavailable", with no key or URL in the text.
+- **The service key is server-only.** It bypasses Row-Level Security, so never put it in the browser, in the frontend, or in git. It can reach every table and bucket in the whole Supabase project, not just VERIX's, so use a dedicated Supabase project for a real deployment. `backend/.env` is git-ignored. If Supabase is unreachable the API returns HTTP 503 "Storage is unavailable", with no key or URL in the text.
 - **Unrelated to the Settings page key:** the per-user vision key on the Settings page is a browser-held OpenRouter or NVIDIA key. It has nothing to do with the Supabase service key.
 
 To check that your project and key work end to end (it writes one small test row and image, reads them back, then deletes both):

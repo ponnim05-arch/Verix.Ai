@@ -10,7 +10,7 @@ from typing import TypeVar
 from urllib.parse import urlsplit
 
 from storage3.exceptions import StorageApiError
-from supabase import create_client
+from supabase import ClientOptions, create_client
 
 from app.db import Store, StorageUnavailable
 
@@ -18,6 +18,13 @@ logger = logging.getLogger("verix.storage")
 
 TABLE = "verix_documents"
 BUCKET = "verix-documents"
+
+# Library defaults are 120 s (postgrest) and 20 s (storage); every route is sync, so a slow
+# Supabase would pin the threadpool. Fail fast instead and let the API answer 503.
+POSTGREST_TIMEOUT_SECONDS = 10
+STORAGE_TIMEOUT_SECONDS = 10
+# PostgREST caps a response at max-rows (1000 on Supabase), so list in pages of that size.
+PAGE_SIZE = 1000
 
 _SUMMARY_COLUMNS = "id,filename,verified,recovered,needs_review"
 _MISSING_CODES = {"not_found", "NoSuchKey"}
@@ -81,14 +88,23 @@ class SupabaseBackend:
         return response.data[0]["result"] if response.data else None
 
     def list_documents(self) -> list[dict]:
-        response = self._run(
-            "list_documents",
-            lambda: self.client.table(TABLE)
-            .select(_SUMMARY_COLUMNS)
-            .order("created_at", desc=True)
-            .execute(),
-        )
-        return list(response.data)
+        rows: list[dict] = []
+        start = 0
+        while True:
+            end = start + PAGE_SIZE - 1
+            response = self._run(
+                "list_documents",
+                lambda: self.client.table(TABLE)
+                .select(_SUMMARY_COLUMNS)
+                .order("created_at", desc=True)
+                .order("id", desc=True)
+                .range(start, end)
+                .execute(),
+            )
+            rows.extend(response.data)
+            if len(response.data) < PAGE_SIZE:
+                return rows
+            start += PAGE_SIZE
 
 
 def make_store(env: Mapping[str, str]) -> Store:
@@ -106,7 +122,11 @@ def make_store(env: Mapping[str, str]) -> Store:
         raise StorageNotConfigured("SUPABASE_URL must be an https:// URL")
 
     try:
-        client = create_client(url, key)
+        options = ClientOptions(
+            postgrest_client_timeout=POSTGREST_TIMEOUT_SECONDS,
+            storage_client_timeout=STORAGE_TIMEOUT_SECONDS,
+        )
+        client = create_client(url, key, options=options)
     except Exception:
         raise StorageNotConfigured(
             "SUPABASE_URL or SUPABASE_SERVICE_KEY was rejected by the Supabase client"

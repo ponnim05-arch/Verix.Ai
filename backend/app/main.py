@@ -31,7 +31,8 @@ def create_app(
     data_dir = Path(data_dir or os.environ.get("VERIX_DATA_DIR", "./data"))
     uploads = data_dir / "uploads"
     uploads.mkdir(parents=True, exist_ok=True)
-    store = store or make_store(os.environ)
+    if store is None:
+        store = make_store(os.environ)
     server_default = vision or make_provider(os.environ, client=http_client)
 
     app = FastAPI(title="VERIX")

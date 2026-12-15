@@ -15,7 +15,7 @@ hint only; it never verifies a field.
 ## Layout
 - `backend/app`: `schema` (pydantic contract), `money`, `rules`, `loader` (page 1 only, size caps),
   `ocr`, `extract`, `confidence`, `recovery` (enhance re-OCR, alt OCR, vision; budget 3 attempts / 15 s),
-  `pipeline`, `db` (`Store` over a `Backend` protocol), `supabase_backend` (Supabase table `verix_documents` + private bucket `verix-documents`; `make_store`), `vision` (OpenRouter + NVIDIA providers, per-request settings), `main` (FastAPI).
+  `pipeline`, `db` (`Store` over a `Backend` protocol), `supabase_backend` (Supabase table `verix_documents` + private bucket `verix-documents`; `make_store`; the bucket is not created by the migration: create it private by hand, never public), `vision` (OpenRouter + NVIDIA providers, per-request settings), `main` (FastAPI).
 - `frontend/src`: React 19 + Vite + TypeScript. Pages: Upload, Results, Settings. `types.ts` is generated
   from `shared/document-result.schema.json` (`backend/scripts/export_schema.py`, then json2ts).
 - `docs/superpowers/specs` and `docs/superpowers/plans`: the approved design (Phases 1-4) and the Phase 1 plan.
@@ -46,7 +46,7 @@ cd frontend && npm run dev                                           # proxies /
 ## Status
 Phase 1 (core engine, API, minimal UI) is complete, plus the NVIDIA provider and the Settings page.
 Two independent reviews were done and their Critical/Important findings fixed. Storage moved from SQLite
-to Supabase (table plus private bucket). Backend 245 tests, frontend 33 tests passing at handoff.
+to Supabase (table plus private bucket). Backend 252 tests, frontend 33 tests passing at handoff.
 
 NOT verified: the Supabase storage has never run live from the build session (no service key there). Run
 `cd backend && python scripts/check_supabase.py` with your own `SUPABASE_URL` and `SUPABASE_SERVICE_KEY`;

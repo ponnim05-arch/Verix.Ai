@@ -43,11 +43,20 @@ class StubQuery:
     def order(self, column, desc=False):
         return self._record("order", column, desc=desc)
 
+    def range(self, start, end):
+        return self._record("range", start, end)
+
     def execute(self):
         self.client.queries.append(self)
         if self.client.raises:
             raise self.client.raises
-        return StubResponse(self.client.table_data)
+        if self.client.raise_on_query == len(self.client.queries):
+            raise self.client.raise_on_query_error
+        data = self.client.table_data
+        for name, args, _ in self.calls:
+            if name == "range":  # inclusive on both ends, like PostgREST
+                data = data[args[0] : args[1] + 1]
+        return StubResponse(data)
 
 
 class StubBucket:
@@ -82,6 +91,8 @@ class StubStorage:
 class StubClient:
     def __init__(self):
         self.raises = None
+        self.raise_on_query = None
+        self.raise_on_query_error = None
         self.table_data = []
         self.download_bytes = b""
         self.queries = []
@@ -151,17 +162,55 @@ def test_get_document_returns_result_dict_or_none(backend, client):
     assert backend.get_document(ID) is None
 
 
-def test_list_documents_orders_by_created_at_desc_and_selects_summary_columns(backend, client):
-    rows = [
-        {"id": "b" * 32, "filename": "n.pdf", "verified": 1, "recovered": 0, "needs_review": 0},
-        {"id": "a" * 32, "filename": "o.pdf", "verified": 0, "recovered": 1, "needs_review": 2},
-    ]
+def _summary(n):
+    return {"id": f"{n:032x}", "filename": f"{n}.pdf", "verified": n, "recovered": 0, "needs_review": 0}
+
+
+def test_list_documents_orders_newest_first_and_selects_summary_columns(backend, client):
+    rows = [_summary(2), _summary(1)]
     client.table_data = rows
     assert backend.list_documents() == rows
     query = client.queries[0]
     assert query.table == "verix_documents"
     assert ("select", ("id,filename,verified,recovered,needs_review",), {}) in query.calls
-    assert ("order", ("created_at",), {"desc": True}) in query.calls
+    orders = [c for c in query.calls if c[0] == "order"]
+    assert orders == [
+        ("order", ("created_at",), {"desc": True}),
+        ("order", ("id",), {"desc": True}),
+    ]
+
+
+def test_list_documents_pages_through_more_than_one_thousand_rows(backend, client):
+    rows = [_summary(n) for n in range(2500)]
+    client.table_data = rows
+    assert backend.list_documents() == rows
+    ranges = [c[1] for q in client.queries for c in q.calls if c[0] == "range"]
+    assert ranges == [(0, 999), (1000, 1999), (2000, 2999)]
+    assert sb.PAGE_SIZE == 1000
+
+
+def test_list_documents_of_exactly_one_page_asks_for_a_second_empty_page(backend, client):
+    rows = [_summary(n) for n in range(1000)]
+    client.table_data = rows
+    assert backend.list_documents() == rows
+    ranges = [c[1] for q in client.queries for c in q.calls if c[0] == "range"]
+    assert ranges == [(0, 999), (1000, 1999)]
+
+
+def test_list_documents_with_no_rows_is_an_empty_list(backend, client):
+    client.table_data = []
+    assert backend.list_documents() == []
+    assert len(client.queries) == 1
+
+
+def test_list_documents_failure_on_a_later_page_is_translated(backend, client):
+    client.table_data = [_summary(n) for n in range(2500)]
+    client.raise_on_query = 2
+    client.raise_on_query_error = Exception(f"{URL} {KEY}")
+    with pytest.raises(StorageUnavailable) as exc:
+        backend.list_documents()
+    assert KEY not in str(exc.value) and URL not in str(exc.value)
+    assert exc.value.__suppress_context__ is True
 
 
 @pytest.mark.parametrize(
@@ -257,10 +306,15 @@ def test_store_save_with_failing_insert_deletes_the_uploaded_image(client):
 
 @pytest.fixture
 def created(monkeypatch):
-    calls = []
+    class Calls(list):
+        options: list = []
+
+    calls = Calls()
+    calls.options = []
 
     def fake_create_client(url, key, *a, **kw):
         calls.append((url, key))
+        calls.options.append(kw.get("options"))
         return StubClient()
 
     monkeypatch.setattr(sb, "create_client", fake_create_client)
@@ -272,6 +326,16 @@ def test_make_store_builds_a_store_from_stripped_variables(created):
     assert isinstance(store, Store)
     assert isinstance(store.backend, SupabaseBackend)
     assert created == [(URL, KEY)]
+
+
+def test_make_store_passes_explicit_ten_second_timeouts(created):
+    make_store({"SUPABASE_URL": URL, "SUPABASE_SERVICE_KEY": KEY})
+    (options,) = created.options
+    assert options is not None
+    assert options.postgrest_client_timeout == 10
+    assert options.storage_client_timeout == 10
+    assert sb.POSTGREST_TIMEOUT_SECONDS == 10
+    assert sb.STORAGE_TIMEOUT_SECONDS == 10
 
 
 @pytest.mark.parametrize("bad", [None, "", "   ", "\t\n"], ids=["missing", "empty", "spaces", "tabs"])

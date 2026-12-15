@@ -8,6 +8,7 @@ from make_fixtures import make_invoice
 from app.db import StorageUnavailable, Store
 from app.main import create_app
 from app.recovery import NullVisionProvider
+from app.supabase_backend import StorageNotConfigured, make_store as real_make_store
 
 DOWN = "Storage is unavailable. Try again shortly."
 DOC_ID = "a" * 32
@@ -87,3 +88,26 @@ def test_image_route_streams_bytes_without_redirect(tmp_path):
 def test_image_route_is_404_when_the_image_is_missing(tmp_path):
     client = make_client(tmp_path, MemoryBackend())
     assert client.get(f"/api/documents/{DOC_ID}/image").status_code == 404
+
+
+# ---- the default path builds the real store -----------------------------------------------
+
+
+def test_default_store_reads_the_real_environment_and_hides_the_key(tmp_path, monkeypatch):
+    # conftest patches app.main.make_store for every test; restore the real one here.
+    monkeypatch.setattr("app.main.make_store", real_make_store)
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.setenv("SUPABASE_SERVICE_KEY", "SECRET-KEY-123")
+    with pytest.raises(StorageNotConfigured, match="SUPABASE_URL") as exc:
+        create_app(data_dir=tmp_path / "data", vision=NullVisionProvider())
+    assert "SECRET-KEY-123" not in str(exc.value)
+
+
+def test_default_store_names_both_variables_when_neither_is_set(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.main.make_store", real_make_store)
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_SERVICE_KEY", raising=False)
+    with pytest.raises(StorageNotConfigured) as exc:
+        create_app(data_dir=tmp_path / "data", vision=NullVisionProvider())
+    assert "SUPABASE_URL" in str(exc.value)
+    assert "SUPABASE_SERVICE_KEY" in str(exc.value)
