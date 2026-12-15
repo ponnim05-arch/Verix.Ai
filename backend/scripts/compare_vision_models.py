@@ -4,7 +4,7 @@ Needs a real key in the environment (OPENROUTER_API_KEY, or NVIDIA_API_KEY with
 --provider nvidia), so run it on your own computer:
 
     OPENROUTER_API_KEY=... python backend/scripts/compare_vision_models.py \
-        --models openai/gpt-6.1-terra,moonshotai/kimi-k3.1-pro,google/gemini-4-hydrogen
+        --models qwen/qwen4-35b-a3b,moonshotai/kimi-k3.1-pro,google/gemini-4-hydrogen
 
 Pick the model with the lowest wrong-answer rate first, then the highest match rate, then price.
 For NVIDIA: NVIDIA_API_KEY=... python backend/scripts/compare_vision_models.py \

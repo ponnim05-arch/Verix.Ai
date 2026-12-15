@@ -9,7 +9,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "compare_vision_model
 def test_script_exits_clearly_without_a_key():
     env = {k: v for k, v in os.environ.items() if k != "OPENROUTER_API_KEY"}
     run = subprocess.run(
-        [sys.executable, str(SCRIPT), "--models", "openai/gpt-6.1-terra"],
+        [sys.executable, str(SCRIPT), "--models", "qwen/qwen4-35b-a3b"],
         capture_output=True, text=True, env=env,
     )
     assert run.returncode == 2

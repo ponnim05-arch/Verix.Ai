@@ -15,7 +15,7 @@ hint only; it never verifies a field.
 ## Layout
 - `backend/app`: `schema` (pydantic contract), `money`, `rules`, `loader` (page 1 only, size caps),
   `ocr`, `extract`, `confidence`, `recovery` (enhance re-OCR, alt OCR, vision; budget 3 attempts / 15 s),
-  `pipeline`, `db` (`Store` over a `Backend` protocol), `supabase_backend` (Supabase table `verix_documents` + private bucket `verix-documents`; `make_store`; the bucket is not created by the migration: create it private by hand, never public), `vision` (OpenRouter + NVIDIA providers, per-request settings), `main` (FastAPI).
+  `pipeline`, `crypto` (AES-256-GCM `Vault`, key loading), `sqlite_backend` (one encrypted `documents` table, scoped by workspace), `db` (`Store` over a `Backend` protocol), `storage` (`make_store`), `vision` (OpenRouter + NVIDIA providers, per-request settings), `main` (FastAPI).
 - `frontend/src`: React 19 + Vite + TypeScript. Pages: Upload, Results, Settings. `types.ts` is generated
   from `shared/document-result.schema.json` (`backend/scripts/export_schema.py`, then json2ts).
 - `docs/superpowers/specs` and `docs/superpowers/plans`: the approved design (Phases 1-4) and the Phase 1 plan.
@@ -24,7 +24,7 @@ hint only; it never verifies a field.
 ```
 cd backend && pip install -r requirements.txt && pytest -q          # needs Tesseract installed
 cd frontend && npm install && npm test && npm run build
-cd backend && cp -n .env.example .env   # fill in SUPABASE_URL and SUPABASE_SERVICE_KEY (and any vision key)
+cd backend && cp -n .env.example .env   # set VERIX_ENCRYPTION_KEY (and any vision key)
 cd backend && set -a && . ./.env && set +a
 uvicorn app.main:create_app --factory --port 8000                    # run from backend/
 cd frontend && npm run dev                                           # proxies /api to :8000
@@ -33,10 +33,13 @@ cd frontend && npm run dev                                           # proxies /
 ## Keys and providers (security rules)
 - Keys live only in environment variables or the user's browser. Never commit, log, echo or store a key.
   `backend/.env` is git-ignored. Never disable TLS verification.
-- Supabase: `SUPABASE_URL` (https only) and `SUPABASE_SERVICE_KEY` are server-only env vars. The service key bypasses
-  Row-Level Security, so it never goes to the browser, a log, a response or git; errors become a 503 with no key or URL.
-  The table has RLS on with no policies. `backend/scripts/check_supabase.py` is the live check (run it with your own key).
-  `VERIX_DATA_DIR` holds temporary uploads only.
+- Storage is SQLite (`VERIX_DB_PATH`, default `<data dir>/verix.sqlite3`). filename, result and page image are
+  AES-256-GCM encrypted (AAD = `documents:<column>:<id>`). The key comes from `VERIX_ENCRYPTION_KEY` (urlsafe base64,
+  32 bytes) or, when unset and `VERIX_REQUIRE_KEY` is not `1`, from `<data dir>/verix.key` (mode 0600). Never log, echo
+  or commit a key; errors to the client are fixed strings (503 "Storage is unavailable..."). Losing the key loses the data.
+- Isolation: the HttpOnly cookie `verix_ws` holds a random token; only its SHA-256 is stored and every Store call is
+  scoped to it. Never add a Store query that skips the workspace. All SQL uses parameters, never string formatting.
+- The temporary upload is plaintext for the seconds OCR needs it, then deleted in `finally`. `VERIX_DATA_DIR` also holds the database.
 - Vision is optional. `VERIX_VISION_PROVIDER=openrouter|nvidia|none` with `OPENROUTER_API_KEY` /
   `NVIDIA_API_KEY`, model via `VERIX_VISION_MODEL`.
 - Per-user keys: the Settings page keeps a key in the browser and sends it as `X-Vision-Provider`,
@@ -45,17 +48,13 @@ cd frontend && npm run dev                                           # proxies /
 
 ## Status
 Phase 1 (core engine, API, minimal UI) is complete, plus the NVIDIA provider and the Settings page.
-Two independent reviews were done and their Critical/Important findings fixed. Storage moved from SQLite
-to Supabase (table plus private bucket). Backend 252 tests, frontend 33 tests passing at handoff.
-
-NOT verified: the Supabase storage has never run live from the build session (no service key there). Run
-`cd backend && python scripts/check_supabase.py` with your own `SUPABASE_URL` and `SUPABASE_SERVICE_KEY`;
-every line should say `ok`.
+Two independent reviews were done and their Critical/Important findings fixed. Storage is SQLite with AES-256-GCM
+encryption, scoped per anonymous workspace cookie (replaces the Supabase backend). Backend 247 tests passing.
 
 NOT verified: the OpenRouter and NVIDIA calls have never run live (the build sandbox blocked both
 hosts). Run `backend/scripts/compare_vision_models.py` with your own key (`--provider nvidia|openrouter`);
 a `!` line in its output means a provider problem (key, credit, format), not an unreadable field.
-Default models `openai/gpt-6.1-terra` and `nvidia/nemotron-nano-12b-v2-vl` are untested on blurred digits.
+Default models `qwen/qwen4-35b-a3b` (open-weight) and `nvidia/nemotron-nano-12b-v2-vl` are untested on blurred digits.
 The NVIDIA model may be a reasoning model: a `/no_think` system message may be needed.
 
 ## Known minors (deferred)

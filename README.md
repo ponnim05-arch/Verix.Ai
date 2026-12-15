@@ -66,31 +66,29 @@ Put these in your environment (never in code, and never commit a key):
 | `VERIX_VISION_PROVIDER` | `openrouter` or `nvidia` to enable the vision step | `none` |
 | `OPENROUTER_API_KEY` | Your OpenRouter key (used when the provider is `openrouter`) | unset (vision off) |
 | `NVIDIA_API_KEY` | Your NVIDIA API catalog key (used when the provider is `nvidia`) | unset (vision off) |
-| `VERIX_VISION_MODEL` | Vision model id for the chosen provider | `openai/gpt-6.1-terra` (OpenRouter), `nvidia/nemotron-nano-12b-v2-vl` (NVIDIA) |
+| `VERIX_VISION_MODEL` | Vision model id for the chosen provider | `qwen/qwen4-35b-a3b` (OpenRouter), `nvidia/nemotron-nano-12b-v2-vl` (NVIDIA) |
 | `VERIX_VISION_REASONING_EFFORT` | OpenRouter only: reasoning effort sent to the model; `omit` leaves it out (some models reject `none`) | `none` |
-| `SUPABASE_URL` | Your Supabase project URL, `https://<project-ref>.supabase.co` (HTTPS only). Required; the server will not start without it | unset |
-| `SUPABASE_SERVICE_KEY` | Your Supabase service key. Required; server only, never in the browser or git | unset |
-| `VERIX_DATA_DIR` | Temporary uploads only (originals are deleted after processing) | `./data` |
+| `VERIX_ENCRYPTION_KEY` | Urlsafe base64 of 32 random bytes; encrypts everything stored. See Storage | unset (a key file is created in the data dir) |
+| `VERIX_REQUIRE_KEY` | `1` makes the server refuse to start without `VERIX_ENCRYPTION_KEY` (use this in production) | unset |
+| `VERIX_DB_PATH` | Where the SQLite file lives | `<VERIX_DATA_DIR>/verix.sqlite3` |
+| `VERIX_DATA_DIR` | Data directory: the database, the key file (when no env key) and temporary uploads | `./data` |
 
-Uploaded originals are deleted after processing; only the page image and the result are kept, in Supabase (see Storage below).
+Uploaded originals are deleted after processing; only the page image and the result are kept, encrypted, in SQLite (see Storage below).
 
 ## Storage
 
-Results and page images are kept in Supabase, not on the server's disk.
+Results and page images are kept in one SQLite file (`VERIX_DB_PATH`, default `data/verix.sqlite3`, WAL mode, secure delete on). There is no external database.
 
-- **Table:** `public.verix_documents` holds the id, filename, counts and the full result as JSON. Create it by running `backend/migrations/001_verix_documents.sql` once on your project.
-- **Bucket:** the private `verix-documents` bucket holds one page image per document, as `<id>.png`. The migration only creates the table, so create the bucket yourself: in the Supabase Dashboard (Storage > New bucket) or through the Storage API, create a **private** bucket named `verix-documents`. A public bucket is not acceptable. Images are never served by a public or signed link: the API streams the bytes itself.
-- **Access:** the table has Row-Level Security on with no policies, and `anon` and `authenticated` have no access. Only the backend can read or write, using the service key. Set `SUPABASE_URL` (HTTPS only, `https://<project-ref>.supabase.co`) and `SUPABASE_SERVICE_KEY` in `backend/.env`.
-- **The service key is server-only.** It bypasses Row-Level Security, so never put it in the browser, in the frontend, or in git. It can reach every table and bucket in the whole Supabase project, not just VERIX's, so use a dedicated Supabase project for a real deployment. `backend/.env` is git-ignored. If Supabase is unreachable the API returns HTTP 503 "Storage is unavailable", with no key or URL in the text.
-- **Unrelated to the Settings page key:** the per-user vision key on the Settings page is a browser-held OpenRouter or NVIDIA key. It has nothing to do with the Supabase service key.
-
-To check that your project and key work end to end (it writes one small test row and image, reads them back, then deletes both):
-
-```bash
-cd backend && set -a && . ./.env && set +a && python scripts/check_supabase.py
-```
-
-Every line should say `ok` and the exit code should be 0. The script never prints the URL or key.
+- **Encrypted:** the filename, the full result JSON and the page image are each encrypted with AES-256-GCM (a fresh random nonce per value; the column and document id are bound in as associated data, so a value copied to another row or column fails to decrypt). A damaged or tampered value gives HTTP 503 "Storage is unavailable", never partial data.
+- **Not encrypted:** the document id, a hash of the workspace token, the creation time and the three counts (verified, recovered, needs review). The library list and stats need them. Someone holding the file can see how many documents exist and their counts, not what is in them.
+- **Temporary upload:** while a file is being read (a few seconds) the original sits unencrypted in `data/uploads` and is deleted in a `finally` block as soon as processing ends. It is never stored.
+- **Key:** set `VERIX_ENCRYPTION_KEY` to a urlsafe base64 string of 32 random bytes:
+  `python -c "import secrets,base64;print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"`.
+  If it is unset and `VERIX_REQUIRE_KEY` is not `1`, a key is generated once into `<data dir>/verix.key` (mode 0600) and reused. In production set the variable and `VERIX_REQUIRE_KEY=1`. The key is never logged, returned or stored in the database.
+- **Losing the key loses the data.** There is no recovery. Back up the key and the `.sqlite3` file (with its `-wal` file, or after a clean shutdown) separately, in different places.
+- **Workspaces:** each browser gets a random token in an HttpOnly, SameSite=Lax cookie `verix_ws` (Secure over HTTPS). Only its SHA-256 is stored. Every read, delete and stat is scoped to it, so on a public link one visitor cannot list or open another's documents. Clearing cookies means losing access to that workspace's documents (they stay encrypted on disk). Real accounts come in Phase 4.
+- **Deleting:** `DELETE /api/documents/{id}` removes one document, `DELETE /api/documents` removes every document in your workspace. `GET /api/stats` returns your totals.
+- **Unrelated to the Settings page key:** the per-user vision key on the Settings page is a browser-held OpenRouter or NVIDIA key and is never stored on the server.
 
 ## Settings page: every user brings their own provider and key
 
@@ -123,7 +121,7 @@ The default model has **not** been tested on blurred digits yet. Compare the can
 
 ```bash
 OPENROUTER_API_KEY=... python backend/scripts/compare_vision_models.py \
-  --models openai/gpt-6.1-terra,moonshotai/kimi-k3.1-pro,google/gemini-4-hydrogen
+  --models qwen/qwen4-35b-a3b,moonshotai/kimi-k3.1-pro,google/gemini-4-hydrogen
 
 NVIDIA_API_KEY=... python backend/scripts/compare_vision_models.py \
   --provider nvidia --models nvidia/nemotron-nano-12b-v2-vl

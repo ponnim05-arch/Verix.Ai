@@ -15,7 +15,7 @@ import numpy as np
 from app.money import parse_amount
 from app.recovery import NullVisionProvider, VisionProvider
 
-DEFAULT_MODEL = "openai/gpt-6.1-terra"
+DEFAULT_MODEL = "qwen/qwen4-35b-a3b"
 NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-nano-12b-v2-vl"
 NVIDIA_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
 RESPONSES_URL = "https://openrouter.ai/api/v1/responses"

@@ -45,7 +45,7 @@ def test_returns_text_from_reply_and_sends_a_well_formed_request():
     assert provider_with(handler).read_region(IMAGE, "total") == "25,000.00"
     assert seen["url"] == "https://openrouter.ai/api/v1/responses"
     assert seen["auth"] == f"Bearer {KEY}"
-    assert seen["body"]["model"] == DEFAULT_MODEL == "openai/gpt-6.1-terra"
+    assert seen["body"]["model"] == DEFAULT_MODEL == "qwen/qwen4-35b-a3b"
     parts = seen["body"]["input"][0]["content"]
     assert [p["type"] for p in parts] == ["input_text", "input_image"]  # text first, then image
     assert parts[1]["image_url"].startswith("data:image/png;base64,")
@@ -110,7 +110,7 @@ def test_make_provider_reads_model_from_env():
     make_provider({**base, "VERIX_VISION_MODEL": "moonshotai/kimi-k3.1-pro"}, client=client).read_region(IMAGE, "total")
     make_provider(base, client=client).read_region(IMAGE, "total")
     assert bodies[0]["model"] == "moonshotai/kimi-k3.1-pro"
-    assert bodies[1]["model"] == "openai/gpt-6.1-terra"
+    assert bodies[1]["model"] == "qwen/qwen4-35b-a3b"
 
 
 def test_reasoning_effort_can_be_overridden_or_omitted():
