@@ -257,3 +257,16 @@ def test_the_ocr_job_cap_is_configurable_and_defaults_to_two(tmp_path, monkeypat
     monkeypatch.setenv("VERIX_MAX_OCR_JOBS", "1")
     app = create_app(data_dir=tmp_path / "b", vision=NullVisionProvider())
     assert [app.state.ocr_slots.acquire(blocking=False) for _ in range(2)] == [True, False]
+
+
+def test_a_non_ascii_vision_gstin_is_not_a_500(tmp_path):
+    class Vision:
+        def read_region(self, image, field):
+            return "२७AAPFU0939F1ZV" if field == "gstin" else None
+
+    client = TestClient(create_app(data_dir=tmp_path / "data", vision=Vision()), raise_server_exceptions=False)
+    response = client.post("/api/samples/bad_gstin")
+    assert response.status_code == 201
+    gstin = next(f for f in response.json()["fields"] if f["field"] == "gstin")
+    assert gstin["status"] == "needs_review" and gstin["final_value"] is None
+

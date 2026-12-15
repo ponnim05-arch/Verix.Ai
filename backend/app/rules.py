@@ -9,7 +9,8 @@ from app.schema import RuleResult
 _GST_RATES = (0, 5, 12, 18, 28)
 _GST_TOLERANCE_POINTS = Decimal("0.5")
 _DATE_FORMATS = ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d")
-_GSTIN = re.compile(r"^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
+# ASCII only: \d would also match Devanagari, Arabic-Indic and full-width digits, which are not GSTIN characters.
+_GSTIN = re.compile(r"[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]", re.ASCII)
 _GSTIN_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 
@@ -89,9 +90,10 @@ def check_date(text: str | None, today: date) -> RuleResult:
     absent = _missing("date", fields, date=text)
     if absent:
         return absent
-    for fmt in _DATE_FORMATS:
+    candidate = text.strip()
+    for fmt in _DATE_FORMATS if candidate.isascii() else ():  # strptime would accept non-ASCII digits
         try:
-            parsed = datetime.strptime(text.strip(), fmt).date()
+            parsed = datetime.strptime(candidate, fmt).date()
         except ValueError:
             continue
         if parsed > today:
@@ -112,7 +114,7 @@ def check_gstin(text: str | None) -> RuleResult:
     if absent:
         return absent
     value = text.strip()
-    if _GSTIN.match(value):
+    if _GSTIN.fullmatch(value):
         if gstin_check_char(value[:14]) != value[14]:
             return RuleResult(
                 name="gstin",

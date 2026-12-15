@@ -230,3 +230,19 @@ def test_missing_tesseract_is_an_error_not_seven_empty_fields(blank_png, monkeyp
     monkeypatch.setattr(pipeline_module, "ocr_words", missing)
     with pytest.raises(pipeline_module.OcrUnavailable):
         process_document(blank_png)
+
+
+def test_a_non_ascii_gstin_from_vision_leaves_the_field_needs_review(tmp_path):
+    from app.samples import render_sample
+
+    path = tmp_path / "bad.png"
+    path.write_bytes(render_sample("bad_gstin"))
+
+    class Vision:
+        def read_region(self, image, field):
+            return "२७AAPFU0939F1ZV" if field == "gstin" else None
+
+    result = process_document(path, vision=Vision())
+    gstin = next(f for f in result.fields if f.field == "gstin")
+    assert gstin.status.value == "needs_review"
+    assert gstin.final_value is None

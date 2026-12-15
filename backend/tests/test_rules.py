@@ -1,4 +1,6 @@
 from datetime import date
+
+import pytest
 from decimal import Decimal
 
 from app.rules import check_date, check_gst_rate, check_gstin, check_totals
@@ -81,3 +83,31 @@ def test_gstin_checksum_rejects_a_changed_body_character():
 
 def test_gstin_checksum_accepts_valid_and_strips_whitespace():
     assert check_gstin(" 27AAPFU0939F1ZV ").passed is True
+
+
+# --- I3: non-ASCII digits must never crash a rule or pass one ---
+
+NON_ASCII_GSTINS = [
+    "२७AAPFU0939F1ZV",  # Devanagari
+    "٢7AAPFU0939F1ZV",  # Arabic-Indic
+    "２7AAPFU0939F1ZV",  # full-width
+    "27AAPFU۰939F1ZV",
+]
+
+
+@pytest.mark.parametrize("text", NON_ASCII_GSTINS)
+def test_non_ascii_digits_in_a_gstin_fail_cleanly(text):
+    result = check_gstin(text)
+    assert result.passed is False
+    assert "not a valid GSTIN format" in result.detail
+
+
+def test_a_gstin_with_a_trailing_newline_is_not_valid():
+    assert check_gstin("27AAPFU0939F1ZV\n x").passed is False
+
+
+@pytest.mark.parametrize("text", ["२७/01/2024", "27/०१/2024", "２７/01/2024", "27-01-٢٠٢٤"])
+def test_non_ascii_digits_in_a_date_are_not_a_valid_date(text):
+    result = check_date(text, date(2026, 1, 1))
+    assert result.passed is False
+    assert "not a valid date" in result.detail

@@ -88,6 +88,7 @@ def create_app(
         if (
             request.method == "POST"
             and request.url.path == "/api/documents"
+            and declared.isascii()
             and declared.isdigit()
             and int(declared) > MAX_UPLOAD_BYTES + UPLOAD_OVERHEAD_BYTES
         ):  # refused before the body is read or spooled

@@ -134,3 +134,14 @@ def test_time_budget_stops_chain(blurred):
         budget=RecoveryBudget(max_seconds=15.0), clock=lambda: next(times),
     )
     assert len(outcome.attempts) == 1
+
+
+def test_an_exception_in_the_acceptance_check_is_a_failed_attempt_never_a_crash(blurred):
+    def accept(text):
+        raise ValueError("substring not found")
+
+    outcome = recover_field(
+        blurred, "total", TOTAL, accept=accept, vision=FakeVision("Rs. 25,000.00"), budget=RecoveryBudget()
+    )
+    assert outcome.value is None and outcome.verification is None
+    assert len(outcome.attempts) == 3

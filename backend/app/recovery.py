@@ -132,7 +132,10 @@ def recover_field(
             text, conf = None, None
         attempts.append(Attempt(attempt=len(attempts) + 1, method=method, result=text, confidence=conf))
         if text is not None:
-            note = accept(text)
+            try:
+                note = accept(text)
+            except Exception:  # a rule that cannot evaluate a reading has not confirmed it
+                note = None
             if note:
                 return RecoveryOutcome(text, note, attempts)
     return RecoveryOutcome(None, None, attempts)
