@@ -1,0 +1,320 @@
+"""SupabaseBackend against hand-written stub clients: no network, no real key."""
+
+import httpx
+import pytest
+from postgrest.exceptions import APIError
+from storage3.exceptions import StorageApiError
+
+import app.supabase_backend as sb
+from app.db import Store, StorageUnavailable
+from app.supabase_backend import StorageNotConfigured, SupabaseBackend, make_store
+
+KEY = "SECRET-KEY-123"
+URL = "https://x.supabase.co"
+
+
+class StubResponse:
+    def __init__(self, data):
+        self.data = data
+
+
+class StubQuery:
+    def __init__(self, client, table):
+        self.client = client
+        self.table = table
+        self.calls = []
+
+    def _record(self, name, *args, **kwargs):
+        self.calls.append((name, args, kwargs))
+        return self
+
+    def insert(self, row):
+        return self._record("insert", row)
+
+    def select(self, columns):
+        return self._record("select", columns)
+
+    def eq(self, column, value):
+        return self._record("eq", column, value)
+
+    def limit(self, n):
+        return self._record("limit", n)
+
+    def order(self, column, desc=False):
+        return self._record("order", column, desc=desc)
+
+    def execute(self):
+        self.client.queries.append(self)
+        if self.client.raises:
+            raise self.client.raises
+        return StubResponse(self.client.table_data)
+
+
+class StubBucket:
+    def __init__(self, client, name):
+        self.client = client
+        self.name = name
+
+    def _act(self, op, *args):
+        self.client.storage_calls.append((self.name, op, *args))
+        if self.client.raises:
+            raise self.client.raises
+
+    def upload(self, path, file, file_options=None):
+        self._act("upload", path, file, file_options)
+
+    def download(self, path):
+        self._act("download", path)
+        return self.client.download_bytes
+
+    def remove(self, paths):
+        self._act("remove", paths)
+
+
+class StubStorage:
+    def __init__(self, client):
+        self.client = client
+
+    def from_(self, name):
+        return StubBucket(self.client, name)
+
+
+class StubClient:
+    def __init__(self):
+        self.raises = None
+        self.table_data = []
+        self.download_bytes = b""
+        self.queries = []
+        self.storage_calls = []
+        self.storage = StubStorage(self)
+
+    def table(self, name):
+        return StubQuery(self, name)
+
+
+ID = "a" * 32
+
+
+@pytest.fixture
+def client():
+    return StubClient()
+
+
+@pytest.fixture
+def backend(client):
+    return SupabaseBackend(client)
+
+
+def test_put_image_uploads_png_to_bucket_with_content_type(backend, client):
+    backend.put_image(ID, b"png-bytes")
+    assert client.storage_calls == [
+        ("verix-documents", "upload", f"{ID}.png", b"png-bytes", {"content-type": "image/png"})
+    ]
+
+
+def test_get_image_downloads_object_from_bucket(backend, client):
+    client.download_bytes = b"png-bytes"
+    assert backend.get_image(ID) == b"png-bytes"
+    assert client.storage_calls == [("verix-documents", "download", f"{ID}.png")]
+
+
+def test_delete_image_removes_object_from_bucket(backend, client):
+    backend.delete_image(ID)
+    assert client.storage_calls == [("verix-documents", "remove", [f"{ID}.png"])]
+
+
+def test_insert_document_writes_to_verix_documents_table(backend, client):
+    row = {
+        "id": ID,
+        "filename": "a.pdf",
+        "result": {"k": 1},
+        "verified": 3,
+        "recovered": 1,
+        "needs_review": 2,
+    }
+    backend.insert_document(row)
+    (query,) = client.queries
+    assert query.table == "verix_documents"
+    assert query.calls == [("insert", (row,), {})]
+
+
+def test_get_document_returns_result_dict_or_none(backend, client):
+    client.table_data = [{"result": {"id": ID, "fields": []}}]
+    assert backend.get_document(ID) == {"id": ID, "fields": []}
+    query = client.queries[0]
+    assert query.table == "verix_documents"
+    assert ("select", ("result",), {}) in query.calls
+    assert ("eq", ("id", ID), {}) in query.calls
+    assert ("limit", (1,), {}) in query.calls
+
+    client.table_data = []
+    assert backend.get_document(ID) is None
+
+
+def test_list_documents_orders_by_created_at_desc_and_selects_summary_columns(backend, client):
+    rows = [
+        {"id": "b" * 32, "filename": "n.pdf", "verified": 1, "recovered": 0, "needs_review": 0},
+        {"id": "a" * 32, "filename": "o.pdf", "verified": 0, "recovered": 1, "needs_review": 2},
+    ]
+    client.table_data = rows
+    assert backend.list_documents() == rows
+    query = client.queries[0]
+    assert query.table == "verix_documents"
+    assert ("select", ("id,filename,verified,recovered,needs_review",), {}) in query.calls
+    assert ("order", ("created_at",), {"desc": True}) in query.calls
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        StorageApiError("Object not found", "not_found", 404),
+        StorageApiError("Not found", "NoSuchKey", 400),
+        StorageApiError("gone", "whatever", "404"),
+    ],
+)
+def test_download_of_missing_object_returns_none(backend, client, error):
+    client.raises = error
+    assert backend.get_image(ID) is None
+
+
+def _api_error():
+    return APIError({"message": "boom", "code": "500", "hint": None, "details": None})
+
+
+FAILURES = [
+    _api_error(),
+    StorageApiError("server error", "internal", 500),
+    httpx.ConnectError("refused"),
+    OSError("socket closed"),
+]
+
+CALLS = [
+    lambda b: b.put_image(ID, b"x"),
+    lambda b: b.get_image(ID),
+    lambda b: b.delete_image(ID),
+    lambda b: b.insert_document({"id": ID}),
+    lambda b: b.get_document(ID),
+    lambda b: b.list_documents(),
+]
+
+
+@pytest.mark.parametrize("error", FAILURES, ids=lambda e: type(e).__name__)
+@pytest.mark.parametrize("call", CALLS, ids=range(len(CALLS)))
+def test_other_failures_become_storage_unavailable(backend, client, call, error):
+    client.raises = error
+    with pytest.raises(StorageUnavailable) as exc:
+        call(backend)
+    assert exc.value.__cause__ is None
+    assert exc.value.__suppress_context__ is True
+
+
+def test_storage_unavailable_message_never_contains_the_key_or_url(backend, client):
+    for error in (
+        httpx.ConnectError(f"failed calling {URL} with {KEY}"),
+        StorageApiError(f"{URL} {KEY}", KEY, 500),
+        APIError({"message": f"{URL} {KEY}", "code": KEY, "hint": KEY, "details": URL}),
+    ):
+        client.raises = error
+        for call in CALLS:
+            with pytest.raises(StorageUnavailable) as exc:
+                call(backend)
+            assert KEY not in str(exc.value)
+            assert URL not in str(exc.value)
+            assert exc.value.__cause__ is None
+            assert exc.value.__suppress_context__ is True
+
+
+def test_unexpected_exception_text_is_not_leaked_either(backend, client):
+    client.raises = Exception(f"failed calling {URL} with {KEY}")
+    with pytest.raises(StorageUnavailable) as exc:
+        backend.get_document(ID)
+    assert KEY not in str(exc.value)
+    assert URL not in str(exc.value)
+    assert exc.value.__suppress_context__ is True
+
+
+def test_store_save_with_failing_insert_deletes_the_uploaded_image(client):
+    # End to end through Store: the failed row insert removes the image from the bucket.
+    from app.schema import DocumentResult
+
+    result = DocumentResult(id=ID, filename="a.pdf", fields=[], rule_results=[])
+    backend = SupabaseBackend(client)
+    original = client.table
+
+    def failing_table(name):
+        client.raises = _api_error()
+        return original(name)
+
+    client.table = failing_table
+    with pytest.raises(StorageUnavailable):
+        Store(backend).save(result, b"png")
+    ops = [c[1] for c in client.storage_calls]
+    assert ops == ["upload", "remove"]
+
+
+# ---- make_store -----------------------------------------------------------------------
+
+
+@pytest.fixture
+def created(monkeypatch):
+    calls = []
+
+    def fake_create_client(url, key, *a, **kw):
+        calls.append((url, key))
+        return StubClient()
+
+    monkeypatch.setattr(sb, "create_client", fake_create_client)
+    return calls
+
+
+def test_make_store_builds_a_store_from_stripped_variables(created):
+    store = make_store({"SUPABASE_URL": f"  {URL}\n", "SUPABASE_SERVICE_KEY": f" {KEY} "})
+    assert isinstance(store, Store)
+    assert isinstance(store.backend, SupabaseBackend)
+    assert created == [(URL, KEY)]
+
+
+@pytest.mark.parametrize("bad", [None, "", "   ", "\t\n"], ids=["missing", "empty", "spaces", "tabs"])
+@pytest.mark.parametrize("name", ["SUPABASE_URL", "SUPABASE_SERVICE_KEY"])
+def test_make_store_requires_both_variables(created, name, bad):
+    env = {"SUPABASE_URL": URL, "SUPABASE_SERVICE_KEY": KEY}
+    if bad is None:
+        del env[name]
+    else:
+        env[name] = bad
+    other = env["SUPABASE_SERVICE_KEY" if name == "SUPABASE_URL" else "SUPABASE_URL"]
+    with pytest.raises(StorageNotConfigured) as exc:
+        make_store(env)
+    assert name in str(exc.value)
+    assert other not in str(exc.value)
+    assert created == []
+
+
+def test_make_store_names_both_variables_when_both_missing(created):
+    with pytest.raises(StorageNotConfigured) as exc:
+        make_store({})
+    assert "SUPABASE_URL" in str(exc.value)
+    assert "SUPABASE_SERVICE_KEY" in str(exc.value)
+
+
+@pytest.mark.parametrize("url", ["http://x.supabase.co", "x.supabase.co", "ftp://x.supabase.co", "https://"])
+def test_make_store_rejects_non_https_url(created, url):
+    with pytest.raises(StorageNotConfigured) as exc:
+        make_store({"SUPABASE_URL": url, "SUPABASE_SERVICE_KEY": KEY})
+    assert "SUPABASE_URL" in str(exc.value)
+    assert KEY not in str(exc.value)
+    if url != "https://":  # the message itself says "https://"
+        assert url not in str(exc.value)
+    assert created == []
+
+
+def test_make_store_hides_values_when_the_client_library_rejects_them(monkeypatch):
+    def boom(url, key, *a, **kw):
+        raise ValueError(f"bad {url} {key}")
+
+    monkeypatch.setattr(sb, "create_client", boom)
+    with pytest.raises(StorageNotConfigured) as exc:
+        make_store({"SUPABASE_URL": URL, "SUPABASE_SERVICE_KEY": KEY})
+    assert KEY not in str(exc.value)
+    assert URL not in str(exc.value)
+    assert exc.value.__suppress_context__ is True
