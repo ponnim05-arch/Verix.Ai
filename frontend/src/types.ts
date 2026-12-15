@@ -113,6 +113,7 @@ export type ValidationsFailed = number;
 export type Verified = number;
 export type Attempted = string[];
 export type Expected = string;
+export type FailingFields = string[];
 export type Fields3 = string[];
 export type Label = string;
 export type Reason = string;
@@ -255,6 +256,7 @@ export interface Validation2 {
   actual: Actual;
   attempted?: Attempted;
   expected: Expected;
+  failing_fields?: FailingFields;
   fields: Fields3;
   label: Label;
   reason: Reason;

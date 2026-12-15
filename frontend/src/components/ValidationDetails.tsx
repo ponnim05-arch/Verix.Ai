@@ -1,4 +1,4 @@
-import { CHECK_LABELS, fieldLabel, methodLabel, plural, sortValidations, stateLabel } from '../lib/fields'
+import { CHECK_LABELS, failingFields, fieldLabel, methodLabel, plural, sortValidations, stateLabel } from '../lib/fields'
 import type { FieldRecord, Validation2 } from '../types'
 import { CheckIcon, CrossIcon, MinusIcon } from './Icons'
 
@@ -6,13 +6,19 @@ const SEVERITY: Record<Validation2['severity'], string> = { error: 'Error', warn
 
 const STATUS_ICON = { passed: CheckIcon, failed: CrossIcon, not_applicable: MinusIcon }
 
-function Header({ validation: v }: { validation: Validation2 }) {
-  const Icon = STATUS_ICON[v.status]
+// A failed check only counts as failed for a field that is itself a cause; for the others it just covers them.
+function notCause(v: Validation2, field?: string): boolean {
+  return field !== undefined && v.status === 'failed' && !failingFields(v).includes(field)
+}
+
+function Header({ validation: v, forField }: { validation: Validation2; forField?: string }) {
+  const other = notCause(v, forField)
+  const Icon = other ? MinusIcon : STATUS_ICON[v.status]
   return (
     <>
-      <span className={`check-status check-${v.status}`}>
+      <span className={`check-status check-${other ? 'other' : v.status}`}>
         <Icon />
-        {CHECK_LABELS[v.status]}
+        {other ? 'Failed for another field' : CHECK_LABELS[v.status]}
       </span>
       <h3 className="validation-label">{v.label}</h3>
       <span className="validation-severity">Severity: {SEVERITY[v.severity]}</span>
@@ -20,7 +26,8 @@ function Header({ validation: v }: { validation: Validation2 }) {
   )
 }
 
-function Body({ validation: v, fields }: { validation: Validation2; fields: FieldRecord[] }) {
+function Body({ validation: v, fields, forField }: { validation: Validation2; fields: FieldRecord[]; forField?: string }) {
+  const causes = failingFields(v)
   const tried = (v.attempted ?? []).map(methodLabel)
   const involved = fields.filter((f) => v.fields.includes(f.field))
   return (
@@ -43,6 +50,15 @@ function Body({ validation: v, fields }: { validation: Validation2; fields: Fiel
       <dd>{v.expected}</dd>
       <dt>Why</dt>
       <dd>{v.reason}</dd>
+      {causes.length > 0 && (
+        <>
+          <dt>Caused by</dt>
+          <dd>
+            {causes.map(fieldLabel).join(', ')}
+            {notCause(v, forField) && forField !== undefined && ` (${fieldLabel(forField)} is only covered by this check. This field is not the cause.)`}
+          </dd>
+        </>
+      )}
       <dt>Suggested action</dt>
       <dd>{v.suggestion}</dd>
       <dt>Recovery</dt>
@@ -66,13 +82,13 @@ function Body({ validation: v, fields }: { validation: Validation2; fields: Fiel
 }
 
 // One check explained in plain words: what was read, what the rule expects, why it passed or failed, what to do next.
-export function ValidationDetails({ validation, fields = [] }: { validation: Validation2; fields?: FieldRecord[] }) {
+export function ValidationDetails({ validation, fields = [], forField }: { validation: Validation2; fields?: FieldRecord[]; forField?: string }) {
   return (
-    <article className={`validation validation-${validation.status}`}>
+    <article className={`validation validation-${notCause(validation, forField) ? 'other' : validation.status}`}>
       <header className="validation-head">
-        <Header validation={validation} />
+        <Header validation={validation} forField={forField} />
       </header>
-      <Body validation={validation} fields={fields} />
+      <Body validation={validation} fields={fields} forField={forField} />
     </article>
   )
 }

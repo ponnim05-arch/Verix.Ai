@@ -173,6 +173,16 @@ describe('FieldTable', () => {
       expect(screen.getByText('Recovery attempted: Enhanced re-read')).toBeInTheDocument()
     })
 
+    it('lists a failed check that only covers a verified field without calling that field failed', async () => {
+      const date: FieldRecord = { field: 'date', original_value: '14/03/2025', final_value: '14/03/2025', status: 'verified', recovery_history: [] }
+      const required: Validation2 = { ...validation, rule: 'required', label: 'Required fields', fields: ['date', 'total'], failing_fields: ['total'], reason: 'Not read: total.' }
+      render(<FieldTable fields={[date, needsReview]} validations={[required]} />)
+      await userEvent.click(screen.getAllByRole('button', { name: /why/i })[0])
+      expect(screen.getByRole('heading', { name: 'Required fields' })).toBeInTheDocument()
+      expect(screen.getByText('Failed for another field')).toBeInTheDocument()
+      expect(screen.queryByText('Failed')).not.toBeInTheDocument()
+    })
+
     it('shows the recovery events of that field only, as a timeline', async () => {
       render(<FieldTable fields={[needsReview]} events={[event, { ...event, id: 'x', field: 'date', diagnosis: 'Other field.' }]} />)
       await userEvent.click(screen.getByRole('button', { name: /why/i }))

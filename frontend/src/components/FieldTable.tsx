@@ -107,7 +107,7 @@ function Row({ field, allFields, rules, validations, events, reviewHistory, sele
           {checks.length > 0 ? (
             <div className="why-checks">
               <h4>Checks that cover this field</h4>
-              {sortValidations(checks).map((v) => <ValidationDetails key={v.rule} validation={v} fields={allFields} />)}
+              {sortValidations(checks).map((v) => <ValidationDetails key={v.rule} validation={v} fields={allFields} forField={field.field} />)}
             </div>
           ) : related.length > 0 && (
             <ul className="rule-list">

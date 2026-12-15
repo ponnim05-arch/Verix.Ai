@@ -54,6 +54,40 @@ describe('ValidationDetails', () => {
   })
 })
 
+describe('ValidationDetails for one field', () => {
+  const required: Validation2 = {
+    rule: 'required', label: 'Required fields', status: 'failed', severity: 'error',
+    fields: ['invoice_number', 'date', 'total'], failing_fields: ['total'],
+    actual: { invoice_number: 'INV-1', date: '14/03/2025', total: null },
+    expected: 'every required field is read', reason: 'Not read: total.', suggestion: 'Find total on the document.', attempted: [],
+  }
+
+  it('names the fields that caused a failed check', () => {
+    render(<ValidationDetails validation={required} fields={[]} />)
+    expect(screen.getByText('Caused by')).toBeInTheDocument()
+    expect(screen.getByText('Caused by').nextElementSibling).toHaveTextContent('Total')
+  })
+
+  it('does not flag a field that only appears in the failed check as failed', () => {
+    render(<ValidationDetails validation={required} fields={[]} forField="date" />)
+    expect(screen.queryByText('Failed')).not.toBeInTheDocument()
+    expect(screen.getByText('Failed for another field')).toBeInTheDocument()
+    expect(screen.getByText(/This field is not the cause/)).toBeInTheDocument()
+  })
+
+  it('flags the field that is itself a cause', () => {
+    render(<ValidationDetails validation={required} fields={[]} forField="total" />)
+    expect(screen.getByText('Failed')).toBeInTheDocument()
+    expect(screen.queryByText(/This field is not the cause/)).not.toBeInTheDocument()
+  })
+
+  it('treats every listed field as a cause when the server sent no failing_fields (old payload)', () => {
+    const old: Validation2 = { ...required, failing_fields: undefined }
+    render(<ValidationDetails validation={old} fields={[]} forField="date" />)
+    expect(screen.getByText('Failed')).toBeInTheDocument()
+  })
+})
+
 describe('ValidationChecks', () => {
   it('lists failed checks first, errors before warnings, and counts them', () => {
     expect(sortValidations([passed, warn, na, failed]).map((v) => v.rule)).toEqual(['totals', 'gst_rate', 'date', 'gstin'])

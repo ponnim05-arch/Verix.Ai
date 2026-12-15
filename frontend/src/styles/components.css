@@ -166,7 +166,7 @@ details.validation > summary::-webkit-details-marker { display: none; }
 .check-status { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; font-size: var(--t-13); }
 .check-passed { color: var(--verified-text); }
 .check-failed { color: var(--danger); }
-.check-not_applicable { color: var(--muted); }
+.check-not_applicable, .check-other { color: var(--muted); }
 .validation-body { display: grid; grid-template-columns: minmax(110px, 150px) minmax(0, 1fr); gap: 8px 16px; margin: 0; padding: 4px 14px 14px; border-top: 1px solid var(--line); font-size: var(--t-13); }
 article.validation .validation-body { border-top: 1px solid var(--line); }
 .validation-body dt { color: var(--muted); padding-top: 8px; }

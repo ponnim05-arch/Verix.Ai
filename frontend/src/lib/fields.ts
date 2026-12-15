@@ -227,6 +227,12 @@ export const KIND_LABELS: Record<Kind, string> = {
   export: 'Export',
 }
 
+// The fields that caused a failed check. An older payload has no failing_fields: then every listed field counts.
+export function failingFields(v: Validation2): string[] {
+  if (v.status !== 'failed') return []
+  return v.failing_fields && v.failing_fields.length > 0 ? v.failing_fields : v.fields
+}
+
 const CHECK_ORDER: Record<Validation2['status'], number> = { failed: 0, passed: 1, not_applicable: 2 }
 const SEVERITY_ORDER: Record<Validation2['severity'], number> = { error: 0, warning: 1, info: 2 }
 
