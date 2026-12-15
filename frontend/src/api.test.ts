@@ -100,6 +100,8 @@ describe('library, review and export calls', () => {
 
   it('builds export links for one document and for the library', () => {
     expect(exportUrl('csv')).toBe('/api/export?format=csv')
+    expect(exportUrl('pdf')).toBe('/api/export?format=pdf')
+    expect(exportUrl('pdf', 'd1')).toBe('/api/documents/d1/export?format=pdf')
     expect(exportUrl('json', 'd1')).toBe('/api/documents/d1/export?format=json')
   })
 

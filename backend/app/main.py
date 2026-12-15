@@ -25,6 +25,8 @@ from app.config import FIELDS
 from app.events import build_events
 from app.db import DocumentSummary, StorageUnavailable, Store
 from app.export import to_csv
+from app.pdf_report import render_pdf
+from app.report import build_report
 from app.limits import (
     SlidingWindowLimiter,
     client_ip,
@@ -50,7 +52,7 @@ from app.vision import ErrorCollector, InvalidVisionSettings, make_provider, pro
 log = logging.getLogger("verix.api")
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 UPLOAD_OVERHEAD_BYTES = 64 * 1024  # multipart framing around the file
-EXPORT_FORMATS = {"json": "application/json", "csv": "text/csv; charset=utf-8"}
+EXPORT_FORMATS = {"json": "application/json", "csv": "text/csv; charset=utf-8", "pdf": "application/pdf"}
 BUSY_MESSAGE = "The server is busy. Try again in a moment."
 OCR_UNAVAILABLE_MESSAGE = "Text recognition is unavailable on the server."
 RATE_MESSAGE = "Too many uploads. Wait a few minutes and try again."
@@ -395,30 +397,45 @@ def create_app(
                 recovering.discard(key)
 
     def export_response(results: list[DocumentResult] | DocumentResult, fmt: str) -> Response:
-        if fmt == "json":
-            payload = (
-                [r.model_dump(mode="json") for r in results]
-                if isinstance(results, list)
-                else results.model_dump(mode="json")
-            )
-            body = json.dumps(payload, indent=2)
+        """The same report feeds JSON, CSV and PDF. The filename is ours; a document's name never reaches a header."""
+        single = isinstance(results, DocumentResult)
+        now = datetime.now(timezone.utc)
+        if fmt == "pdf":
+            stem = f"verix-report-{results.id}" if single else "verix-report"
+            body: bytes | str = render_pdf(build_report(results, now))
+        elif fmt == "json":
+            # The full DocumentResult stays at the top level (existing consumers); the report is added under "report".
+            def entry(result: DocumentResult) -> dict:
+                return {**result.model_dump(mode="json"), "report": build_report(result, now)}
+
+            body = json.dumps(entry(results) if single else [entry(r) for r in results], indent=2)
+            stem = "verix-export"
         else:
             body = to_csv(results if isinstance(results, list) else [results])
+            stem = "verix-export"
         return Response(
             content=body,
             media_type=EXPORT_FORMATS[fmt],
-            headers={"Content-Disposition": f'attachment; filename="verix-export.{fmt}"'},
+            headers={"Content-Disposition": f'attachment; filename="{stem}.{fmt}"'},
         )
 
     def check_format(fmt: str) -> None:
         if fmt not in EXPORT_FORMATS:
-            raise HTTPException(400, "Unknown format. Use json or csv.")
+            raise HTTPException(400, "Unknown format. Use json, csv or pdf.")
+
+    def load_for_export(workspace: str, doc_id: str) -> DocumentResult | None:
+        """A stored row that cannot be loaded is the fixed storage error, never a traceback."""
+        try:
+            return store.get(workspace, doc_id)
+        except ValueError as exc:  # pydantic.ValidationError: the stored result is corrupted
+            log.error("export: a stored result could not be loaded")
+            raise StorageUnavailable("Stored result could not be loaded") from exc
 
     @app.get("/api/documents/{doc_id}/export")
     def export_document(request: Request, doc_id: str, format: str = "json") -> Response:
         check_format(format)
         # Read-only: a GET never writes (the `export` event kind stays in the schema but is not recorded).
-        result = store.get(request.state.workspace, doc_id)
+        result = load_for_export(request.state.workspace, doc_id)
         if result is None:
             raise HTTPException(404, "Document not found.")
         return export_response(result, format)
@@ -429,7 +446,7 @@ def create_app(
         workspace = request.state.workspace
         results = []
         for summary in store.list(workspace):
-            result = store.get(workspace, summary.id)
+            result = load_for_export(workspace, summary.id)
             if result is not None:
                 results.append(result)
         return export_response(results, format)

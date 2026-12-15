@@ -46,11 +46,12 @@ def test_csv_has_the_documented_columns_and_one_row_per_field():
     assert rows[0] == [
         "document_id", "filename", "field", "status", "original_value", "final_value",
         "human_decision", "human_value", "verification",
+        "confidence_score", "confidence_level", "recovery_status", "validation_result", "source_page",
     ]
     assert list(rows[0]) == list(CSV_COLUMNS)
     assert len(rows) == 4
-    assert rows[1][2:] == ["subtotal", "verified", "1,000", "1,000", "", "", "totals match; ok"]
-    assert rows[3][2:] == ["tax", "needs_review", "", "", "", "", ""]
+    assert rows[1][2:9] == ["subtotal", "verified", "1,000", "1,000", "", "", "totals match; ok"]
+    assert rows[3][2:9] == ["tax", "needs_review", "", "", "", "", ""]
 
 
 def test_csv_neutralises_formulas_in_every_cell_and_leaves_review_notes_out():

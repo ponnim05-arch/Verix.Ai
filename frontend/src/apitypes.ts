@@ -24,7 +24,7 @@ export interface Sample {
   description: string
 }
 
-export type ExportFormat = 'json' | 'csv'
+export type ExportFormat = 'json' | 'csv' | 'pdf'
 
 export interface ReviewInput {
   decision: 'confirmed' | 'corrected'

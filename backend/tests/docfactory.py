@@ -67,3 +67,26 @@ def standard_fields():
 
 def field(doc, name):
     return next(f for f in doc["fields"] if f["field"] == name)
+
+
+def recovery_event(field_name, n=1, run=1, outcome="unsuccessful", recovered_value=None, method="enhance_reocr"):
+    from app.schema import RecoveryEvent
+
+    return RecoveryEvent(
+        id=f"r{run}-{field_name}-{n}", run=run, at=AT, field=field_name, attempt=n, original_value="25,0O0.00",
+        detected_error="total does not match", error_category="ocr_misread", diagnosis="A digit looks misread.",
+        method=method, recovered_value=recovered_value, confidence_before=0.4, confidence_after=0.6,
+        validation_result="failed" if recovered_value is None else "passed", outcome=outcome,
+    )
+
+
+def rich_fields():
+    """One of every state: verified, recovered, pending (suggestion), human_reviewed-ready, plain needs_review."""
+    return [
+        verified("subtotal", "21,186.00"),
+        verified("tax", "3,814.00"),
+        needs_review("total", "25,0O0.00", suggestion=suggestion("25,000.00")),
+        recovered("invoice_number", "INV-0O1", "INV-001"),
+        needs_review("date", None),
+        needs_review("customer_name", "Acme Lt"),
+    ]
