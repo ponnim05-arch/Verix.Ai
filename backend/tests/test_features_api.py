@@ -110,7 +110,7 @@ def test_correcting_a_field_records_the_review_but_never_verifies_it(client, blu
     assert client.get(f"/api/documents/{doc['id']}").json() == updated
 
 
-def test_review_event_names_the_decision_and_field_but_never_the_note_or_value(client, blurred_bytes):
+def test_review_event_names_the_decision_field_and_values_but_never_the_note(client, blurred_bytes):
     doc = blurred_doc(client, blurred_bytes)
     updated = client.put(
         review_url(doc, "total"),
@@ -118,8 +118,9 @@ def test_review_event_names_the_decision_and_field_but_never_the_note_or_value(c
     ).json()
     event = updated["events"][-1]
     assert event["kind"] == "review" and event["field"] == "total"
-    assert event["message"] == "Review corrected for total"
-    assert NOTE not in json.dumps(updated["events"]) and "25,000.00" not in event["message"]
+    assert event["message"].startswith("Review corrected for total: ")
+    assert "-> 25,000.00" in event["message"]  # previous -> new summary (T3 audit trail)
+    assert NOTE not in json.dumps(updated["events"])
 
 
 def test_confirming_requires_the_machine_reading_exactly(client, blurred_bytes):
@@ -207,7 +208,7 @@ def test_review_can_be_replaced_and_removed(client, blurred_bytes):
     body = removed.json()
     assert field(body, "total")["review"] is None and field(body, "total")["status"] == "needs_review"
     last = body["events"][-1]
-    assert (last["kind"], last["field"], last["message"]) == ("review", "total", "Review removed for total")
+    assert (last["kind"], last["field"], last["message"]) == ("review", "total", "Review removed for total (was corrected)")
     assert client.delete(review_url(doc, "total")).status_code == 404  # nothing left to remove
 
 
