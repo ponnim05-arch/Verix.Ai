@@ -5,7 +5,7 @@ The request stores a stub (`processing="queued"`, no fields) and hands the job e
 the temporary file, the decoded page and the per-request vision provider, which is therefore never stored.
 The job moves the document to `running`, writes progress events through `Store.mutate` (so a GET shows the steps
 live), stores the healed result (keeping the live timeline and closing it with the rule lines) and ends `done`, or
-`failed` with a fixed-string warning. A re-queued row that already has fields (stored by the human-review version)
+`failed` with a fixed-string warning. A re-queued row that already has fields (stored by an older version)
 is healed in place from its stored page: its readings, attempts, recovery events and timeline are kept and appended to. Nothing
 the job does can leave a document `running`: every step is wrapped, including loading the history.
 
