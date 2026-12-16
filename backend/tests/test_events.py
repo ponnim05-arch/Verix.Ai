@@ -14,7 +14,7 @@ def verified(field, value):
     )
 
 
-def needs_review(field, original=None, history=()):
+def unresolved(field, original=None, history=()):
     return FieldRecord(
         field=field, original_value=original, final_value=None,
         status=FieldStatus.NOT_RECOVERABLE, reason="Awaiting healing", recovery_history=list(history),
@@ -53,7 +53,7 @@ def test_first_event_is_one_upload_event_without_the_filename():
 
 
 def test_one_ocr_event_per_field_with_just_the_value():
-    fields = [verified("total", "25,000"), needs_review("date", None)]
+    fields = [verified("total", "25,000"), unresolved("date", None)]
     events = [e for e in build_events(doc(fields), NOW) if e.kind == "ocr"]
     assert [(e.field, e.message) for e in events] == [
         ("total", "Read total: 25,000"),
@@ -63,7 +63,7 @@ def test_one_ocr_event_per_field_with_just_the_value():
 
 def test_a_very_long_value_is_cut_short():
     long = "9" * 400
-    event = next(e for e in build_events(doc([needs_review("total", long)]), NOW) if e.kind == "ocr")
+    event = next(e for e in build_events(doc([unresolved("total", long)]), NOW) if e.kind == "ocr")
     assert len(event.message) < 160 and event.message.endswith("...")
 
 
@@ -90,7 +90,7 @@ def test_recovery_attempts_after_the_first_become_recovery_and_vision_events():
         Attempt(attempt=3, method="alt_ocr", result="25,000", confidence=0.5),
         Attempt(attempt=4, method="vision_model", result="25,000", confidence=None),
     ]
-    events = build_events(doc([needs_review("total", "2?,000", history)]), NOW)
+    events = build_events(doc([unresolved("total", "2?,000", history)]), NOW)
     steps = [e for e in events if e.kind in ("recovery", "vision")]
     assert [(e.kind, e.field) for e in steps] == [("recovery", "total"), ("recovery", "total"), ("vision", "total")]
     assert steps[0].message == "Enhanced re-read of total: no reading"
@@ -100,26 +100,26 @@ def test_recovery_attempts_after_the_first_become_recovery_and_vision_events():
 
 def test_no_events_for_a_single_first_attempt():
     history = [Attempt(attempt=1, method="ocr", result="1", confidence=0.9)]
-    events = build_events(doc([needs_review("total", "1", history)]), NOW)
+    events = build_events(doc([unresolved("total", "1", history)]), NOW)
     assert not [e for e in events if e.kind in ("recovery", "vision")]
 
 
 def test_final_event_summarises_counts_and_comes_last():
-    fields = [verified("date", "x"), recovered("total", "2?,000", "25,000"), needs_review("tax")]
+    fields = [verified("date", "x"), recovered("total", "2?,000", "25,000"), unresolved("tax")]
     events = build_events(doc(fields), NOW)
     assert events[-1].field is None and events[-1].kind == "rule"
     assert events[-1].message == "Verification finished: 1 verified, 1 auto-healed, 0 filled, 1 not recoverable"
 
 
 def test_is_deterministic_and_pure():
-    d = doc([verified("total", "25,000"), needs_review("tax")])
+    d = doc([verified("total", "25,000"), unresolved("tax")])
     before = d.model_dump()
     assert build_events(d, NOW) == build_events(d, NOW)
     assert d.model_dump() == before
 
 
 def test_events_never_carry_a_reason_or_filename():
-    d = doc([needs_review("total", "1")])
+    d = doc([unresolved("total", "1")])
     assert all("note" not in e.message.lower() for e in build_events(d, NOW))
 
 
@@ -127,7 +127,7 @@ def test_append_event_keeps_the_timeline_bounded_by_dropping_the_oldest_export_l
     from app.events import MAX_EVENTS, append_event
     from app.schema import Event
 
-    d = doc([needs_review("total", "1")])
+    d = doc([unresolved("total", "1")])
     d.events = build_events(d, NOW)
     for i in range(MAX_EVENTS + 20):
         append_event(d, Event(at=AT, kind="export", message=f"Exported {i}"))

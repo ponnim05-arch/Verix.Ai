@@ -106,11 +106,11 @@ def test_report_is_derived_even_from_an_unprepared_result():
 
 def test_verified_field_is_not_failed_because_of_another_fields_check():
     """invoice_number and date are listed in the failed Required-fields check that failed only for total."""
-    from docfactory import verified, not_recoverable as needs_review
+    from docfactory import verified, not_recoverable
 
     fields = [verified("invoice_number", "INV-001"), verified("date", "01/01/2025"),
-              verified("subtotal", "1,000.00"), verified("tax", "180.00"), needs_review("total"),
-              needs_review("gstin", None)]
+              verified("subtotal", "1,000.00"), verified("tax", "180.00"), not_recoverable("total"),
+              not_recoverable("gstin", None)]
     doc = build_report(make(fields), now=NOW)["documents"][0]
     rows = {r["field"]: r for r in doc["fields"]}
     required = next(v for v in doc["validations"] if v["rule"] == "required")
@@ -131,9 +131,9 @@ def test_field_covered_by_no_check_is_not_checked():
 
 
 def test_field_in_a_failed_check_it_did_not_cause_and_no_passing_check_is_not_checked():
-    from docfactory import verified, not_recoverable as needs_review
+    from docfactory import verified, not_recoverable
 
-    fields = [verified("subtotal", "1,000.00"), needs_review("tax"), needs_review("total", "1,180.00")]
+    fields = [verified("subtotal", "1,000.00"), not_recoverable("tax"), not_recoverable("total", "1,180.00")]
     doc = build_report(make(fields), now=NOW)["documents"][0]
     rows = {r["field"]: r for r in doc["fields"]}
     assert rows["subtotal"]["validation_result"] == "not_checked"  # totals failed for tax; gst_rate failed for tax
@@ -153,9 +153,9 @@ def test_a_calculated_total_is_never_reported_as_passed_by_its_own_equation():
 
 def test_a_hint_alone_never_makes_a_field_passed():
     """tax is covered by totals (failed: total unread) and by the gst_rate hint (passed): that is not_checked."""
-    from docfactory import verified, not_recoverable as needs_review
+    from docfactory import verified, not_recoverable
 
-    fields = [verified("subtotal", "1,000.00"), verified("tax", "180.00"), needs_review("total", None)]
+    fields = [verified("subtotal", "1,000.00"), verified("tax", "180.00"), not_recoverable("total", None)]
     doc = build_report(make(fields), now=NOW)["documents"][0]
     assert next(v for v in doc["validations"] if v["rule"] == "gst_rate")["status"] == "passed"
     rows = {r["field"]: r for r in doc["fields"]}

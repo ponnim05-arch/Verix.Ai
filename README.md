@@ -1,24 +1,36 @@
 # VERIX
 
-Self-healing document verification. VERIX reads an invoice, checks every field, tries to recover anything it cannot verify, and reports each value with its evidence. If it cannot verify a value, it says so and leaves the decision to a human. It never guesses.
+Autonomous, self-healing document verification. Upload an invoice and VERIX reads it, fills missing details,
+clarifies unclear data, checks its own work and heals its own mistakes. **No person reviews, approves, corrects or
+types anything:** there is no form and no way to enter or change a value. You can upload, look, filter,
+download and delete. VERIX never invents a value: a field is stored only if it passes a verification gate, otherwise it
+ends `not_recoverable` with a plain reason.
+
+## What it does
+
+An upload answers `202` at once and a background job follows this loop for every field that is not already verified:
+**detect** (rules, format, two readings agreeing) -> **diagnose** -> **heal** with the next untried strategy -> **verify**
+through the gate. The UI shows the agent's steps live. Strategies: image clean-ups (contrast, deskew, binarize), an
+enlarged re-read, the PDF text layer as a second reader, an optional vision model, a re-read constrained to the visible
+characters, **derive** (calculate a missing amount from verified amounts of the same document) and **history** (fill
+a vendor detail from earlier documents of your workspace). Limits keep it bounded: no identical attempt is repeated.
 
 Each field ends in exactly one status:
 
 | Status | Meaning |
 |---|---|
-| **Verified** | Confirmed by a cross-check (for example subtotal + GST = total). Invoice number and customer name have no cross-check, so they are verified on high OCR confidence alone. Date and GSTIN checks only test the format |
-| **Recovered** | The first read failed or was doubtful; a re-read was confirmed by the rules |
-| **Needs review** | Could not be verified; the original read is kept for the reviewer and no value is invented |
+| **Verified** | Read directly and confirmed by a rule (totals, date, GSTIN, tax rate format), or, for text with no rule (invoice number, names), read with OCR confidence of at least 0.85 and no conflicting reading. Only this status is green |
+| **Auto-healed** | The first read failed; another strategy re-read the source region and the gate passed. The original reading and every attempt are kept |
+| **Derived** | Calculated from verified or auto-healed amounts of the same document (for example total = subtotal - discount + shipping + tax); the formula and inputs are shown. Never used as an input to anything else |
+| **Filled from history** | A vendor or customer detail taken from earlier documents of the same workspace that carry it (a matching GSTIN, or the same vendor name with the same address or phone in at least two documents). Never an invoice number, date or amount |
+| **Not recoverable** | Nothing passed the gate. No value is stored and the reason is shown |
 
-## What Phase 1 does
+A document is `queued`, `running`, `done` or `failed`; a finished one is `complete` (no field is not recoverable) or `partial`.
+When a related document arrives later, earlier documents with open fields are retried automatically.
+A printed amount and a calculated one agree only within 0.01, or within 0.50 when the printed total is a whole number.
 
-- Upload PDF, JPG, JPEG or PNG (max 15 MB). Page 1 is processed and the result says so for longer PDFs.
-- OCR (Tesseract), field extraction, and rules: totals, GST slab, date, GSTIN format. The GST slab is a plausibility check only: it can flag a field but never verifies one, so an invoice whose total cannot be verified sends subtotal and tax to review too.
-- A missing Tesseract returns HTTP 503; an OCR failure on a page is listed in the result's warnings.
-- Bounded recovery per field: enhanced re-read, enlarged re-read, then an optional vision model.
-- A web UI with the document, the highlighted source region, per-field status, every recovery attempt, and the checks.
-
-It does not yet have the review queue, batch upload, other document types, login, or the evaluation dashboard. Those are Phases 2 to 4.
+Fields: invoice number, date, vendor name, address, phone and e-mail, GSTIN, customer name, subtotal, discount,
+shipping, tax rate, tax and total (page 1 only; line items are not extracted).
 
 ## Install
 
@@ -41,59 +53,55 @@ uvicorn app.main:create_app --factory --port 8000
 cd frontend && npm run dev
 ```
 
-Open http://localhost:5173. The sidebar reaches every module: Overview, Upload (with sample invoices), Library, Review queue, Recovery logs, Reports and Settings. A person's review is shown as "Reviewed by you" and never turns a field green. Light and dark themes follow your system and can be toggled in the sidebar. To try the demo scenarios, generate invoices with known answers:
+Open http://localhost:5173. The sidebar reaches Overview, Upload (with generated sample invoices that show each
+situation: clean, blurred total, missing total, wrong total, bad GSTIN), Library, Recovery logs, Reports and Settings.
+Open a document to see the page with the source region highlighted on the left and the completed data on the right;
+click a field for its evidence. Light and dark themes follow your system and can be toggled in the sidebar.
 
-```bash
-cd backend && python -c "
-import sys; sys.path.insert(0, 'tests')
-from decimal import Decimal; from pathlib import Path
-from make_fixtures import make_invoice
-S, T = Decimal('21186'), Decimal('3814')
-make_invoice(Path('clean.png'), subtotal=S, tax=T)
-make_invoice(Path('blurred.png'), subtotal=S, tax=T, blur_total=True)
-make_invoice(Path('misread.png'), subtotal=S, tax=T, total_text='Rs. 2,500.00')
-"
-```
+## Settings (environment)
 
-With no vision key, `blurred.png` and `misread.png` show the total as **Needs review**. With a key, VERIX asks the vision model to read the damaged region and accepts the answer only if the rules confirm it.
-
-## Settings
-
-Put these in your environment (never in code, and never commit a key):
+Put these in your environment (never in code, and never commit a key). `backend/.env.example` lists them all.
 
 | Variable | Purpose | Default |
 |---|---|---|
-| `VERIX_VISION_PROVIDER` | `openrouter` or `nvidia` to enable the vision step | `none` |
+| `VERIX_VISION_PROVIDER` | `openrouter` or `nvidia` to enable the vision strategy | `none` |
 | `OPENROUTER_API_KEY` | Your OpenRouter key (used when the provider is `openrouter`) | unset (vision off) |
 | `NVIDIA_API_KEY` | Your NVIDIA API catalog key (used when the provider is `nvidia`) | unset (vision off) |
 | `VERIX_VISION_MODEL` | Vision model id for the chosen provider | `qwen/qwen4-35b-a3b` (OpenRouter), `nvidia/nemotron-nano-12b-v2-vl` (NVIDIA) |
 | `VERIX_VISION_REASONING_EFFORT` | OpenRouter only: reasoning effort sent to the model; `omit` leaves it out (some models reject `none`) | `none` |
+| `VERIX_HEAL_MAX_ATTEMPTS` | Healing attempts per field (1-50) | `8` |
+| `VERIX_HEAL_MAX_SECONDS` | Healing time per document in seconds (1-3600) | `60` |
+| `VERIX_HEAL_MAX_VISION_CALLS` | Vision-model calls per document (0-50) | `3` |
+| `VERIX_HISTORY_MAX_DOCS` | Earlier documents of a workspace the history lookup reads; `0` turns history off | `100` |
+| `VERIX_INLINE_JOBS` | `1` runs each job inside its upload request instead of a background thread (for serverless hosts such as Vercel, where background work is frozen once the response is sent). The request then lasts as long as OCR plus healing | unset |
+| `VERIX_RULES` | Comma list of `totals,gst_rate,date,gstin,required,invoice_number`; a disabled rule is `not_applicable` | all |
+| `VERIX_REQUIRED_FIELDS` | Fields the `required` rule insists on | `invoice_number,date,total` |
 | `VERIX_ENCRYPTION_KEY` | Urlsafe base64 of 32 random bytes; encrypts everything stored. See Storage | unset (a key file is created in the data dir) |
 | `VERIX_REQUIRE_KEY` | `1` makes the server refuse to start without `VERIX_ENCRYPTION_KEY` (use this in production) | unset |
 | `VERIX_DB_PATH` | Where the SQLite file lives | `<VERIX_DATA_DIR>/verix.sqlite3` |
+| `VERIX_DATA_DIR` | Data directory: the database, the key file (when no env key) and temporary uploads | `./data` |
 | `VERIX_UPLOADS_PER_10MIN` | Uploads (and samples) allowed per workspace in 10 minutes; `0` turns the limit off | `20` |
 | `VERIX_UPLOADS_PER_IP_10MIN` | The same limit per client address, so sending no cookie does not give a fresh quota; `0` turns it off | `60` |
 | `VERIX_TRUST_PROXY` | `1` when a trusted proxy (Vercel, nginx) sits in front: the client address is then the last `X-Forwarded-For` entry the proxy appended. Otherwise the socket address is used and the header is ignored. The Docker image sets it to `1` | unset |
 | `VERIX_MAX_DOCS_PER_WORKSPACE` | Stored documents per workspace; at the cap an upload gets 409 "Delete some documents". `0` turns it off | `200` |
 | `VERIX_MAX_OCR_JOBS` | Documents read in parallel server-wide (1 to 16); size it to the container's memory | `2` |
-| `VERIX_DATA_DIR` | Data directory: the database, the key file (when no env key) and temporary uploads | `./data` |
 
-Uploaded originals are deleted after processing; only the page image and the result are kept, encrypted, in SQLite (see Storage below).
+Uploaded originals are deleted when the job ends; only the page image and the result are kept, encrypted, in SQLite (see Storage below).
 
 ## Storage
 
 Results and page images are kept in one SQLite file (`VERIX_DB_PATH`, default `data/verix.sqlite3`, WAL mode, secure delete on). There is no external database.
 
 - **Encrypted:** the filename, the full result JSON and the page image are each encrypted with AES-256-GCM (a fresh random nonce per value; the column and document id are bound in as associated data, so a value copied to another row or column fails to decrypt). A damaged or tampered value gives HTTP 503 "Storage is unavailable", never partial data.
-- **Not encrypted:** the document id, a hash of the workspace token, the creation time and the three counts (verified, recovered, needs review). The library list and stats need them. Someone holding the file can see how many documents exist and their counts, not what is in them.
-- **Temporary upload:** while a file is being read (a few seconds) the original sits unencrypted in `data/uploads` and is deleted in a `finally` block as soon as processing ends. It is never stored.
+- **Not encrypted:** the document id, a hash of the workspace token, the creation time, the processing state and the four counts (verified, healed, filled, not recoverable). The library list and stats need them. Someone holding the file can see how many documents exist and their counts, not what is in them.
+- **Temporary upload:** while a file is being read and healed (the length of the job: OCR plus healing) the original sits unencrypted in `data/uploads` and is deleted in a `finally` block as soon as processing ends. It is never stored.
 - **Key:** set `VERIX_ENCRYPTION_KEY` to a urlsafe base64 string of 32 random bytes:
   `python -c "import secrets,base64;print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"`.
   If it is unset and `VERIX_REQUIRE_KEY` is not `1`, a key is generated once into `<data dir>/verix.key` (mode 0600) and reused. The server logs at startup whether the key came from the environment or from the key file (never the key). The key is never returned or stored in the database.
 - **For any real deployment, set `VERIX_ENCRYPTION_KEY` and `VERIX_REQUIRE_KEY=1`.** A key file next to the database is only for local use: anyone who holds the volume or a backup holds the key too, and on an ephemeral disk both the key file and the database are created fresh on each start, so every restart loses all stored documents.
 - **On Vercel** the SQLite file lives on the instance-local disk (`/data` or the temp directory). It resets whenever the instance is replaced (a new deploy, a scale event or a cold start), so documents saved there are not durable. Use a host with a persistent volume if you need the data to survive.
 - **Losing the key loses the data.** There is no recovery. Back up the key and the `.sqlite3` file (with its `-wal` file, or after a clean shutdown) separately, in different places.
-- **Workspaces:** each browser gets a random token in an HttpOnly, SameSite=Lax cookie `verix_ws` (Secure over HTTPS). Only its SHA-256 is stored. Every read, delete and stat is scoped to it, so on a public link one visitor cannot list or open another's documents. Clearing cookies means losing access to that workspace's documents (they stay encrypted on disk). Real accounts come in Phase 4.
+- **Workspaces:** each browser gets a random token in an HttpOnly, SameSite=Lax cookie `verix_ws` (Secure over HTTPS). Only its SHA-256 is stored. Every read, delete and stat is scoped to it, so on a public link one visitor cannot list or open another's documents. Clearing cookies means losing access to that workspace's documents (they stay encrypted on disk). There are no accounts yet.
 - **Deleting:** `DELETE /api/documents/{id}` removes one document, `DELETE /api/documents` removes every document in your workspace. `GET /api/stats` returns your totals.
 - **Unrelated to the Settings page key:** the per-user vision key on the Settings page is a browser-held OpenRouter or NVIDIA key and is never stored on the server.
 
@@ -104,16 +112,15 @@ All endpoints are scoped to your workspace cookie. Errors are fixed strings that
 | Endpoint | What it does |
 |---|---|
 | `GET /api/health` | `{"status":"ok"}`, no storage access |
-| `POST /api/documents` | Upload a PDF, JPG or PNG (max 15 MB, rejected by `Content-Length` before it is read). 201 with the result, including a server-built `events` timeline. 429 when over the upload limit or the server is busy, 409 when the workspace is full. A page over 16 megapixels is a 422; a smaller page whose long side exceeds 4000 px is downscaled to 4000 px before reading |
-| `GET /api/documents`, `GET /api/documents/{id}`, `DELETE ...`, `GET .../image` | Library list (with `created_at`), one result, delete, page image |
-| `PUT /api/documents/{id}/fields/{field}/review` | `{decision: confirmed or corrected, value, note?}` on a field that needs review. It records your decision in `review` and a `review` event; the field stays `needs_review` and is never shown as verified. 409 if the field was verified by the machine; "confirmed" must equal the machine reading |
-| `DELETE /api/documents/{id}/fields/{field}/review` | Remove that review |
-| `GET /api/documents/{id}/export?format=json\|csv` | One document. Read-only: it records nothing |
-| `GET /api/export?format=json\|csv` | Every document in your workspace |
-| `GET /api/samples`, `POST /api/samples/{name}` | Generated demo invoices (`clean`, `blurred_total`, `wrong_total`, `missing_total`, `bad_gstin`) run through the same pipeline as an upload |
-| `GET /api/stats`, `DELETE /api/documents` | Your totals; delete everything in your workspace |
+| `POST /api/documents` | Upload a PDF, JPG or PNG (max 15 MB, rejected by `Content-Length` before it is read). **202** `{"id", "processing": "queued"}`; the agent works in the background. 429 when over the upload limit or the server is busy, 409 when the workspace is full. A page over 16 megapixels is a 422; a smaller page whose long side exceeds 4000 px is downscaled to 4000 px before reading |
+| `GET /api/documents/{id}` | The live result. Poll it (the UI does, once a second) until `processing` is `done` or `failed`; `events` grows as the agent works |
+| `GET /api/documents`, `DELETE /api/documents/{id}`, `GET .../image` | Library list (with `created_at` and the counts), delete, page image |
+| `GET /api/documents/{id}/export?format=json\|csv\|pdf` | One document. Read-only: it records nothing |
+| `GET /api/export?format=json\|csv\|pdf` | Every document in your workspace |
+| `GET /api/samples`, `POST /api/samples/{name}` | Generated demo invoices (`clean`, `blurred_total`, `wrong_total`, `missing_total`, `bad_gstin`) run through the same path as an upload (202) |
+| `GET /api/stats`, `DELETE /api/documents` | Your totals (`documents, verified, healed, filled, not_recoverable`); delete everything in your workspace |
 
-CSV columns: `document_id, filename, field, status, original_value, final_value, human_decision, human_value, verification`. Cells that start with `=`, `+`, `-`, `@`, tab or CR get a leading `'` so a spreadsheet never runs them as formulas. The download is always named `verix-export.csv` or `.json`. Review notes are kept out of exports and events.
+There are no routes to review, correct or re-run a field. CSV columns: `document_id, filename, field, status, original_value, final_value, verification, confidence_score, confidence_level, recovery_status, validation_result, source_page, method, evidence`. Cells that start with `=`, `+`, `-`, `@`, tab or CR get a leading `'` so a spreadsheet never runs them as formulas. Derived and history values are labelled in JSON, CSV and PDF. The download is always named `verix-export.*` (library) or `verix-report-<id>.pdf`.
 
 Vision headers (`X-Vision-Provider`, `X-Vision-Key`, `X-Vision-Model`) are validated server-side: a key is 8 to 400 visible ASCII characters without spaces, a model matches `[A-Za-z0-9._:/-]{1,100}`, and a key or model without a provider is a 422. The upload limit is in memory per process, so it resets on restart and is per server instance.
 
@@ -122,16 +129,16 @@ Vision headers (`X-Vision-Provider`, `X-Vision-Key`, `X-Vision-Model`) are valid
 Open **Settings** in the app and choose:
 
 - **Use the server's setting**: whatever the operator set with the environment variables above (the default).
-- **Off**: damaged fields go to human review, with no model call.
+- **Off**: no model call; damaged fields are healed by re-reads, the PDF text layer, calculation and history only.
 - **OpenRouter (my key)** or **NVIDIA (my key)**: paste your own key and, optionally, a model name.
 
 How it works, and what to tell your users:
 
 - The key is saved in that person's browser only (local storage) and sent as the `X-Vision-Key` header, with `X-Vision-Provider` and optionally `X-Vision-Model`, on that person's own uploads.
-- The server uses it for that one request and never stores or logs it. It is not in the result, the database or the page images. Provider addresses are fixed in the server, so a user cannot point it at another host.
-- If the provider rejects a key, runs out of credit, times out or is unreachable, the result shows a warning saying which (never the key). The affected fields still go to review.
+- The server uses it for that one job (the key lives only in the job's closure) and never stores or logs it. It is not in the result, the database or the page images. Provider addresses are fixed in the server, so a user cannot point it at another host.
+- If the provider rejects a key, runs out of credit, times out or is unreachable, the result shows a warning saying which (never the key). The agent carries on with its other strategies and the field ends `not_recoverable` only if none works.
 - Switching provider on the page clears the key and model, so a key is never sent to a different provider.
-- Keys on this page are held in the browser, so clearing site data removes them, and they do not follow a user to another device. Keys stored on the server per user come with login in Phase 4.
+- Keys on this page are held in the browser, so clearing site data removes them, and they do not follow a user to another device.
 
 For a deployment:
 
@@ -160,15 +167,48 @@ It prints the match rate, "unknown" rate, wrong-answer rate and speed per model.
 |---|---|---|---|---|
 | _run the script and fill in_ | | | | |
 
+## Choosing the vision model
+
+Only one vision provider is active at a time. The NVIDIA request format follows NVIDIA's documented chat-completions API; it has not been run against the live service from this workspace, and its default model is untested on blurred digits.
+
+The default model has **not** been tested on blurred digits yet. Compare the candidates with your own key:
+
+```bash
+OPENROUTER_API_KEY=... python backend/scripts/compare_vision_models.py \
+  --models qwen/qwen4-35b-a3b,moonshotai/kimi-k3.1-pro,google/gemini-4-hydrogen
+
+NVIDIA_API_KEY=... python backend/scripts/compare_vision_models.py \
+  --provider nvidia --models nvidia/nemotron-nano-12b-v2-vl
+```
+
+It prints the match rate, "unknown" rate, wrong-answer rate and speed per model. Choose the lowest wrong-answer rate first, then the highest match rate, then price, and set it as `VERIX_VISION_MODEL`. Record the table here:
+
+| Model | Match | Unknown | Wrong | Mean seconds |
+|---|---|---|---|---|
+| _run the script and fill in_ | | | | |
+
+## Evaluation
+
+`docs/evaluation.md` reports a seeded run of `backend/scripts/evaluate.py` on generated invoices with one known corruption each:
+recovery rate, wrong-fill rate and correct refusals, printed by the script from real comparisons with the truth. It is
+**synthetic** (one layout, one vendor, Tesseract only, no vision model) and says nothing about real documents.
+`cd backend && python scripts/evaluate.py --out report.txt` repeats it (about 80 seconds).
+
 ## Tests
 
 ```bash
-cd backend && pytest        # backend, including API and acceptance tests
-cd frontend && npm test     # router, ribbon, review form, pages, api client (123 tests)
+cd backend && python -m pytest -q                                   # about 5 minutes; needs Tesseract
+cd frontend && npx tsc -b && npm run lint && npm test && npm run build
 ```
+
+## Limitations
+
+- Page 1 only; line items are not extracted; one currency (Rs.); real scans, other languages, tables and handwriting are untested.
+- The vision providers have never run live from this workspace; the vision strategy is tested with stubs only.
+- Jobs run in threads of one process. On Vercel the SQLite disk is ephemeral and background threads are frozen after the response: set `VERIX_INLINE_JOBS=1` there, or better use a host with a long-running process and a persistent volume.
+- A vendor name that contains a street word (Street, Road, St) is rejected as a name; a misread within 0.01 (or 0.50 of a whole-number total) is still accepted.
 
 ## Notes
 
-- Tesseract's confidence on long codes such as a GSTIN is often low even on clean text, so a clean invoice may show GSTIN as **Recovered**: it was re-read and confirmed. The log shows the low first read. Thresholds are in `backend/app/confidence.py` and are meant to be tuned.
 - The shared contract is `shared/document-result.schema.json`, generated from `backend/app/schema.py` (`python backend/scripts/export_schema.py`). Frontend types come from it (`npm run gen:types`).
-- Design: `docs/superpowers/specs/2026-12-13-verix-design.md`. Plan: `docs/superpowers/plans/`.
+- Design: `docs/superpowers/specs/2026-12-13-verix-design.md` (historical for the review parts). The current model: `docs/superpowers/plans/2026-12-17-autonomous-healing.md`. Project notes: `CLAUDE.md`.

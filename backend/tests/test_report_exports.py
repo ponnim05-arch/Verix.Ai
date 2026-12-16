@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.export import CSV_COLUMNS
-from docfactory import make_client, not_recoverable as needs_review, recovery_event, rich_fields, store_doc, verified
+from docfactory import make_client, not_recoverable, recovery_event, rich_fields, store_doc, verified
 
 
 @pytest.fixture
@@ -94,8 +94,8 @@ def test_csv_keeps_the_old_columns_in_order_and_appends_the_new_ones(env):
 def test_csv_neutralises_formulas_in_every_cell(env):
     client, app = env
     fields = [
-        verified("subtotal", "=1+1"), needs_review("customer_name", "@SUM(A1)"),
-        needs_review("tax", "-5"),
+        verified("subtotal", "=1+1"), not_recoverable("customer_name", "@SUM(A1)"),
+        not_recoverable("tax", "-5"),
     ]
     doc_id = store_doc(client, app, fields, filename='=HYPERLINK("x").png')
     text = client.get(f"/api/documents/{doc_id}/export?format=csv").text
@@ -169,7 +169,7 @@ def test_pdf_wraps_long_values_and_stays_inside_the_page(env):
     client, app = env
     long = "A" * 200
     spaced = " ".join(["word"] * 40)
-    fields = [needs_review(f"field_{i}", long if i % 2 else spaced) for i in range(60)]
+    fields = [not_recoverable(f"field_{i}", long if i % 2 else spaced) for i in range(60)]
     doc_id = store_doc(client, app, fields, filename="f" * 120 + ".png")
     pdf = pdf_doc(client.get(f"/api/documents/{doc_id}/export?format=pdf"))
     assert pdf.page_count > 2  # many fields: the table runs over several pages
@@ -199,7 +199,7 @@ def test_library_pdf_has_a_summary_page_then_a_section_per_document_over_many_pa
 
 def test_pdf_with_non_latin_text_does_not_crash_and_other_exports_keep_it(env):
     client, app = env
-    fields = [needs_review("customer_name", "नमस्ते 中文 \u0007bell ☃")]
+    fields = [not_recoverable("customer_name", "नमस्ते 中文 \u0007bell ☃")]
     doc_id = store_doc(client, app, fields, filename="日本語.png")
     pdf = pdf_doc(client.get(f"/api/documents/{doc_id}/export?format=pdf"))
     text = pdf_text(pdf)
@@ -209,7 +209,7 @@ def test_pdf_with_non_latin_text_does_not_crash_and_other_exports_keep_it(env):
 
 def test_pdf_escapes_markup_in_values(env):
     client, app = env
-    doc_id = store_doc(client, app, [needs_review("customer_name", "<b>Acme</b> & <font size=99>x")])
+    doc_id = store_doc(client, app, [not_recoverable("customer_name", "<b>Acme</b> & <font size=99>x")])
     text = flat(pdf_text(pdf_doc(client.get(f"/api/documents/{doc_id}/export?format=pdf"))))
     assert "<b>Acme</b> & <font size=99>x" in text
 
@@ -287,7 +287,7 @@ def test_single_pdf_page_one_is_not_left_mostly_empty_and_validation_is_consiste
     """The Fields table starts on page 1; a verified field is never 'failed' because of another field's check."""
     client, app = env
     fields = [verified("invoice_number", "INV-001"), verified("date", "01/01/2025"), verified("subtotal", "1,000.00"),
-              verified("tax", "180.00"), needs_review("total", None), verified("customer_name", "Acme")]
+              verified("tax", "180.00"), not_recoverable("total", None), verified("customer_name", "Acme")]
     doc_id = store_doc(client, app, fields)
     pdf = pdf_doc(client.get(f"/api/documents/{doc_id}/export?format=pdf"))
     page1 = flat(pdf[0].get_text())

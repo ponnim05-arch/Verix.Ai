@@ -1,4 +1,4 @@
-"""The required scenarios (the human-review and manual-recovery ones were removed with those features), one clearly named test each, through the real API (TestClient).
+"""The required scenarios (the ones about manual features were removed), one clearly named test each, through the real API (TestClient).
 
 Documents come from the generated demo invoices (`app.samples`, the same ones the Samples page uses) or a blank
 image; a recovery that succeeds is made with a controlled vision provider (`FakeVision`: it only answers when the

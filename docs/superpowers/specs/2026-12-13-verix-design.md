@@ -1,3 +1,9 @@
+> **SUPERSEDED IN PART (2026-12-17).** `docs/superpowers/plans/2026-12-17-autonomous-healing.md` overrides every
+> human-review part of this design: the `needs_review` status, review queue, review decisions, suggestions and manual
+> recovery no longer exist. Fields now end `verified`, `healed`, `derived`, `from_history` or `not_recoverable`, and the
+> agent heals them autonomously. The rule "never invent a value" and the security rules still hold. Read the rest of
+> this file as design history; where it disagrees with the plan or `CLAUDE.md`, they win.
+
 # VERIX design (approved approach: C, hybrid)
 
 Date: 2026-12-13
