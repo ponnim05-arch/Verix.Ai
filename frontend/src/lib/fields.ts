@@ -173,6 +173,9 @@ export function formatClock(iso: string): string {
   return Number.isNaN(date.getTime()) ? iso : clock.format(date)
 }
 
+// The agent writes its steps with ASCII arrows; the page shows real ones.
+export const stepText = (message: string): string => message.replaceAll(' -> ', ' → ')
+
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
 export function ribbonText(counts: Partial<Counts>): string {

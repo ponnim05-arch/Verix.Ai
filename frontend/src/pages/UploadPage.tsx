@@ -3,12 +3,14 @@ import type { DragEvent } from 'react'
 import { ApiError, listSamples, runSample, uploadDocument } from '../api'
 import type { Sample } from '../apitypes'
 import { Link } from '../components/Link'
+import { LiveSteps } from '../components/LiveSteps'
 import { UploadIcon } from '../components/Icons'
 import { checkFile } from '../lib/upload'
+import { isWorking, useJob } from '../lib/useJob'
 import { loadSettings } from '../settings'
 import type { Provider } from '../settings'
 import { useWorkspace } from '../workspace-context'
-import type { DocumentResult } from '../types'
+import type { StartedJob } from '../api'
 
 const GUIDANCE: Record<number, string> = {
   413: 'Choose a file under 15 MB, or scan at a lower resolution.',
@@ -27,13 +29,17 @@ const PROVIDER_NAMES: Record<Provider, string> = {
 
 export function UploadPage({ onUploaded }: { onUploaded: (id: string) => void }) {
   const { refresh } = useWorkspace()
-  const [busy, setBusy] = useState(false)
+  const [starting, setStarting] = useState(false)
+  const [jobId, setJobId] = useState<string | null>(null)
   const [error, setError] = useState<{ message: string; hint?: string } | null>(null)
   const [dragging, setDragging] = useState(false)
   const [samples, setSamples] = useState<Sample[] | null>(null)
   const [samplesFailed, setSamplesFailed] = useState(false)
   const settings = loadSettings()
   const mounted = useRef(true)
+  const { doc, error: pollError } = useJob(jobId)
+  const busy = starting || (jobId !== null && !pollError && (doc === null || isWorking(doc)))
+  const opened = useRef<string | null>(null)
 
   useEffect(() => {
     mounted.current = true
@@ -43,18 +49,26 @@ export function UploadPage({ onUploaded }: { onUploaded: (id: string) => void })
     }
   }, [])
 
-  async function run(work: () => Promise<DocumentResult>) {
+  // The document opens once the agent is done; a failed job stays here with a fixed message.
+  useEffect(() => {
+    if (!doc || isWorking(doc) || opened.current === doc.id) return
+    opened.current = doc.id
+    void refresh()
+    if (doc.processing !== 'failed') onUploaded(doc.id)
+  }, [doc, refresh, onUploaded])
+
+  async function run(start: () => Promise<StartedJob>) {
     setError(null)
-    setBusy(true)
+    setJobId(null)
+    setStarting(true)
     try {
-      const result = await work()
-      void refresh()
-      onUploaded(result.id)
+      const job = await start()
+      if (mounted.current) setJobId(job.id)
     } catch (e) {
       const status = e instanceof ApiError ? e.status : 0
       setError({ message: e instanceof Error ? e.message : 'Upload failed.', hint: GUIDANCE[status] })
     } finally {
-      if (mounted.current) setBusy(false)
+      if (mounted.current) setStarting(false)
     }
   }
 
@@ -99,13 +113,15 @@ export function UploadPage({ onUploaded }: { onUploaded: (id: string) => void })
             <span className="drop-sub">or choose a document. PDF, JPG or PNG, up to 15 MB.</span>
           </label>
           <div className="upload-status" role="status" aria-live="polite">
-            {busy && (
+            {starting && (
               <>
                 <span className="progress" aria-hidden="true"><i /></span>
                 <span>Reading the invoice, checking totals...</span>
               </>
             )}
           </div>
+          {jobId !== null && <LiveSteps doc={doc} />}
+          {pollError && <p role="alert" className="form-error upload-error">{pollError}</p>}
           {error && (
             <div role="alert" className="form-error upload-error">
               <p>{error.message}</p>

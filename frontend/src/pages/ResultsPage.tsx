@@ -1,33 +1,38 @@
 import { useEffect, useRef, useState } from 'react'
-import { deleteDocument, getDocument, imageUrl } from '../api'
+import { deleteDocument, imageUrl } from '../api'
 import { ConfirmAction } from '../components/ConfirmAction'
 import { DownloadLink } from '../components/DownloadLink'
 import { EvidencePanel } from '../components/EvidencePanel'
 import { FieldTable } from '../components/FieldTable'
 import { Link } from '../components/Link'
+import { LiveSteps } from '../components/LiveSteps'
 import { SourceOverlay } from '../components/SourceOverlay'
 import { SummaryStrip } from '../components/SummaryStrip'
 import { TrustRibbon } from '../components/TrustRibbon'
 import { ValidationChecks } from '../components/ValidationDetails'
 import { countFields, fieldLabel, formatWhen, plural, ribbonText } from '../lib/fields'
+import { isWorking, useJob } from '../lib/useJob'
 import { navigate } from '../router'
 import { useToast } from '../toast-context'
 import type { DocumentResult } from '../types'
 import { useWorkspace } from '../workspace-context'
 
 export function ResultsPage({ docId }: { docId: string }) {
-  const [doc, setDoc] = useState<DocumentResult | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const { doc, error } = useJob(docId)
+  const { refresh } = useWorkspace()
+  const wasWorking = useRef(false)
 
+  // the library's counts change when the agent finishes: fetch them once
+  const working = isWorking(doc)
   useEffect(() => {
-    let live = true
-    getDocument(docId).then((d) => live && setDoc(d)).catch((e: Error) => live && setError(e.message))
-    return () => {
-      live = false
+    if (working) wasWorking.current = true
+    else if (wasWorking.current && doc) {
+      wasWorking.current = false
+      void refresh()
     }
-  }, [docId])
+  }, [working, doc, refresh])
 
-  if (error) {
+  if (error && !doc) {
     return (
       <>
         <p role="alert" className="form-error">{error}</p>
@@ -36,7 +41,39 @@ export function ResultsPage({ docId }: { docId: string }) {
     )
   }
   if (!doc) return <p className="muted-text">Loading the document.</p>
+  if (working || doc.processing === 'failed') return <ProcessingView doc={doc} error={error} />
   return <DocumentView key={doc.id} doc={doc} />
+}
+
+// A document the agent has not finished (or could not finish): its live steps, nothing else to read yet.
+function ProcessingView({ doc, error }: { doc: DocumentResult; error: string | null }) {
+  const { refresh } = useWorkspace()
+  const toast = useToast()
+  const remove = async () => {
+    await deleteDocument(doc.id)
+    await refresh()
+    toast('Document deleted.')
+    navigate({ name: 'library' })
+  }
+  return (
+    <>
+      <header className="doc-head">
+        <div className="doc-title">
+          <p className="crumb"><Link to={{ name: 'library' }} className="text-link">Library</Link></p>
+          <h1 className="doc-name">{doc.filename}</h1>
+        </div>
+        {doc.processing === 'failed' && (
+          <div className="doc-actions">
+            <ConfirmAction label="Delete" question="Delete this document and its page image?" confirmLabel="Delete document" onConfirm={remove} />
+          </div>
+        )}
+      </header>
+      <section className="panel" aria-label="Processing">
+        <LiveSteps doc={doc} />
+        {error && <p role="alert" className="form-error">{error}</p>}
+      </section>
+    </>
+  )
 }
 
 function DocumentView({ doc }: { doc: DocumentResult }) {

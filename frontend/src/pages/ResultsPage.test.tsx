@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../api'
 import type { DocumentResult } from '../types'
 import { ResultsPage } from './ResultsPage'
@@ -146,5 +146,66 @@ describe('ResultsPage evidence, summary and checks', () => {
     const strip = await screen.findByRole('region', { name: 'Document summary' })
     expect(within(strip).getByText('Verified', { selector: 'dt' }).nextElementSibling).toHaveTextContent('1')
     expect(within(strip).getByText('Partial', { selector: '.chip' })).toBeInTheDocument()
+  })
+})
+
+describe('ResultsPage while the agent is still working', () => {
+  const working = (processing: DocumentResult['processing'], over: Partial<DocumentResult> = {}): DocumentResult => ({
+    id: 'p1', filename: 'busy.png', fields: [], rule_results: [], processing, ...over,
+  })
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }))
+  afterEach(() => vi.useRealTimers())
+
+  it('follows a queued or running document every second and shows the data when it is done', async () => {
+    vi.mocked(api.getDocument)
+      .mockResolvedValueOnce(working('queued'))
+      .mockResolvedValueOnce(working('running', { events: [{ at: 't', kind: 'recovery', field: 'total', message: 'Total unclear -> enhanced image -> re-read -> verified' }] }))
+      .mockResolvedValue({ ...doc, id: 'p1', processing: 'done' })
+    render(<ResultsPage docId="p1" />)
+    expect(await screen.findByRole('heading', { name: 'busy.png' })).toBeInTheDocument()
+    expect(screen.getByText('Waiting for the agent to start')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Document summary' })).not.toBeInTheDocument()
+    await act(() => vi.advanceTimersByTimeAsync(1000))
+    expect(await screen.findByText('Total unclear → enhanced image → re-read → verified')).toBeInTheDocument()
+    await act(() => vi.advanceTimersByTimeAsync(1000))
+    expect(await screen.findByRole('region', { name: 'Document summary' })).toBeInTheDocument()
+    const calls = vi.mocked(api.getDocument).mock.calls.length
+    await act(() => vi.advanceTimersByTimeAsync(10_000))
+    expect(api.getDocument).toHaveBeenCalledTimes(calls)
+  })
+
+  it('does not poll a finished document', async () => {
+    vi.mocked(api.getDocument).mockResolvedValue({ ...doc, processing: 'done' })
+    render(<ResultsPage docId="d1" />)
+    await screen.findByRole('heading', { name: 'invoice.png' })
+    await act(() => vi.advanceTimersByTimeAsync(5000))
+    expect(api.getDocument).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops at a failed job and shows a fixed error', async () => {
+    vi.mocked(api.getDocument)
+      .mockResolvedValueOnce(working('running'))
+      .mockResolvedValue(working('failed', { warnings: ['Processing failed at /srv/uploads/x'] }))
+    render(<ResultsPage docId="p1" />)
+    await screen.findByRole('heading', { name: 'busy.png' })
+    await act(() => vi.advanceTimersByTimeAsync(1100))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('The document could not be processed')
+    expect(alert).not.toHaveTextContent('/srv')
+    expect(screen.queryByText(/Processing failed at/)).not.toBeInTheDocument()
+    const calls = vi.mocked(api.getDocument).mock.calls.length
+    await act(() => vi.advanceTimersByTimeAsync(10_000))
+    expect(api.getDocument).toHaveBeenCalledTimes(calls)
+  })
+
+  it('stops polling when the page is left', async () => {
+    vi.mocked(api.getDocument).mockResolvedValue(working('running'))
+    const { unmount } = render(<ResultsPage docId="p1" />)
+    await screen.findByRole('heading', { name: 'busy.png' })
+    await act(() => vi.advanceTimersByTimeAsync(2500))
+    unmount()
+    const calls = vi.mocked(api.getDocument).mock.calls.length
+    await act(() => vi.advanceTimersByTimeAsync(10_000))
+    expect(api.getDocument).toHaveBeenCalledTimes(calls)
   })
 })
