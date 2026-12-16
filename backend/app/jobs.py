@@ -306,8 +306,8 @@ def retry_related(
     stopping: Callable[[], bool] = lambda: False,
 ) -> int:
     """After `new_doc_id` finished, give the OTHER finished documents of the SAME workspace that still have a
-    `not_recoverable` vendor/customer detail another chance with the history strategy (nothing is re-read or
-    re-calculated). At most RETRY_LIMIT documents are looked at; a document is saved only when a field really
+    `not_recoverable` vendor/customer detail another chance with the derive and history strategies only (nothing
+    is re-read). At most RETRY_LIMIT (the newest) documents are looked at, so older ones wait for a later arrival; a document is saved only when a field really
     changed, so a repeat changes nothing. A retry never starts another retry. Returns how many documents changed."""
     candidates = [
         s for s in store.list(workspace)

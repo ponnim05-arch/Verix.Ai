@@ -104,6 +104,7 @@ def create_app(
     app.state.store = store
     app.state.ocr_slots = threading.BoundedSemaphore(max_ocr_jobs_from_env(os.environ))
     app.state.max_docs = max_docs_from_env(os.environ)
+    app.state.save_lock = threading.Lock()  # one process; see Known limitations for several workers
     upload_limiter = SlidingWindowLimiter(limit_from_env(os.environ))
     ip_limiter = SlidingWindowLimiter(ip_limit_from_env(os.environ))
     trust_proxy = trust_proxy_from_env(os.environ)
@@ -205,7 +206,10 @@ def create_app(
                 if not ok:
                     raise HTTPException(500, "Could not store the page image.")
                 doc_id = uuid.uuid4().hex
-                store.save(request.state.workspace, new_stub(doc_id, filename), png.tobytes())
+                with app.state.save_lock:  # count and insert as one step: two uploads cannot both take the last place
+                    if app.state.max_docs and store.stats(request.state.workspace)["documents"] >= app.state.max_docs:
+                        raise HTTPException(409, FULL_MESSAGE)
+                    store.save(request.state.workspace, new_stub(doc_id, filename), png.tobytes())
                 collector = ErrorCollector(provider, label)
                 vision = None if isinstance(provider, NullVisionProvider) else collector  # none: steps logged as skipped
                 handed_over = True  # submit takes over the temp file and the slot, whatever happens next

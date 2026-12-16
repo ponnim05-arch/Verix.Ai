@@ -239,6 +239,34 @@ def test_the_document_cap_is_a_409_telling_the_user_to_delete_some(tmp_path, mon
     assert other.post("/api/samples/clean").status_code == 202
 
 
+def test_concurrent_uploads_cannot_pass_the_document_cap_together(tmp_path, monkeypatch):
+    import threading
+
+    from app import main as main_module
+
+    monkeypatch.setenv("VERIX_MAX_DOCS_PER_WORKSPACE", "1")
+    monkeypatch.setenv("VERIX_UPLOADS_PER_10MIN", "0")
+    monkeypatch.setenv("VERIX_UPLOADS_PER_IP_10MIN", "0")
+    monkeypatch.setenv("VERIX_MAX_OCR_JOBS", "4")
+    real, both = main_module.load_first_page, threading.Barrier(2, timeout=20)
+
+    def slow_decode(path):  # both requests are past the first count before either stores its document
+        both.wait()
+        return real(path)
+
+    monkeypatch.setattr(main_module, "load_first_page", slow_decode)
+    client = TestClient(create_app(inline_jobs=False, data_dir=tmp_path / "data", vision=NullVisionProvider()))
+    client.get("/api/documents")  # one workspace cookie for both
+    codes = []
+    threads = [threading.Thread(target=lambda: codes.append(client.post("/api/samples/clean").status_code)) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(60)
+    assert sorted(codes) == [202, 409]
+    assert len(client.get("/api/documents").json()) == 1
+
+
 def test_the_document_cap_zero_is_off(tmp_path, monkeypatch):
     monkeypatch.setenv("VERIX_MAX_DOCS_PER_WORKSPACE", "0")
     client = TestClient(create_app(inline_jobs=True, data_dir=tmp_path / "data", vision=NullVisionProvider()))
