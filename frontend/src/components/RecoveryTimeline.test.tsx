@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import type { RecoveryEvent, Suggestion } from '../types'
-import { RecoveryTimeline, SuggestionNote } from './RecoveryTimeline'
+import type { RecoveryEvent } from '../types'
+import { RecoveryTimeline } from './RecoveryTimeline'
 
 const ev = (over: Partial<RecoveryEvent>): RecoveryEvent => ({
   id: 'r0-gstin-1', run: 0, at: '2026-12-15T14:28:10Z', field: 'gstin', attempt: 1,
@@ -34,21 +34,20 @@ describe('RecoveryTimeline', () => {
     expect(time.textContent).toMatch(/2026/)
   })
 
-  it('uses the four outcome words from the specification', () => {
+  it('uses the outcome words of the contract', () => {
     const events = [
       ev({ id: 'a', outcome: 'recovered' }),
       ev({ id: 'b', outcome: 'unsuccessful', attempt: 2 }),
-      ev({ id: 'c', outcome: 'awaiting_verification', attempt: 3 }),
-      ev({ id: 'd', outcome: 'human_review_required', attempt: 4 }),
+      ev({ id: 'c', outcome: 'skipped', attempt: 3 }),
     ]
     render(<RecoveryTimeline events={events} />)
-    for (const text of ['Recovery successful', 'Attempted but unsuccessful', 'Awaiting verification', 'Human review required']) {
+    for (const text of ['Recovery successful', 'Attempted but unsuccessful', 'Skipped']) {
       expect(screen.getByText(text)).toBeInTheDocument()
     }
   })
 
   it('never invents a value: missing readings and confidences are said so', () => {
-    render(<RecoveryTimeline events={[ev({ original_value: null, recovered_value: null, confidence_before: null, confidence_after: null, validation_result: 'not_checked', outcome: 'human_review_required' })]} />)
+    render(<RecoveryTimeline events={[ev({ original_value: null, recovered_value: null, confidence_before: null, confidence_after: null, validation_result: 'not_checked', outcome: 'unsuccessful' })]} />)
     expect(screen.getAllByText('Not read').length).toBe(2)
     expect(screen.getByText('confidence not reported')).toBeInTheDocument()
     expect(screen.getByText('Not checked')).toBeInTheDocument()
@@ -67,24 +66,5 @@ describe('RecoveryTimeline', () => {
   it('renders nothing without events', () => {
     const { container } = render(<RecoveryTimeline events={[]} />)
     expect(container).toBeEmptyDOMElement()
-  })
-})
-
-describe('SuggestionNote', () => {
-  const s: Suggestion = { value: '27AAPFU0939F1ZV', method: 'format_correction', validation: 'passed', basis: 'Swapped O for 0 at position 6; the check character then matches.', at: '2026-12-15T14:28:10Z' }
-  it('shows the value, the basis and the validation, and says it is not verified', () => {
-    render(<SuggestionNote suggestion={s} />)
-    expect(screen.getByText('Machine suggestion — not verified')).toBeInTheDocument()
-    expect(screen.getByText('27AAPFU0939F1ZV')).toBeInTheDocument()
-    expect(screen.getByText(/Swapped O for 0/)).toBeInTheDocument()
-    expect(screen.getByText('Suggestion value')).toBeInTheDocument()
-    expect(screen.getByText('Validation: Passed')).toBeInTheDocument()
-    expect(screen.getByText(/Only a person can accept it/)).toBeInTheDocument()
-  })
-  it('words not checked and failed', () => {
-    const { rerender } = render(<SuggestionNote suggestion={{ ...s, validation: 'not_checked' }} />)
-    expect(screen.getByText('Validation: Not checked')).toBeInTheDocument()
-    rerender(<SuggestionNote suggestion={{ ...s, validation: 'failed' }} />)
-    expect(screen.getByText('Validation: Did not pass')).toBeInTheDocument()
   })
 })

@@ -14,7 +14,7 @@ beforeEach(() => {
   window.location.hash = ''
   localStorage.clear()
   vi.mocked(api.listDocuments).mockResolvedValue([])
-  vi.mocked(api.getStats).mockResolvedValue({ documents: 0, verified: 0, recovered: 0, needs_review: 0 })
+  vi.mocked(api.getStats).mockResolvedValue({ documents: 0, verified: 0, healed: 0, filled: 0, not_recoverable: 0 })
   vi.mocked(api.listSamples).mockResolvedValue([])
 })
 
@@ -22,7 +22,7 @@ it('offers every module in the navigation and marks the current page', async () 
   render(<App />)
   const nav = screen.getByRole('navigation', { name: 'Main' })
   const labels = within(nav).getAllByRole('link').map((a) => a.textContent)
-  expect(labels).toEqual(['Overview', 'Upload', 'Library', 'Review queue', 'Recovery logs', 'Reports', 'Settings'])
+  expect(labels).toEqual(['Overview', 'Upload', 'Library', 'Recovery logs', 'Reports', 'Settings'])
   expect(within(nav).getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page')
   await screen.findByText('No invoices checked yet.')
 })

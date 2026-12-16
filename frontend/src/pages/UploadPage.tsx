@@ -135,7 +135,7 @@ export function UploadPage({ onUploaded }: { onUploaded: (id: string) => void })
             </ul>
           )}
           <p className="panel-foot vision-note">
-            Vision provider: {PROVIDER_NAMES[settings.provider]}. With no key, fields the page cannot confirm go to review.{' '}
+            Vision provider: {PROVIDER_NAMES[settings.provider]}. With no key, fields the page cannot confirm are marked not recoverable.{' '}
             <Link to={{ name: 'settings' }} className="text-link">Change in settings</Link>
           </p>
         </aside>

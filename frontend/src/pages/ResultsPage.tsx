@@ -1,18 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import { deleteDocument, getDocument, imageUrl, removeReview, reviewField } from '../api'
-import type { ReviewInput } from '../apitypes'
+import { deleteDocument, getDocument, imageUrl } from '../api'
 import { ConfirmAction } from '../components/ConfirmAction'
 import { DownloadLink } from '../components/DownloadLink'
 import { EvidencePanel } from '../components/EvidencePanel'
 import { FieldTable } from '../components/FieldTable'
-import { RecoveryPanel } from '../components/RecoveryPanel'
 import { Link } from '../components/Link'
 import { SourceOverlay } from '../components/SourceOverlay'
 import { SummaryStrip } from '../components/SummaryStrip'
 import { TrustRibbon } from '../components/TrustRibbon'
 import { ValidationChecks } from '../components/ValidationDetails'
 import { countFields, fieldLabel, formatWhen, plural, ribbonText } from '../lib/fields'
-import { useRecovery } from '../lib/useRecovery'
 import { navigate } from '../router'
 import { useToast } from '../toast-context'
 import type { DocumentResult } from '../types'
@@ -39,38 +36,14 @@ export function ResultsPage({ docId }: { docId: string }) {
     )
   }
   if (!doc) return <p className="muted-text">Loading the document.</p>
-  return <DocumentView key={doc.id} doc={doc} onDoc={setDoc} />
+  return <DocumentView key={doc.id} doc={doc} />
 }
 
-function DocumentView({ doc, onDoc }: { doc: DocumentResult; onDoc: (doc: DocumentResult) => void }) {
-  const { summaries, applyDocument, refresh } = useWorkspace()
+function DocumentView({ doc }: { doc: DocumentResult }) {
+  const { summaries, refresh } = useWorkspace()
   const toast = useToast()
   const [selected, setSelected] = useState<string | null>(null)
   const evidence = useRef<HTMLDivElement>(null)
-  const changed = (next: DocumentResult) => {
-    onDoc(next)
-    applyDocument(next)
-  }
-  const recovery = useRecovery({
-    doc,
-    onResult: (next) => {
-      changed(next)
-      void refresh() // the library and the totals follow the server
-    },
-    onSettled: (note) => { if (note.kind !== 'error') toast(note.message) },
-  })
-  const review = async (field: string, input: ReviewInput) => {
-    changed(await reviewField(doc.id, field, input))
-    toast(
-      input.decision === 'rejected'
-        ? `You rejected the reading for ${fieldLabel(field)}. It still needs a value from you.`
-        : `Review saved for ${fieldLabel(field)}. It stays marked as not machine-verified.`,
-    )
-  }
-  const unreview = async (field: string) => {
-    changed(await removeReview(doc.id, field))
-    toast(`Review removed from ${fieldLabel(field)}.`)
-  }
   const remove = async () => {
     await deleteDocument(doc.id)
     await refresh()
@@ -91,7 +64,7 @@ function DocumentView({ doc, onDoc }: { doc: DocumentResult; onDoc: (doc: Docume
   const counts = countFields(doc.fields)
   const regions = doc.fields.flatMap((f) => (f.source ? [{ field: f.field, label: fieldLabel(f.field), bbox: f.source.bbox }] : []))
   const validations = doc.validations ?? []
-  const focus = doc.fields.find((f) => f.field === selected) ?? doc.fields.find((f) => f.status === 'needs_review') ?? doc.fields[0]
+  const focus = doc.fields.find((f) => f.field === selected) ?? doc.fields.find((f) => f.status === 'not_recoverable') ?? doc.fields[0]
   const created = summaries.find((s) => s.id === doc.id)?.created_at ?? doc.events?.[0]?.at
   const passed = doc.rule_results.filter((r) => r.passed).length
   const warnings = doc.warnings ?? []
@@ -117,7 +90,6 @@ function DocumentView({ doc, onDoc }: { doc: DocumentResult; onDoc: (doc: Docume
       </header>
 
       <SummaryStrip doc={doc} />
-      <RecoveryPanel doc={doc} control={recovery} />
 
       <div className="split">
         <div className="doc-side">
@@ -142,17 +114,8 @@ function DocumentView({ doc, onDoc }: { doc: DocumentResult; onDoc: (doc: Docume
             rules={doc.rule_results}
             validations={validations}
             events={doc.recovery_events ?? []}
-            reviewEvents={doc.events ?? []}
             selected={focus?.field}
             onSelect={select}
-            onReview={review}
-            onRemoveReview={unreview}
-            retry={{
-              run: (field) => void recovery.run([field]),
-              running: recovery.running,
-              target: recovery.target,
-              note: recovery.note && recovery.note.docId === doc.id && recovery.note.target ? { field: recovery.note.target, kind: recovery.note.kind, message: recovery.note.message } : null,
-            }}
           />
         </section>
       </div>

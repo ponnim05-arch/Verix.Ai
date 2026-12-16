@@ -7,7 +7,7 @@ import { ResultsPage } from './ResultsPage'
 
 vi.mock('../api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api')>()),
-  getDocument: vi.fn(), reviewField: vi.fn(), removeReview: vi.fn(), deleteDocument: vi.fn(),
+  getDocument: vi.fn(), deleteDocument: vi.fn(),
 }))
 
 const doc: DocumentResult = {
@@ -17,8 +17,8 @@ const doc: DocumentResult = {
   warnings: ['Vision provider failed'],
   rule_results: [{ name: 'totals', passed: false, detail: 'sum differs', fields: ['total'] }],
   fields: [
-    { field: 'invoice_number', original_value: 'INV-1', final_value: 'INV-1', status: 'verified', verification: 'ok' },
-    { field: 'total', original_value: 'Rs. 2,5O0', final_value: null, status: 'needs_review', source: { page: 1, bbox: [1, 2, 3, 4] } },
+    { field: 'invoice_number', original_value: 'INV-1', final_value: 'INV-1', status: 'verified', checks_passed: ['ok'] },
+    { field: 'total', original_value: 'Rs. 2,5O0', final_value: null, status: 'not_recoverable', source: { page: 1, bbox: [1, 2, 3, 4] } },
   ],
 }
 
@@ -29,28 +29,10 @@ describe('ResultsPage', () => {
     vi.mocked(api.getDocument).mockResolvedValue(doc)
     render(<ResultsPage docId="d1" />)
     expect(await screen.findByRole('heading', { name: 'invoice.png' })).toBeInTheDocument()
-    expect(screen.getAllByRole('img', { name: '1 verified, 0 recovered, 1 needs review' }).length).toBeGreaterThan(0)
+    expect(screen.getAllByRole('img', { name: '1 verified, 0 auto-healed, 0 filled, 1 not recoverable' }).length).toBeGreaterThan(0)
     expect(screen.getByText(/1 rule passed of 1|0 rules passed of 1/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Export CSV' })).toHaveAttribute('href', '/api/documents/d1/export?format=csv')
     expect(screen.getByRole('link', { name: 'Export PDF' })).toHaveAttribute('href', '/api/documents/d1/export?format=pdf')
-  })
-
-  it('keeps a reviewed field indigo and unverified after a correction is saved', async () => {
-    vi.mocked(api.getDocument).mockResolvedValue(doc)
-    const saved: DocumentResult = {
-      ...doc,
-      fields: [doc.fields[0], { ...doc.fields[1], review: { at: '2026-12-15T10:05:00Z', decision: 'corrected', value: '25,000.00' } }],
-    }
-    vi.mocked(api.reviewField).mockResolvedValue(saved)
-    render(<ResultsPage docId="d1" />)
-    await userEvent.type(await screen.findByLabelText(/enter the correct value/i), '25,000.00{Enter}')
-    await waitFor(() => expect(api.reviewField).toHaveBeenCalledWith('d1', 'total', { decision: 'corrected', value: '25,000.00' }))
-    const chips = await screen.findAllByText('Reviewed by you', { selector: '.chip' })
-    const row = chips.map((c) => c.closest('li')).find(Boolean)!
-    expect(within(row).getByText('Your value (not machine-verified)')).toBeInTheDocument()
-    expect(within(row).getByText('Not verified')).toBeInTheDocument()
-    expect(within(row).queryByText('Verified')).not.toBeInTheDocument()
-    expect(screen.queryAllByText(/^Recovered/, { selector: '.chip' })).toHaveLength(0)
   })
 
   it('shows the server error when the document is missing', async () => {
@@ -74,20 +56,20 @@ describe('ResultsPage evidence, summary and checks', () => {
   const rich: DocumentResult = {
     id: 'd2',
     filename: 'blurred.png',
-    outcome: 'needs_review',
-    summary: { fields: 3, verified: 1, recovered: 0, pending_verification: 1, needs_review: 1, human_reviewed: 0, rejected: 0, not_processed: 0, validations_failed: 1, recovery_attempts: 2 },
+    outcome: 'partial',
+    summary: { fields: 3, verified: 1, healed: 0, derived: 1, from_history: 0, not_recoverable: 1, validations_failed: 1, attempts: 2 },
     rule_results: [],
     validations: [
       { rule: 'date', label: 'Date check', status: 'passed', severity: 'error', fields: ['date'], actual: { date: '14/03/2025' }, expected: 'a real date', reason: 'valid', suggestion: 'No action needed.', attempted: [] },
       { rule: 'totals', label: 'Totals check', status: 'failed', severity: 'error', fields: ['total'], actual: { total: null }, expected: 'subtotal + tax equals total', reason: 'Cannot be checked: total could not be read.', suggestion: 'Retry recovery.', attempted: ['enhance_reocr'] },
     ],
     recovery_events: [
-      { id: 'r0-total-1', run: 0, at: '2026-12-15T14:28:10Z', field: 'total', attempt: 1, original_value: null, detected_error: 'No legible text was read for the total', error_category: 'unreadable_region', diagnosis: 'The region may be blurred.', method: 'enhance_reocr', recovered_value: null, confidence_before: null, confidence_after: null, validation_result: 'not_checked', outcome: 'human_review_required' },
+      { id: 'r0-total-1', run: 0, at: '2026-12-15T14:28:10Z', field: 'total', attempt: 1, original_value: null, detected_error: 'No legible text was read for the total', error_category: 'unreadable_region', diagnosis: 'The region may be blurred.', method: 'enhance_reocr', recovered_value: null, confidence_before: null, confidence_after: null, validation_result: 'not_checked', outcome: 'unsuccessful' },
     ],
     fields: [
-      { field: 'date', original_value: '14/03/2025', final_value: '14/03/2025', status: 'verified', state: 'verified', source: { page: 1, bbox: [100, 100, 300, 140] } },
-      { field: 'tax', original_value: 'Rs. 3,814.00', final_value: null, status: 'needs_review', state: 'pending_verification', source: { page: 1, bbox: [100, 300, 300, 340] }, suggestion: { value: 'Rs. 3,814.00', method: 'arithmetic', validation: 'not_checked', basis: 'b', at: 't' } },
-      { field: 'total', original_value: null, final_value: null, status: 'needs_review', state: 'needs_review' },
+      { field: 'date', original_value: '14/03/2025', final_value: '14/03/2025', status: 'verified', source: { page: 1, bbox: [100, 100, 300, 140] } },
+      { field: 'tax', original_value: 'Rs. 3,814.00', final_value: null, status: 'not_recoverable', reason: 'Awaiting healing', source: { page: 1, bbox: [100, 300, 300, 340] } },
+      { field: 'total', original_value: null, final_value: null, status: 'not_recoverable' },
     ],
   }
 
@@ -102,14 +84,14 @@ describe('ResultsPage evidence, summary and checks', () => {
     vi.mocked(api.getDocument).mockResolvedValue(rich)
     render(<ResultsPage docId="d2" />)
     const strip = await screen.findByRole('region', { name: 'Document summary' })
-    expect(within(strip).getByText('Needs Human Review', { selector: '.chip' })).toBeInTheDocument()
+    expect(within(strip).getByText('Partial', { selector: '.chip' })).toBeInTheDocument()
     expect(within(strip).getByText('Fields', { selector: 'dt' }).nextElementSibling).toHaveTextContent('3')
-    expect(within(strip).getByText('Recovered — Pending Verification', { selector: 'dt' }).nextElementSibling).toHaveTextContent('1')
+    expect(within(strip).getByText('Derived (calculated)', { selector: 'dt' }).nextElementSibling).toHaveTextContent('1')
     expect(within(strip).getByText('Checks failed', { selector: 'dt' }).nextElementSibling).toHaveTextContent('1')
     expect(within(strip).getByText('Recovery attempts', { selector: 'dt' }).nextElementSibling).toHaveTextContent('2')
   })
 
-  it('starts on the first field that needs a person and shows its evidence, then follows a click on another row', async () => {
+  it('starts on the first field that is not recoverable and shows its evidence, then follows a click on another row', async () => {
     vi.mocked(api.getDocument).mockResolvedValue(rich)
     render(<ResultsPage docId="d2" />)
     expect(await screen.findByRole('heading', { name: 'Evidence for GST' })).toBeInTheDocument()
@@ -163,6 +145,6 @@ describe('ResultsPage evidence, summary and checks', () => {
     render(<ResultsPage docId="d1" />)
     const strip = await screen.findByRole('region', { name: 'Document summary' })
     expect(within(strip).getByText('Verified', { selector: 'dt' }).nextElementSibling).toHaveTextContent('1')
-    expect(within(strip).getByText('Needs Human Review', { selector: '.chip' })).toBeInTheDocument()
+    expect(within(strip).getByText('Partial', { selector: '.chip' })).toBeInTheDocument()
   })
 })

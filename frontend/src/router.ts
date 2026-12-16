@@ -4,7 +4,6 @@ export type Route =
   | { name: 'overview' }
   | { name: 'upload' }
   | { name: 'library' }
-  | { name: 'review' }
   | { name: 'logs' }
   | { name: 'reports' }
   | { name: 'settings' }
@@ -14,7 +13,6 @@ const SIMPLE: Record<string, Route> = {
   '': { name: 'overview' },
   upload: { name: 'upload' },
   library: { name: 'library' },
-  review: { name: 'review' },
   logs: { name: 'logs' },
   reports: { name: 'reports' },
   settings: { name: 'settings' },
@@ -45,7 +43,6 @@ const TITLES: Record<Route['name'], string> = {
   overview: 'Overview',
   upload: 'Check an invoice',
   library: 'Library',
-  review: 'Review queue',
   logs: 'Recovery logs',
   reports: 'Reports',
   settings: 'Settings',

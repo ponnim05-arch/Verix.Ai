@@ -4,7 +4,6 @@ import { LogsPage } from './pages/LogsPage'
 import { OverviewPage } from './pages/OverviewPage'
 import { ReportsPage } from './pages/ReportsPage'
 import { ResultsPage } from './pages/ResultsPage'
-import { ReviewQueuePage } from './pages/ReviewQueuePage'
 import { SettingsPage } from './pages/SettingsPage'
 import { UploadPage } from './pages/UploadPage'
 import { navigate, useRoute } from './router'
@@ -18,8 +17,6 @@ function Page({ route }: { route: Route }) {
       return <UploadPage onUploaded={(id) => navigate({ name: 'doc', id })} />
     case 'library':
       return <LibraryPage />
-    case 'review':
-      return <ReviewQueuePage />
     case 'logs':
       return <LogsPage />
     case 'reports':

@@ -47,7 +47,7 @@ describe('ConfidenceChip', () => {
   })
 
   it('says there is no confidence when nothing was read', () => {
-    render(<ConfidenceChip field={field({ confidence: null, original_value: null, final_value: null, status: 'needs_review' })} />)
+    render(<ConfidenceChip field={field({ confidence: null, original_value: null, final_value: null, status: 'not_recoverable' })} />)
     expect(screen.getByText('No confidence (not read)')).toHaveClass('conf-none')
   })
 

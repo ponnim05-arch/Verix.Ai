@@ -60,7 +60,7 @@ export function SettingsPage() {
       <section className="panel settings">
         <p className="settings-note">
           Open-weight vision models are the recommended choice: they can be inspected and self-hosted. The defaults are
-          Qwen on OpenRouter and Nemotron on NVIDIA. Without a vision provider, fields that need a second look go to review.
+          Qwen on OpenRouter and Nemotron on NVIDIA. Without a vision provider, fields that need a second look are marked not recoverable.
         </p>
         <form onSubmit={submit} className="settings-form">
           <label>
@@ -72,7 +72,7 @@ export function SettingsPage() {
               onChange={(e) => change({ provider: e.target.value as Provider, apiKey: '', model: '' })}
             >
               <option value="server">Use the server's setting</option>
-              <option value="none">Off (damaged fields go to review)</option>
+              <option value="none">Off (damaged fields are marked not recoverable)</option>
               <option value="openrouter">OpenRouter (my key)</option>
               <option value="nvidia">NVIDIA (my key)</option>
             </select>

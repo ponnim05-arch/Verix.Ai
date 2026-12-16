@@ -1,8 +1,7 @@
-import { fieldLabel, formatWhen, VALIDATION_LINE } from '../lib/fields'
+import { fieldLabel } from '../lib/fields'
 import { fieldConfidence } from '../lib/confidence'
 import type { FieldRecord } from '../types'
 import { ConfidenceChip, ConfidenceSignals } from './ConfidenceChip'
-import { SuggestionNote } from './RecoveryTimeline'
 import { SourceCrop } from './SourceCrop'
 import { StatusChip } from './StatusChip'
 
@@ -50,25 +49,12 @@ export function EvidencePanel({ field, imageUrl, docName }: Props) {
           <dd>{field.original_value !== null ? <code className="mono">{field.original_value}</code> : <span className="value-missing">Not read</span>}</dd>
           <dt>Final value</dt>
           <dd>{field.final_value !== null ? <strong className="mono">{field.final_value}</strong> : <span className="value-missing">Not verified</span>}</dd>
-          {field.review && (
-            <>
-              <dt>{field.review.decision === 'rejected' ? 'Rejected reading' : 'Your value (not machine-verified)'}</dt>
-              <dd>
-                <strong className="mono">{field.review.value}</strong>
-                <span className="value-sub">
-                  {field.review.decision === 'rejected' ? 'Rejected by you.' : 'You decided this.'} {formatWhen(field.review.at)}
-                </span>
-                {field.review.decision !== 'rejected' && field.review.validation && (
-                  <span className="value-sub">{VALIDATION_LINE[field.review.validation]}</span>
-                )}
-              </dd>
-            </>
-          )}
           <dt>Confidence</dt>
           <dd><ConfidenceChip field={field} /></dd>
         </dl>
       </div>
-      {field.suggestion && <SuggestionNote suggestion={field.suggestion} />}
+      {field.reason && <p className="muted-text evidence-note">{field.reason}</p>}
+      {field.evidence?.formula && <p className="muted-text evidence-note">Calculated as {field.evidence.formula}</p>}
       {confidence && <ConfidenceSignals confidence={confidence} />}
     </section>
   )

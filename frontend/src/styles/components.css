@@ -148,8 +148,8 @@
 .summary-figure dt { color: var(--muted); font-size: var(--t-13); line-height: 1.3; }
 .summary-figure dd { margin: 4px 0 0; font-size: var(--t-28); font-weight: 500; line-height: 1.1; color: var(--heading); font-variant-numeric: tabular-nums; }
 .summary-verified dd { color: var(--verified-text); }
-.summary-recovered dd { color: var(--recovered-text); }
-.summary-pending dd, .summary-review dd { color: var(--review-text); }
+.summary-recovered dd, .summary-healed dd { color: var(--recovered-text); }
+.summary-pending dd, .summary-review dd, .summary-filled dd { color: var(--review-text); }
 .summary-reviewed dd { color: var(--reviewed-text); }
 .summary-rejected dd, .summary-failed dd { color: var(--danger); }
 
@@ -197,8 +197,7 @@ article.validation .validation-body { border-top: 1px solid var(--line); }
 .outcome { display: inline-flex; align-items: center; gap: 4px; padding: 1px 9px; border-radius: 999px; font-size: var(--t-13); font-weight: 500; white-space: nowrap; }
 .outcome-recovered { background: var(--recovered-wash); color: var(--recovered-text); }
 .outcome-unsuccessful { background: var(--neutral-wash); color: var(--neutral-text); }
-.outcome-awaiting_verification { background: var(--review-wash); color: var(--review-text); outline: 1px dashed currentColor; outline-offset: -1px; }
-.outcome-human_review_required { background: var(--review-wash); color: var(--review-text); font-weight: 600; }
+.outcome-skipped { background: var(--neutral-wash); color: var(--neutral-text); }
 
 .validation-actual .muted-text::after, .validation-states .muted-text::after { content: ':'; }
 

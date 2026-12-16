@@ -1,26 +1,19 @@
 import type { DocumentSummary } from '../apitypes'
-import type { Counts } from './fields'
 
-export type Filter = 'all' | 'review' | 'verified'
+export type Filter = 'all' | 'open' | 'complete'
 
-// "Fully verified" means the machine verified every field: a field a person reviewed does not count.
-export function matchesFilter(counts: Counts, summary: DocumentSummary, filter: Filter): boolean {
-  if (filter === 'review') return counts.needsReview > 0
-  if (filter === 'verified') return summary.needs_review === 0 && summary.verified + summary.recovered > 0
+// "Complete" means every field has a value; "open" means at least one field could not be recovered.
+export function matchesFilter(summary: DocumentSummary, filter: Filter): boolean {
+  if (filter === 'open') return summary.not_recoverable > 0
+  if (filter === 'complete') return summary.processing === 'done' && summary.not_recoverable === 0 && summary.verified + summary.healed + summary.filled > 0
   return true
 }
 
 export const newestFirst = (a: DocumentSummary, b: DocumentSummary) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0)
 
-export function filterDocuments(
-  summaries: DocumentSummary[],
-  countsOf: (s: DocumentSummary) => Counts,
-  query: string,
-  filter: Filter,
-  newestFirstOrder: boolean,
-): DocumentSummary[] {
+export function filterDocuments(summaries: DocumentSummary[], query: string, filter: Filter, newestFirstOrder: boolean): DocumentSummary[] {
   const needle = query.trim().toLowerCase()
-  const shown = summaries.filter((s) => s.filename.toLowerCase().includes(needle) && matchesFilter(countsOf(s), s, filter))
+  const shown = summaries.filter((s) => s.filename.toLowerCase().includes(needle) && matchesFilter(s, filter))
   shown.sort(newestFirst)
   return newestFirstOrder ? shown : shown.reverse()
 }

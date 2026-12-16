@@ -3,7 +3,6 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../api'
 import type { DocumentSummary } from '../apitypes'
-import { summaryCounts } from '../lib/fields'
 import { WorkspaceProvider } from '../workspace'
 import { filterDocuments } from '../lib/library'
 import { LibraryPage } from './LibraryPage'
@@ -13,8 +12,8 @@ vi.mock('../api', async (importOriginal) => ({
   listDocuments: vi.fn(), getStats: vi.fn(), getDocument: vi.fn(), deleteDocument: vi.fn(),
 }))
 
-const mk = (id: string, filename: string, created_at: string, needs_review: number, verified = 5): DocumentSummary =>
-  ({ id, filename, created_at, verified, recovered: 0, needs_review })
+const mk = (id: string, filename: string, created_at: string, not_recoverable: number, verified = 5): DocumentSummary =>
+  ({ id, filename, created_at, verified, healed: 0, filled: 0, not_recoverable, processing: 'done' })
 const LIST = [
   mk('a', 'acme-invoice.png', '2026-12-10T10:00:00Z', 0),
   mk('b', 'blurred-total.png', '2026-12-12T10:00:00Z', 2),
@@ -22,23 +21,22 @@ const LIST = [
 ]
 
 describe('filterDocuments', () => {
-  const countsOf = (s: DocumentSummary) => summaryCounts(s)
   it('searches by filename without regard to case', () => {
-    expect(filterDocuments(LIST, countsOf, 'ZETA', 'all', true).map((s) => s.id)).toEqual(['c'])
+    expect(filterDocuments(LIST, 'ZETA', 'all', true).map((s) => s.id)).toEqual(['c'])
   })
-  it('filters to documents with fields to review', () => {
-    expect(filterDocuments(LIST, countsOf, '', 'review', true).map((s) => s.id)).toEqual(['b'])
+  it('filters to documents with fields that could not be recovered', () => {
+    expect(filterDocuments(LIST, '', 'open', true).map((s) => s.id)).toEqual(['b'])
   })
-  it('filters to fully verified documents', () => {
-    expect(filterDocuments(LIST, countsOf, '', 'verified', true).map((s) => s.id)).toEqual(['c', 'a'])
+  it('filters to complete documents', () => {
+    expect(filterDocuments(LIST, '', 'complete', true).map((s) => s.id)).toEqual(['c', 'a'])
   })
   it('sorts by date either way', () => {
-    expect(filterDocuments(LIST, countsOf, '', 'all', true).map((s) => s.id)).toEqual(['b', 'c', 'a'])
-    expect(filterDocuments(LIST, countsOf, '', 'all', false).map((s) => s.id)).toEqual(['a', 'c', 'b'])
+    expect(filterDocuments(LIST, '', 'all', true).map((s) => s.id)).toEqual(['b', 'c', 'a'])
+    expect(filterDocuments(LIST, '', 'all', false).map((s) => s.id)).toEqual(['a', 'c', 'b'])
   })
-  it('treats a document whose open fields are all reviewed as not waiting', () => {
-    const reviewed = (s: DocumentSummary) => ({ ...summaryCounts(s), needsReview: 0, reviewed: 2 })
-    expect(filterDocuments(LIST, reviewed, '', 'review', true)).toEqual([])
+  it('does not call a document that is still being healed complete', () => {
+    const queued = [{ ...mk('q', 'q.png', '2026-12-13T10:00:00Z', 0), processing: 'queued' as const }]
+    expect(filterDocuments(queued, '', 'complete', true)).toEqual([])
   })
 })
 
@@ -46,7 +44,7 @@ describe('LibraryPage', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     vi.mocked(api.listDocuments).mockResolvedValue(LIST)
-    vi.mocked(api.getStats).mockResolvedValue({ documents: 3, verified: 15, recovered: 0, needs_review: 2 })
+    vi.mocked(api.getStats).mockResolvedValue({ documents: 3, verified: 15, healed: 0, filled: 0, not_recoverable: 2 })
     vi.mocked(api.getDocument).mockResolvedValue({ id: 'b', filename: 'blurred-total.png', fields: [], rule_results: [] })
   })
 
@@ -60,9 +58,9 @@ describe('LibraryPage', () => {
     await userEvent.type(screen.getByLabelText('Search by filename'), 'acme')
     expect(names()).toEqual(['acme-invoice.png'])
     await userEvent.clear(screen.getByLabelText('Search by filename'))
-    await userEvent.click(screen.getByRole('button', { name: 'Fully verified' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Complete' }))
     expect(names()).toEqual(['Zeta.pdf', 'acme-invoice.png'])
-    expect(screen.getByRole('button', { name: 'Fully verified' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Complete' })).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('says so when nothing matches', async () => {
@@ -78,7 +76,7 @@ describe('LibraryPage', () => {
 
   it('invites an empty library to upload', async () => {
     vi.mocked(api.listDocuments).mockResolvedValue([])
-    vi.mocked(api.getStats).mockResolvedValue({ documents: 0, verified: 0, recovered: 0, needs_review: 0 })
+    vi.mocked(api.getStats).mockResolvedValue({ documents: 0, verified: 0, healed: 0, filled: 0, not_recoverable: 0 })
     show()
     expect(await screen.findByText('Your library is empty')).toBeInTheDocument()
   })

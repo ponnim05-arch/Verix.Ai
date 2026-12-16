@@ -8,7 +8,6 @@ describe('parseHash', () => {
     ['#/', { name: 'overview' }],
     ['#/upload', { name: 'upload' }],
     ['#/library', { name: 'library' }],
-    ['#/review', { name: 'review' }],
     ['#/logs', { name: 'logs' }],
     ['#/reports', { name: 'reports' }],
     ['#/settings', { name: 'settings' }],
@@ -30,7 +29,7 @@ it('builds a link for every route and round-trips it', () => {
 })
 
 it('names every page for the document title', () => {
-  expect(routeTitle({ name: 'review' })).toBe('Review queue')
+  expect(routeTitle({ name: 'logs' })).toBe('Recovery logs')
   expect(routeTitle({ name: 'doc', id: 'x' })).toBe('Document')
 })
 

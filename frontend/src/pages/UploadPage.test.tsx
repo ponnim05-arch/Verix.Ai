@@ -89,7 +89,7 @@ describe('UploadPage', () => {
 
   it('says which vision provider is selected and what no key means', async () => {
     render(<UploadPage onUploaded={() => {}} />)
-    expect(await screen.findByText(/Vision provider: the server's setting/)).toHaveTextContent(/go to review/)
+    expect(await screen.findByText(/Vision provider: the server's setting/)).toHaveTextContent(/marked not recoverable/)
     saveSettings({ provider: 'nvidia', apiKey: 'k', model: '' })
     render(<UploadPage onUploaded={() => {}} />)
     expect(await screen.findByText(/Vision provider: NVIDIA, with your key/)).toBeInTheDocument()

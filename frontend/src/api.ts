@@ -1,5 +1,5 @@
-import type { DocumentSummary, ExportFormat, RecoverResponse, ReviewInput, Sample, Stats } from './apitypes'
-import { loadSettings, visionHeaders, type VisionSettings } from './settings'
+import type { DocumentSummary, ExportFormat, Sample, Stats } from './apitypes'
+import { loadSettings, visionHeaders } from './settings'
 import type { DocumentResult } from './types'
 
 export class ApiError extends Error {
@@ -73,29 +73,6 @@ export const listSamples = (): Promise<Sample[]> => json('/api/samples')
 
 export const runSample = (name: string): Promise<DocumentResult> =>
   json(`/api/samples/${encodeURIComponent(name)}`, { method: 'POST', headers: visionHeaders(loadSettings()) })
-
-// Retry the fields that still need review (all of them when none are named). The user's own vision settings travel as
-// headers for this request only, exactly as on upload; the server never stores them.
-export const recoverDocument = (
-  id: string,
-  fields?: string[],
-  settings: VisionSettings = loadSettings(),
-): Promise<RecoverResponse> =>
-  json(`/api/documents/${id}/recover`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...visionHeaders(settings) },
-    body: JSON.stringify(fields && fields.length > 0 ? { fields } : {}),
-  })
-
-export const reviewField = (id: string, field: string, body: ReviewInput): Promise<DocumentResult> =>
-  json(`/api/documents/${id}/fields/${encodeURIComponent(field)}/review`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  })
-
-export const removeReview = (id: string, field: string): Promise<DocumentResult> =>
-  json(`/api/documents/${id}/fields/${encodeURIComponent(field)}/review`, { method: 'DELETE' })
 
 export async function deleteDocument(id: string): Promise<void> {
   await send(`/api/documents/${id}`, { method: 'DELETE' })

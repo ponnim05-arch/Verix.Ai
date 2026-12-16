@@ -1,4 +1,4 @@
-import { METHOD_LABELS } from '../lib/fields'
+import { methodLabel } from '../lib/fields'
 import type { FieldRecord } from '../types'
 
 const confidenceText = (confidence: number | null) =>
@@ -15,7 +15,7 @@ export function RecoveryTrail({ field }: { field: FieldRecord }) {
       </li>
       {history.map((a) => (
         <li key={a.attempt}>
-          <span className="trail-label">{`Attempt ${a.attempt}, ${METHOD_LABELS[a.method]}`}</span>
+          <span className="trail-label">{`Attempt ${a.attempt}, ${methodLabel(a.method)}`}</span>
           <span className="mono trail-value">{a.result ?? 'No reading'}</span>
           <span className="trail-meta">{confidenceText(a.confidence)}</span>
         </li>

@@ -1,49 +1,33 @@
 import { describe, expect, it } from 'vitest'
 import type { DocumentResult, FieldRecord } from '../types'
 import {
-  countFields, documentOutcome, documentSummary, fieldState, isReviewed, methodLabel, needsPerson, ribbonText,
-  stateLabel, stateTone, summaryCounts, timelineClass,
+  countFields, documentOutcome, documentSummary, methodLabel, ribbonText, statusLabel, statusTone, summaryCounts, timelineClass,
 } from './fields'
 
 const f = (over: Partial<FieldRecord>): FieldRecord => ({
   field: 'total',
   original_value: null,
   final_value: null,
-  status: 'needs_review',
+  status: 'not_recoverable',
   ...over,
 })
-const review = { at: 't', decision: 'confirmed' as const, value: '1' }
-const ZERO = { verified: 0, recovered: 0, pending: 0, needsReview: 0, reviewed: 0, rejected: 0, notProcessed: 0 }
-const suggestion = { value: '27AAPFU0939F1ZV', method: 'format_correction' as const, validation: 'passed' as const, basis: 'O to 0', at: 't' }
+const ZERO = { verified: 0, healed: 0, filled: 0, notRecoverable: 0 }
 
-describe('field helpers', () => {
-  it('treats a reviewed needs_review field as reviewed, never as verified', () => {
-    expect(isReviewed(f({ review }))).toBe(true)
-    expect(isReviewed(f({}))).toBe(false)
-    expect(isReviewed(f({ status: 'verified', final_value: '1' }))).toBe(false)
-  })
-
-  it('needs a person only when unverified and not reviewed', () => {
-    expect(needsPerson(f({}))).toBe(true)
-    expect(needsPerson(f({ review }))).toBe(false)
-    expect(needsPerson(f({ status: 'verified' }))).toBe(false)
-  })
-
-  it('counts a document with reviewed fields kept apart from unreviewed ones', () => {
+describe('counts', () => {
+  it('counts derived and history-filled fields together as filled', () => {
     const fields = [
       f({ field: 'a', status: 'verified' }),
-      f({ field: 'b', status: 'recovered_verified' }),
-      f({ field: 'c' }),
-      f({ field: 'd', review }),
+      f({ field: 'b', status: 'healed' }),
+      f({ field: 'c', status: 'derived' }),
+      f({ field: 'd', status: 'from_history' }),
+      f({ field: 'e' }),
     ]
-    expect(countFields(fields)).toEqual({ ...ZERO, verified: 1, recovered: 1, needsReview: 1, reviewed: 1 })
+    expect(countFields(fields)).toEqual({ verified: 1, healed: 1, filled: 2, notRecoverable: 1 })
   })
 
-  it('uses the document when it is known and the stored counts otherwise', () => {
-    const summary = { id: 'a', filename: 'x', created_at: 't', verified: 3, recovered: 1, needs_review: 2 }
-    expect(summaryCounts(summary)).toEqual({ ...ZERO, verified: 3, recovered: 1, needsReview: 2 })
-    const doc = { id: 'a', filename: 'x', rule_results: [], fields: [f({}), f({ field: 'd', review })] } as DocumentResult
-    expect(summaryCounts(summary, doc)).toEqual({ ...ZERO, needsReview: 1, reviewed: 1 })
+  it('reads a stored summary row', () => {
+    const summary = { verified: 3, healed: 1, filled: 2, not_recoverable: 1 }
+    expect(summaryCounts(summary)).toEqual({ verified: 3, healed: 1, filled: 2, notRecoverable: 1 })
   })
 })
 
@@ -51,87 +35,65 @@ describe('timelineClass', () => {
   it('colours a rule event by its outcome, never green for a failure', () => {
     expect(timelineClass({ kind: 'rule', message: 'Totals check passed: ok' })).toBe('tl-rule tl-rule-passed')
     expect(timelineClass({ kind: 'rule', message: 'Totals check failed: expected 1 but read 2' })).toBe('tl-rule tl-rule-failed')
-    expect(timelineClass({ kind: 'rule', message: 'Verification finished: 0 verified, 0 recovered, 7 needs review' })).toBe('tl-rule')
+    expect(timelineClass({ kind: 'rule', message: 'Verification finished: 0 verified, 0 auto-healed, 0 filled, 7 not recoverable' })).toBe('tl-rule')
   })
   it('leaves other kinds alone', () => {
     expect(timelineClass({ kind: 'upload', message: 'x failed: y' })).toBe('tl-upload')
   })
 })
 
-describe('state labels', () => {
-  const cases: [Partial<FieldRecord>, string, string][] = [
-    [{ status: 'verified', state: 'verified' }, 'Verified', 'verified'],
-    [{ status: 'recovered_verified', state: 'recovered' }, 'Recovered — verified by rule', 'recovered'],
-    [{ state: 'pending_verification', suggestion }, 'Recovered — Pending Verification', 'pending'],
-    [{ state: 'needs_review' }, 'Needs Human Review', 'review'],
-    [{ state: 'human_reviewed', review }, 'Reviewed by you', 'reviewed'],
-    [{ state: 'rejected', review: { ...review, decision: 'rejected' as const } }, 'Rejected', 'rejected'],
-    [{ state: 'not_processed' }, 'Not Processed', 'neutral'],
+describe('status labels', () => {
+  const cases: [FieldRecord['status'], string, string][] = [
+    ['verified', 'Verified', 'verified'],
+    ['healed', 'Auto-healed', 'healed'],
+    ['derived', 'Derived (calculated)', 'filled'],
+    ['from_history', 'Filled from history', 'filled'],
+    ['not_recoverable', 'Not recoverable', 'failed'],
   ]
-  it.each(cases)('maps %o to %s', (over, label, tone) => {
-    expect(stateLabel(f(over))).toBe(label)
-    expect(stateTone(f(over))).toBe(tone)
+  it.each(cases)('maps %s to %s', (status, label, tone) => {
+    expect(statusLabel(f({ status }))).toBe(label)
+    expect(statusTone(f({ status }))).toBe(tone)
   })
 
-  it('derives the state from status, review and suggestion when the server sent none', () => {
-    expect(fieldState(f({ status: 'verified' }))).toBe('verified')
-    expect(fieldState(f({ status: 'recovered_verified' }))).toBe('recovered')
-    expect(fieldState(f({ review }))).toBe('human_reviewed')
-    expect(fieldState(f({ review: { ...review, decision: 'rejected' } }))).toBe('rejected')
-    expect(fieldState(f({ suggestion }))).toBe('pending_verification')
-    expect(fieldState(f({}))).toBe('needs_review')
-  })
-
-  it('never turns a field green unless the server status says it is verified', () => {
-    expect(fieldState(f({ status: 'needs_review', state: 'verified' }))).toBe('needs_review')
-    expect(fieldState(f({ status: 'needs_review', state: 'recovered', review }))).toBe('human_reviewed')
-    expect(stateTone(f({ status: 'needs_review', state: 'recovered' }))).toBe('review')
-    expect(fieldState(f({ status: 'verified', state: 'needs_review' }))).toBe('verified')
+  it('never gives a filled or unrecovered field the verified tone', () => {
+    for (const status of ['derived', 'from_history', 'not_recoverable'] as const) {
+      expect(statusTone(f({ status }))).not.toBe('verified')
+    }
   })
 })
 
-describe('counts with the new states', () => {
-  it('counts pending, rejected and not processed apart, and keeps the old keys', () => {
-    const fields = [
-      f({ field: 'a', status: 'verified', state: 'verified' }),
-      f({ field: 'b', state: 'pending_verification', suggestion }),
-      f({ field: 'c', state: 'rejected', review: { ...review, decision: 'rejected' } }),
-      f({ field: 'd', state: 'not_processed' }),
-      f({ field: 'e', state: 'needs_review' }),
-    ]
-    expect(countFields(fields)).toEqual({ ...ZERO, verified: 1, pending: 1, rejected: 1, notProcessed: 1, needsReview: 1 })
+describe('ribbon text', () => {
+  it('names every count', () => {
+    expect(ribbonText({ verified: 1, healed: 2, filled: 3, notRecoverable: 4 })).toBe('1 verified, 2 auto-healed, 3 filled, 4 not recoverable')
   })
-
-  it('words the extra counts only when they are not zero', () => {
-    expect(ribbonText({ ...ZERO, verified: 1, needsReview: 1 })).toBe('1 verified, 0 recovered, 1 needs review')
-    expect(ribbonText({ ...ZERO, verified: 1, pending: 2, rejected: 1, notProcessed: 3 })).toBe(
-      '1 verified, 0 recovered, 2 pending verification, 0 need review, 1 rejected, 3 not processed',
-    )
-    expect(ribbonText({ ...ZERO, pending: 1 })).toBe('0 verified, 0 recovered, 1 pending verification, 0 need review')
+  it('says so when there are no fields', () => {
+    expect(ribbonText(ZERO)).toBe('No fields read')
+    expect(ribbonText({})).toBe('No fields read')
   })
 })
 
 describe('document summary and outcome', () => {
   const base = { id: 'a', filename: 'x', rule_results: [] }
   it('uses the server summary and outcome when present', () => {
-    const summary = { fields: 7, verified: 5, recovered: 1, pending_verification: 0, needs_review: 1, human_reviewed: 0, rejected: 0, not_processed: 0, validations_failed: 2, recovery_attempts: 3 }
-    const doc = { ...base, fields: [], summary, outcome: 'needs_review' } as DocumentResult
+    const summary = { fields: 7, verified: 4, healed: 1, derived: 1, from_history: 0, not_recoverable: 1, validations_failed: 2, attempts: 3 }
+    const doc = { ...base, fields: [], summary, outcome: 'partial' } as DocumentResult
     expect(documentSummary(doc)).toEqual(summary)
-    expect(documentOutcome(doc)).toEqual({ outcome: 'needs_review', label: 'Needs Human Review', tone: 'review' })
+    expect(documentOutcome(doc)).toEqual({ outcome: 'partial', label: 'Partial', tone: 'filled' })
   })
-  it('derives both from the fields for an older document', () => {
-    const doc = { ...base, fields: [f({ status: 'verified' }), f({ field: 'b', status: 'recovered_verified' })] } as DocumentResult
-    expect(documentSummary(doc)).toMatchObject({ fields: 2, verified: 1, recovered: 1, needs_review: 0, validations_failed: 0, recovery_attempts: 0 })
-    expect(documentOutcome(doc).outcome).toBe('recovered')
-    expect(documentOutcome({ ...doc, fields: [f({ status: 'verified' })] } as DocumentResult).outcome).toBe('verified')
-    expect(documentOutcome({ ...doc, fields: [f({})] } as DocumentResult).outcome).toBe('needs_review')
+  it('derives both from the fields when the server sent none', () => {
+    const doc = { ...base, fields: [f({ status: 'verified' }), f({ field: 'b', status: 'healed' })] } as DocumentResult
+    expect(documentSummary(doc)).toMatchObject({ fields: 2, verified: 1, healed: 1, derived: 0, from_history: 0, not_recoverable: 0, validations_failed: 0, attempts: 0 })
+    expect(documentOutcome(doc).outcome).toBe('complete')
+    expect(documentOutcome({ ...doc, fields: [f({})] } as DocumentResult).outcome).toBe('partial')
+    expect(documentOutcome({ ...doc, processing: 'running' } as DocumentResult).outcome).toBe('processing')
+    expect(documentOutcome({ ...doc, processing: 'failed' } as DocumentResult).outcome).toBe('failed')
   })
 })
 
 describe('method labels', () => {
-  it('names every method, including the new recovery methods, and falls back to the raw key', () => {
-    expect(methodLabel('format_correction')).toBe('Format correction')
-    expect(methodLabel('arithmetic')).toBe('Arithmetic check')
+  it('names every method and falls back to the raw key', () => {
+    expect(methodLabel('text_layer')).toBe('Text layer read')
+    expect(methodLabel('derive')).toBe('Calculated')
     expect(methodLabel('preprocess_contrast')).toBe('Contrast boost')
     expect(methodLabel('something_new')).toBe('something_new')
   })

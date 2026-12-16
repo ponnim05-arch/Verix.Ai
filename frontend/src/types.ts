@@ -10,6 +10,7 @@ export type Field = string | null;
 export type Kind = "upload" | "ocr" | "rule" | "recovery" | "vision" | "review" | "export";
 export type Message = string;
 export type Events = Event[];
+export type ChecksPassed = string[];
 export type Estimated = boolean;
 export type Level = "high" | "medium" | "low";
 export type Method = string;
@@ -18,57 +19,49 @@ export type Name = string;
 export type Note = string;
 export type Value = number | null;
 export type Signals = Signal[];
+export type Bbox = [number, number, number, number] | null;
+export type Formula = string | null;
+export type Inputs = {
+  [k: string]: string;
+} | null;
+export type Kind1 = "document" | "formula" | "history";
+export type Note1 = string | null;
+export type Page = number | null;
+export type SourceDocuments = string[] | null;
 export type Field1 = string;
 export type FinalValue = string | null;
+export type Method1 = string | null;
 export type OriginalValue = string | null;
+export type Reason = string | null;
 export type Attempt1 = number;
 export type Confidence1 = number | null;
-export type Method1 =
+export type Method2 =
   | "ocr"
   | "enhance_reocr"
   | "alt_ocr"
   | "vision_model"
   | "preprocess_contrast"
   | "preprocess_deskew"
-  | "preprocess_binarize";
+  | "preprocess_binarize"
+  | "text_layer"
+  | "constrained"
+  | "derive"
+  | "history";
 export type Result = string | null;
 export type RecoveryHistory = Attempt[];
-export type At1 = string;
-export type Decision = "confirmed" | "corrected" | "accepted_suggestion" | "rejected";
-export type Note1 = string | null;
-export type PreviousValue = string | null;
-export type Validation = "passed" | "failed" | "not_checked";
-export type Value1 = string;
-export type ReviewedBy = string | null;
 /**
  * @minItems 4
  * @maxItems 4
  */
-export type Bbox = [number, number, number, number];
-export type Page = number;
-export type State =
-  | (
-      | "verified"
-      | "recovered"
-      | "pending_verification"
-      | "needs_review"
-      | "human_reviewed"
-      | "rejected"
-      | "not_processed"
-    )
-  | null;
-export type FieldStatus = "verified" | "recovered_verified" | "needs_review";
-export type At2 = string;
-export type Basis = string;
-export type Method2 = "format_correction" | "arithmetic" | "reread";
-export type Validation1 = "passed" | "failed" | "not_checked";
-export type Value2 = string;
-export type Verification = string | null;
+export type Bbox1 = [number, number, number, number];
+export type Page1 = number;
+export type FieldStatus = "verified" | "healed" | "derived" | "from_history" | "not_recoverable";
 export type Fields = FieldRecord[];
 export type Filename = string;
 export type Id = string;
-export type Outcome = ("verified" | "recovered" | "needs_review" | "not_processed") | null;
-export type At3 = string;
+export type Outcome = ("processing" | "complete" | "partial" | "failed") | null;
+export type Processing = "queued" | "running" | "done" | "failed";
+export type At1 = string;
 export type Attempt2 = number;
 export type ConfidenceAfter = number | null;
 export type ConfidenceBefore = number | null;
@@ -79,18 +72,19 @@ export type ErrorCategory =
 export type Field2 = string;
 export type Id1 = string;
 export type Method3 =
-  | (
-      | "ocr"
-      | "enhance_reocr"
-      | "alt_ocr"
-      | "vision_model"
-      | "preprocess_contrast"
-      | "preprocess_deskew"
-      | "preprocess_binarize"
-    )
-  | ("format_correction" | "arithmetic");
+  | "ocr"
+  | "enhance_reocr"
+  | "alt_ocr"
+  | "vision_model"
+  | "preprocess_contrast"
+  | "preprocess_deskew"
+  | "preprocess_binarize"
+  | "text_layer"
+  | "constrained"
+  | "derive"
+  | "history";
 export type OriginalValue1 = string | null;
-export type Outcome1 = "recovered" | "unsuccessful" | "awaiting_verification" | "human_review_required";
+export type Outcome1 = "recovered" | "unsuccessful" | "skipped";
 export type RecoveredValue = string | null;
 export type Run = number;
 export type ValidationResult = "passed" | "failed" | "not_checked";
@@ -101,14 +95,12 @@ export type Fields1 = string[];
 export type Name1 = string;
 export type Passed = boolean;
 export type RuleResults = RuleResult[];
+export type Attempts = number;
+export type Derived = number;
 export type Fields2 = number;
-export type HumanReviewed = number;
-export type NeedsReview = number;
-export type NotProcessed = number;
-export type PendingVerification = number;
-export type Recovered = number;
-export type RecoveryAttempts = number;
-export type Rejected = number;
+export type FromHistory = number;
+export type Healed = number;
+export type NotRecoverable = number;
 export type ValidationsFailed = number;
 export type Verified = number;
 export type ValidatedOn = string | null;
@@ -117,12 +109,12 @@ export type Expected = string;
 export type FailingFields = string[];
 export type Fields3 = string[];
 export type Label = string;
-export type Reason = string;
+export type Reason1 = string;
 export type Rule = string;
 export type Severity = "error" | "warning" | "info";
 export type Status = "passed" | "failed" | "not_applicable";
-export type Suggestion1 = string;
-export type Validations = Validation2[];
+export type Suggestion = string;
+export type Validations = Validation[];
 export type Warnings = string[];
 
 export interface DocumentResult {
@@ -131,6 +123,7 @@ export interface DocumentResult {
   filename: Filename;
   id: Id;
   outcome?: Outcome;
+  processing?: Processing;
   recovery_events?: RecoveryEvents;
   recovery_runs?: RecoveryRuns;
   rule_results: RuleResults;
@@ -149,18 +142,17 @@ export interface Event {
   message: Message;
 }
 export interface FieldRecord {
+  checks_passed?: ChecksPassed;
   confidence?: Confidence | null;
+  evidence?: Evidence | null;
   field: Field1;
   final_value: FinalValue;
+  method?: Method1;
   original_value: OriginalValue;
+  reason?: Reason;
   recovery_history?: RecoveryHistory;
-  review?: Review | null;
-  reviewed_by?: ReviewedBy;
   source?: Source | null;
-  state?: State;
   status: FieldStatus;
-  suggestion?: Suggestion | null;
-  verification?: Verification;
 }
 /**
  * An estimate built from real signals. `estimated` is always true: it is never a measured probability.
@@ -180,44 +172,33 @@ export interface Signal {
   note: Note;
   value: Value;
 }
+/**
+ * What a filled value rests on: a region of the document, a formula over inputs, or earlier documents.
+ */
+export interface Evidence {
+  bbox?: Bbox;
+  formula?: Formula;
+  inputs?: Inputs;
+  kind: Kind1;
+  note?: Note1;
+  page?: Page;
+  source_documents?: SourceDocuments;
+}
 export interface Attempt {
   attempt: Attempt1;
   confidence: Confidence1;
-  method: Method1;
+  method: Method2;
   result: Result;
 }
-/**
- * A person's decision on a field the machine could not verify.
- *
- * It never changes the field's status or final_value: the field stays needs_review.
- */
-export interface Review {
-  at: At1;
-  decision: Decision;
-  note?: Note1;
-  previous_value?: PreviousValue;
-  validation?: Validation;
-  value: Value1;
-}
 export interface Source {
-  bbox: Bbox;
-  page: Page;
-}
-/**
- * A candidate value. It is never a final value: only a person can accept it, and only a rule can verify it.
- */
-export interface Suggestion {
-  at: At2;
-  basis: Basis;
-  method: Method2;
-  validation: Validation1;
-  value: Value2;
+  bbox: Bbox1;
+  page: Page1;
 }
 /**
  * One recovery step on one field (filled by the recovery engine; run 0 is the initial pipeline).
  */
 export interface RecoveryEvent {
-  at: At3;
+  at: At1;
   attempt: Attempt2;
   confidence_after: ConfidenceAfter;
   confidence_before: ConfidenceBefore;
@@ -240,32 +221,30 @@ export interface RuleResult {
   passed: Passed;
 }
 export interface Summary {
+  attempts: Attempts;
+  derived: Derived;
   fields: Fields2;
-  human_reviewed: HumanReviewed;
-  needs_review: NeedsReview;
-  not_processed: NotProcessed;
-  pending_verification: PendingVerification;
-  recovered: Recovered;
-  recovery_attempts: RecoveryAttempts;
-  rejected: Rejected;
+  from_history: FromHistory;
+  healed: Healed;
+  not_recoverable: NotRecoverable;
   validations_failed: ValidationsFailed;
   verified: Verified;
 }
 /**
  * One rule, explained: what was read, what the rule expects, why it passed or failed, what to do.
  */
-export interface Validation2 {
+export interface Validation {
   actual: Actual;
   attempted?: Attempted;
   expected: Expected;
   failing_fields?: FailingFields;
   fields: Fields3;
   label: Label;
-  reason: Reason;
+  reason: Reason1;
   rule: Rule;
   severity: Severity;
   status: Status;
-  suggestion: Suggestion1;
+  suggestion: Suggestion;
 }
 export interface Actual {
   [k: string]: string | null;

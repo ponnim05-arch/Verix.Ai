@@ -3,16 +3,14 @@ import type { ReactNode } from 'react'
 import { routeHref, routeTitle } from '../router'
 import type { Route } from '../router'
 import { useTheme } from '../theme'
-import { useWorkspace } from '../workspace-context'
 import {
-  CloseIcon, LibraryIcon, LockIcon, LogsIcon, MenuIcon, MoonIcon, OverviewIcon, ReportsIcon, ReviewIcon, SettingsIcon, SunIcon, UploadIcon,
+  CloseIcon, LibraryIcon, LockIcon, LogsIcon, MenuIcon, MoonIcon, OverviewIcon, ReportsIcon, SettingsIcon, SunIcon, UploadIcon,
 } from './Icons'
 
 const NAV: { route: Route; label: string; icon: ReactNode }[] = [
   { route: { name: 'overview' }, label: 'Overview', icon: <OverviewIcon /> },
   { route: { name: 'upload' }, label: 'Upload', icon: <UploadIcon /> },
   { route: { name: 'library' }, label: 'Library', icon: <LibraryIcon /> },
-  { route: { name: 'review' }, label: 'Review queue', icon: <ReviewIcon /> },
   { route: { name: 'logs' }, label: 'Recovery logs', icon: <LogsIcon /> },
   { route: { name: 'reports' }, label: 'Reports', icon: <ReportsIcon /> },
   { route: { name: 'settings' }, label: 'Settings', icon: <SettingsIcon /> },
@@ -31,7 +29,6 @@ export function Wordmark() {
 }
 
 export function Shell({ route, children }: { route: Route; children: ReactNode }) {
-  const { pending, capped } = useWorkspace()
   const [theme, toggleTheme] = useTheme()
   const [open, setOpen] = useState(false)
   const main = useRef<HTMLElement>(null)
@@ -91,13 +88,9 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
                     className="nav-link"
                     onClick={() => setOpen(false)}
                     aria-current={current ? 'page' : undefined}
-                    aria-label={item.route.name === 'review' && pending > 0 ? `${item.label}, ${pending}${capped ? ' or more' : ''} fields to review` : undefined}
                   >
                     {item.icon}
                     <span>{item.label}</span>
-                    {item.route.name === 'review' && pending > 0 && (
-                      <span className="nav-badge" aria-hidden="true">{pending}{capped ? '+' : ''}</span>
-                    )}
                   </a>
                 </li>
               )

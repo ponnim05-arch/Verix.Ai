@@ -87,8 +87,8 @@
 .figure dt { color: var(--muted); font-size: var(--t-13); }
 .figure dd { margin: 4px 0 0; font-size: var(--t-40); font-weight: 500; line-height: 1.1; color: var(--heading); }
 .figure-verified dd { color: var(--verified-text); }
-.figure-recovered dd { color: var(--recovered-text); }
-.figure-review dd { color: var(--review-text); }
+.figure-recovered dd, .figure-healed dd { color: var(--recovered-text); }
+.figure-review dd, .figure-filled dd { color: var(--review-text); }
 .page > .panel + .panel { margin-top: 24px; }
 .figures-note { margin: -12px 0 24px; }
 .bar-list { display: grid; }

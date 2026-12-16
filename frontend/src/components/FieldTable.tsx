@@ -1,37 +1,21 @@
 import { useId, useState } from 'react'
-import type { ReviewInput } from '../apitypes'
 import { fieldConfidence, isLowConfidence } from '../lib/confidence'
-import { fieldLabel, fieldState, isReviewed, plural, sortValidations, STATE_LABELS } from '../lib/fields'
-import { canRetryField } from '../lib/recovery'
-import type { StateName } from '../lib/fields'
-import type { Event, FieldRecord, RecoveryEvent, RuleResult, Validation2 } from '../types'
+import { fieldLabel, plural, sortValidations, STATUS_LABELS } from '../lib/fields'
+import type { StatusName } from '../lib/fields'
+import type { FieldRecord, RecoveryEvent, RuleResult, Validation } from '../types'
 import { ConfidenceChip, ConfidenceSignals } from './ConfidenceChip'
-import { RecoveryTimeline, SuggestionNote } from './RecoveryTimeline'
-import { Spinner } from './RecoveryPanel'
+import { RecoveryTimeline } from './RecoveryTimeline'
 import { RecoveryTrail } from './RecoveryTrail'
-import { ReviewedNote, ReviewForm, ReviewHistory } from './ReviewForm'
 import { StatusChip } from './StatusChip'
 import { ValidationDetails } from './ValidationDetails'
 
 interface Props {
   fields: FieldRecord[]
   rules?: RuleResult[]
-  validations?: Validation2[]
+  validations?: Validation[]
   events?: RecoveryEvent[]
-  reviewEvents?: Event[] // the document's audit timeline; only the review entries of a field are shown
   selected?: string | null
   onSelect?: (field: string) => void
-  onReview?: (field: string, input: ReviewInput) => Promise<void>
-  onRemoveReview?: (field: string) => Promise<void>
-  retry?: RetryControl
-}
-
-// What the Why panel needs to retry one field: the shared recovery state of the page.
-export interface RetryControl {
-  run: (field: string) => void
-  running: boolean
-  target: string | null
-  note: { field: string; kind: string; message: string } | null
 }
 
 export function FieldValue({ field }: { field: FieldRecord }) {
@@ -56,9 +40,9 @@ export function FieldValue({ field }: { field: FieldRecord }) {
   )
 }
 
-type RowProps = Omit<Props, 'fields' | 'selected' | 'events' | 'reviewEvents'> & { field: FieldRecord; allFields: FieldRecord[]; events: RecoveryEvent[]; reviewHistory: Event[]; selected: boolean }
+type RowProps = Omit<Props, 'fields' | 'selected' | 'events'> & { field: FieldRecord; allFields: FieldRecord[]; events: RecoveryEvent[]; selected: boolean }
 
-function Row({ field, allFields, rules, validations, events, reviewHistory, selected, onSelect, onReview, onRemoveReview, retry }: RowProps) {
+function Row({ field, allFields, rules, validations, events, selected, onSelect }: RowProps) {
   const [open, setOpen] = useState(false)
   const panel = useId()
   const related = (rules ?? []).filter((r) => r.fields.includes(field.field))
@@ -74,11 +58,6 @@ function Row({ field, allFields, rules, validations, events, reviewHistory, sele
         </button>
         <div className="field-value">
           <FieldValue field={field} />
-          {field.suggestion && (
-            <span className="value-sub suggestion-inline">
-              Machine suggestion (not verified): <code className="mono">{field.suggestion.value}</code>
-            </span>
-          )}
         </div>
         <div className="field-chips">
           <StatusChip field={field} />
@@ -94,16 +73,11 @@ function Row({ field, allFields, rules, validations, events, reviewHistory, sele
           Why
         </button>
       </div>
-      {field.status === 'needs_review' && (isReviewed(field) ? (
-        <ReviewedNote field={field} onRemove={onRemoveReview ? () => onRemoveReview(field.field) : undefined} />
-      ) : onReview ? (
-        <ReviewForm field={field} onSave={(input) => onReview(field.field, input)} />
-      ) : null)}
-      <ReviewHistory events={reviewHistory} />
       {open && (
         <div className="why" id={panel}>
-          {field.verification && <p className="why-note">Verification: {field.verification}</p>}
-          {field.suggestion && <SuggestionNote suggestion={field.suggestion} />}
+          {(field.checks_passed ?? []).length > 0 && <p className="why-note">Verification: {(field.checks_passed ?? []).join('; ')}</p>}
+          {field.reason && <p className="why-note">{field.reason}</p>}
+          {field.evidence?.note && <p className="why-note">{field.evidence.note}</p>}
           {confidence && <ConfidenceSignals confidence={confidence} />}
           {checks.length > 0 ? (
             <div className="why-checks">
@@ -118,20 +92,6 @@ function Row({ field, allFields, rules, validations, events, reviewHistory, sele
                 </li>
               ))}
             </ul>
-          )}
-          {retry && canRetryField(field) && (
-            <div className="why-retry">
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={retry.running}
-                aria-busy={retry.running && retry.target === field.field ? true : undefined}
-                onClick={() => retry.run(field.field)}
-              >
-                {retry.running && retry.target === field.field ? (<><Spinner />Recovering…</>) : 'Retry recovery for this field'}
-              </button>
-              {retry.note?.field === field.field && <p className={`recovery-result recovery-${retry.note.kind}`}>{retry.note.message}</p>}
-            </div>
           )}
           {history.length > 0 ? (
             <div className="why-recovery">
@@ -150,13 +110,13 @@ function Row({ field, allFields, rules, validations, events, reviewHistory, sele
   )
 }
 
-const STATE_ORDER: StateName[] = ['verified', 'recovered', 'pending_verification', 'needs_review', 'human_reviewed', 'rejected', 'not_processed']
+const STATUS_ORDER: StatusName[] = ['verified', 'healed', 'derived', 'from_history', 'not_recoverable']
 
-export function FieldTable({ fields, selected, events = [], reviewEvents = [], ...rest }: Props) {
+export function FieldTable({ fields, selected, events = [], ...rest }: Props) {
   const [lowOnly, setLowOnly] = useState(false)
-  const [state, setState] = useState<StateName | 'all'>('all')
-  const present = STATE_ORDER.filter((s) => fields.some((f) => fieldState(f) === s))
-  const shown = fields.filter((f) => (!lowOnly || isLowConfidence(f)) && (state === 'all' || fieldState(f) === state))
+  const [state, setState] = useState<StatusName | 'all'>('all')
+  const present = STATUS_ORDER.filter((s) => fields.some((f) => f.status === s))
+  const shown = fields.filter((f) => (!lowOnly || isLowConfidence(f)) && (state === 'all' || f.status === state))
   const filtered = lowOnly || state !== 'all'
   return (
     <>
@@ -167,9 +127,9 @@ export function FieldTable({ fields, selected, events = [], reviewEvents = [], .
         {present.length > 1 && (
           <div className="field-inline field-inline-row">
             <label htmlFor="field-state-filter">Status</label>
-            <select id="field-state-filter" className="input" value={state} onChange={(e) => setState(e.target.value as StateName | 'all')}>
+            <select id="field-state-filter" className="input" value={state} onChange={(e) => setState(e.target.value as StatusName | 'all')}>
               <option value="all">All statuses</option>
-              {present.map((s) => <option key={s} value={s}>{STATE_LABELS[s]}</option>)}
+              {present.map((s) => <option key={s} value={s}>{STATUS_LABELS[s]}</option>)}
             </select>
           </div>
         )}
@@ -180,7 +140,7 @@ export function FieldTable({ fields, selected, events = [], reviewEvents = [], .
       ) : (
         <ul className="field-list">
           {shown.map((f) => (
-            <Row key={f.field} field={f} allFields={fields} events={events} reviewHistory={reviewEvents.filter((e) => e.kind === 'review' && e.field === f.field)} selected={selected === f.field} {...rest} />
+            <Row key={f.field} field={f} allFields={fields} events={events} selected={selected === f.field} {...rest} />
           ))}
         </ul>
       )}

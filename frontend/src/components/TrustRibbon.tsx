@@ -3,19 +3,16 @@ import type { Counts } from '../lib/fields'
 
 type Props = Partial<Counts> & { size?: 'sm' | 'md' | 'lg'; label?: string }
 
-// The trust ribbon: one segment per outcome, sized by count. Green is only the server's "verified"; teal is recovered and
-// verified by a rule; amber is waiting (a suggestion or a person); indigo hatching = a person looked, the machine still
-// did not verify.
-export function TrustRibbon({ verified = 0, recovered = 0, pending = 0, needsReview = 0, reviewed = 0, rejected = 0, notProcessed = 0, size = 'md', label }: Props) {
-  const counts = { verified, recovered, pending, needsReview, reviewed, rejected, notProcessed }
+// The trust ribbon: one segment per status, sized by count. Green is only the server's "verified"; teal is auto-healed
+// (re-read and confirmed); amber hatching is a calculated or history-filled value, which is shown but not verified; red is
+// a field that could not be recovered.
+export function TrustRibbon({ verified = 0, healed = 0, filled = 0, notRecoverable = 0, size = 'md', label }: Props) {
+  const counts = { verified, healed, filled, notRecoverable }
   const segments = [
     ['verified', verified],
-    ['recovered', recovered],
-    ['pending', pending],
-    ['needs-review', needsReview],
-    ['reviewed', reviewed],
-    ['rejected', rejected],
-    ['not-processed', notProcessed],
+    ['healed', healed],
+    ['filled', filled],
+    ['failed', notRecoverable],
   ] as const
   return (
     <span className={`ribbon ribbon-${size}`} role="img" aria-label={label ?? ribbonText(counts)}>

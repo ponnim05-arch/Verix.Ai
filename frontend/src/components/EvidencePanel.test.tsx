@@ -4,7 +4,7 @@ import type { FieldRecord } from '../types'
 import { EvidencePanel } from './EvidencePanel'
 
 const base: FieldRecord = {
-  field: 'total', original_value: 'Rs. 2,5O0', final_value: null, status: 'needs_review', state: 'needs_review',
+  field: 'total', original_value: 'Rs. 2,5O0', final_value: null, status: 'not_recoverable',
   source: { page: 1, bbox: [10, 20, 110, 60] },
   confidence: { score: 0.42, level: 'low', estimated: true, method: 'm', signals: [{ name: 'ocr', value: 0.6, note: 'OCR word confidence 0.60' }] },
 }
@@ -20,14 +20,14 @@ describe('EvidencePanel', () => {
     expect(screen.getByText('Original reading')).toBeInTheDocument()
     expect(screen.getByText('Final value')).toBeInTheDocument()
     expect(screen.getByText('Not verified')).toBeInTheDocument()
-    expect(screen.getByText('Needs Human Review')).toBeInTheDocument()
+    expect(screen.getByText('Not recoverable')).toBeInTheDocument()
     expect(screen.getByText('OCR word confidence 0.60')).toBeInTheDocument()
   })
 
   it('shows the verified final value next to the original reading', () => {
-    render(<EvidencePanel field={{ ...base, status: 'recovered_verified', state: 'recovered', final_value: '25,000.00' }} imageUrl="/p.png" docName="a.png" />)
+    render(<EvidencePanel field={{ ...base, status: 'healed', final_value: '25,000.00' }} imageUrl="/p.png" docName="a.png" />)
     expect(screen.getByText('25,000.00')).toBeInTheDocument()
-    expect(screen.getByText('Recovered — verified by rule')).toBeInTheDocument()
+    expect(screen.getByText('Auto-healed')).toBeInTheDocument()
   })
 
   it('says so, and draws no crop, when the field has no source region', () => {
@@ -37,33 +37,20 @@ describe('EvidencePanel', () => {
     expect(screen.queryByText('Page 1')).not.toBeInTheDocument()
   })
 
-  it('shows a person\'s value as not machine-verified', () => {
-    const reviewed: FieldRecord = { ...base, state: 'human_reviewed', review: { at: '2026-12-15T10:00:00Z', decision: 'corrected', value: '25,000.00' } }
-    render(<EvidencePanel field={reviewed} imageUrl="/p.png" docName="a.png" />)
-    expect(screen.getByText('Your value (not machine-verified)')).toBeInTheDocument()
-    expect(screen.getByText('25,000.00')).toBeInTheDocument()
-    expect(screen.getByText('Reviewed by you')).toBeInTheDocument()
+  it('says why a field could not be recovered', () => {
+    render(<EvidencePanel field={{ ...base, reason: 'Not found on the document' }} imageUrl="/p.png" docName="a.png" />)
+    expect(screen.getByText('Not found on the document')).toBeInTheDocument()
   })
 
-  it('shows a rejection as the rejected reading, not as a value you entered', () => {
-    const rejected: FieldRecord = { ...base, state: 'rejected', review: { at: '2026-12-15T10:00:00Z', decision: 'rejected', value: '(no reading)' } }
-    render(<EvidencePanel field={rejected} imageUrl="/p.png" docName="a.png" />)
-    expect(screen.getByText('Rejected reading')).toBeInTheDocument()
-    expect(screen.getByText('(no reading)')).toBeInTheDocument()
-    expect(screen.getByText(/Rejected by you/)).toBeInTheDocument()
-    expect(screen.queryByText('Your value (not machine-verified)')).not.toBeInTheDocument()
-  })
-
-  it('shows what you accepted and the check on it', () => {
-    const accepted: FieldRecord = { ...base, state: 'human_reviewed', review: { at: '2026-12-15T10:00:00Z', decision: 'accepted_suggestion', value: '25,000.00', validation: 'failed' } }
-    render(<EvidencePanel field={accepted} imageUrl="/p.png" docName="a.png" />)
-    expect(screen.getByText('Your value fails the checks — still not machine-verified')).toBeInTheDocument()
-  })
-
-  it('labels a machine suggestion as not verified', () => {
-    const pending: FieldRecord = { ...base, state: 'pending_verification', suggestion: { value: '25,000.00', method: 'arithmetic', validation: 'not_checked', basis: 'subtotal + tax', at: 't' } }
-    render(<EvidencePanel field={pending} imageUrl="/p.png" docName="a.png" />)
-    expect(screen.getByText('Machine suggestion — not verified')).toBeInTheDocument()
+  it('shows the formula behind a derived value and never calls it verified', () => {
+    const derived: FieldRecord = {
+      ...base, status: 'derived', method: 'derive', final_value: '25,000.00', source: null,
+      evidence: { kind: 'formula', formula: 'subtotal + tax', inputs: { subtotal: '21,186.00', tax: '3,814.00' } },
+    }
+    render(<EvidencePanel field={derived} imageUrl="/p.png" docName="a.png" />)
+    expect(screen.getByText('Derived (calculated)')).toBeInTheDocument()
+    expect(screen.getByText('Calculated as subtotal + tax')).toBeInTheDocument()
+    expect(screen.queryByText('Verified')).not.toBeInTheDocument()
   })
 
   it('invites a selection when there is no field', () => {

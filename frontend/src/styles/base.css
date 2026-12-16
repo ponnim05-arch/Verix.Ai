@@ -70,14 +70,14 @@ label { font-weight: 500; }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; font-size: var(--t-13); font-weight: 500; white-space: nowrap; }
 .chip::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .chip-verified { background: var(--verified-wash); color: var(--verified-text); }
-.chip-recovered { background: var(--recovered-wash); color: var(--recovered-text); }
+.chip-recovered, .chip-healed { background: var(--recovered-wash); color: var(--recovered-text); }
 .chip-review { background: var(--review-wash); color: var(--review-text); }
 .chip-reviewed { background: var(--reviewed-wash); color: var(--reviewed-text); }
 .chip-reviewed::before { border-radius: 2px; background: repeating-linear-gradient(135deg, currentColor 0 2px, transparent 2px 4px); outline: 1px solid currentColor; outline-offset: -1px; }
-.chip-pending { background: var(--review-wash); color: var(--review-text); outline: 1px dashed currentColor; outline-offset: -1px; }
-.chip-pending::before { background: transparent; border: 1.5px solid currentColor; }
-.chip-rejected { background: var(--danger-wash); color: var(--danger); }
-.chip-rejected::before { content: '×'; width: auto; height: auto; background: none; font-size: 1.15em; font-weight: 700; line-height: 0.8; }
+.chip-pending, .chip-filled { background: var(--review-wash); color: var(--review-text); outline: 1px dashed currentColor; outline-offset: -1px; }
+.chip-pending::before, .chip-filled::before { background: transparent; border: 1.5px solid currentColor; }
+.chip-rejected, .chip-failed { background: var(--danger-wash); color: var(--danger); }
+.chip-rejected::before, .chip-failed::before { content: '×'; width: auto; height: auto; background: none; font-size: 1.15em; font-weight: 700; line-height: 0.8; }
 .chip-neutral { background: var(--neutral-wash); color: var(--neutral-text); }
 .chip-neutral::before { background: transparent; border: 1.5px solid currentColor; }
 /* confidence is an estimate, not a status: an outlined meter, never green */
@@ -99,10 +99,10 @@ label { font-weight: 500; }
 .ribbon-lg { height: 18px; border-radius: 6px; }
 .ribbon-seg { flex-basis: 0; flex-shrink: 1; min-width: 4px; border-radius: 2px; }
 .seg-verified { background: var(--verified-fill); }
-.seg-recovered { background: var(--recovered-fill); }
+.seg-recovered, .seg-healed { background: var(--recovered-fill); }
 .seg-needs-review { background: var(--review-fill); }
-.seg-pending { background: repeating-linear-gradient(135deg, var(--review-fill) 0 3px, var(--review-wash) 3px 6px); }
-.seg-rejected { background: var(--danger); }
+.seg-pending, .seg-filled { background: repeating-linear-gradient(135deg, var(--review-fill) 0 3px, var(--review-wash) 3px 6px); }
+.seg-rejected, .seg-failed { background: var(--danger); }
 .seg-not-processed { background: var(--line-strong); }
 .seg-reviewed { background: repeating-linear-gradient(135deg, var(--reviewed-fill) 0 2px, var(--review-fill) 2px 6px); }
 @media (prefers-reduced-motion: no-preference) {

@@ -1,9 +1,9 @@
 import { percent } from '../lib/confidence'
 import { categoryLabel, fieldLabel, formatWhen, methodLabel, OUTCOME_LABELS, runLabel, VALIDATION_RESULT_LABELS } from '../lib/fields'
-import type { RecoveryEvent, Suggestion } from '../types'
-import { CheckIcon, ClockIcon, CrossIcon, MinusIcon, PersonIcon } from './Icons'
+import type { RecoveryEvent } from '../types'
+import { CheckIcon, CrossIcon, MinusIcon } from './Icons'
 
-const OUTCOME_ICON = { recovered: CheckIcon, unsuccessful: CrossIcon, awaiting_verification: ClockIcon, human_review_required: PersonIcon }
+const OUTCOME_ICON = { recovered: CheckIcon, unsuccessful: CrossIcon, skipped: MinusIcon }
 const RESULT_ICON = { passed: CheckIcon, failed: CrossIcon, not_checked: MinusIcon }
 
 const confidenceChange = (before: number | null, after: number | null) =>
@@ -30,7 +30,6 @@ function groupByRun(events: RecoveryEvent[]): [number, RecoveryEvent[]][] {
 }
 
 // What the recovery engine did, run by run: the error it found, the method it tried, what it read, and what that meant.
-// A recovered value is only ever "awaiting verification" until a rule confirms it; a person still decides the rest.
 export function RecoveryTimeline({ events, showField = false }: { events: RecoveryEvent[]; showField?: boolean }) {
   if (events.length === 0) return null
   return (
@@ -77,30 +76,6 @@ export function RecoveryTimeline({ events, showField = false }: { events: Recove
           </ol>
         </section>
       ))}
-    </div>
-  )
-}
-
-const SUGGESTION_RESULT: Record<Suggestion['validation'], string> = { passed: 'Passed', failed: 'Did not pass', not_checked: 'Not checked' }
-const SUGGESTION_HOW: Record<Suggestion['method'], string> = {
-  format_correction: 'Format correction',
-  arithmetic: 'Arithmetic from verified amounts',
-  reread: 'Re-read',
-}
-
-// A candidate the machine offers. It is never a final value: a rule has not confirmed it, only a person can accept it.
-export function SuggestionNote({ suggestion }: { suggestion: Suggestion }) {
-  return (
-    <div className="suggestion">
-      <p className="suggestion-head">Machine suggestion — not verified</p>
-      <dl className="suggestion-facts">
-        <dt>Suggestion value</dt>
-        <dd><code className="mono suggestion-value">{suggestion.value}</code></dd>
-        <dt>Basis</dt>
-        <dd>{SUGGESTION_HOW[suggestion.method]}. {suggestion.basis}</dd>
-      </dl>
-      <p className={`suggestion-validation suggestion-${suggestion.validation}`}>Validation: {SUGGESTION_RESULT[suggestion.validation]}</p>
-      <p className="muted-text">Only a person can accept it, and it is never counted as verified.</p>
     </div>
   )
 }

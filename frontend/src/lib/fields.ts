@@ -1,14 +1,21 @@
 import type { DocumentSummary } from '../apitypes'
-import type { DocumentResult, FieldRecord, Kind, RecoveryEvent, Summary, Validation2 } from '../types'
+import type { DocumentResult, FieldRecord, Kind, RecoveryEvent, Summary, Validation } from '../types'
 
 export const FIELD_LABELS: Record<string, string> = {
   invoice_number: 'Invoice number',
   date: 'Date',
+  vendor_name: 'Vendor',
+  vendor_address: 'Vendor address',
+  vendor_phone: 'Vendor phone',
+  vendor_email: 'Vendor email',
+  gstin: 'GSTIN',
   customer_name: 'Customer',
   subtotal: 'Subtotal',
+  discount: 'Discount',
+  shipping: 'Shipping',
+  tax_rate: 'Tax rate',
   tax: 'GST',
   total: 'Total',
-  gstin: 'GSTIN',
 }
 
 export const fieldLabel = (field: string) => FIELD_LABELS[field] ?? field
@@ -23,8 +30,10 @@ export const METHOD_LABELS: Record<Method, string> = {
   preprocess_contrast: 'Contrast boost',
   preprocess_deskew: 'Deskew',
   preprocess_binarize: 'Black-and-white re-read',
-  format_correction: 'Format correction',
-  arithmetic: 'Arithmetic check',
+  text_layer: 'Text layer read',
+  constrained: 'Constrained re-read',
+  derive: 'Calculated',
+  history: 'Filled from history',
 }
 
 // A method key the server may add later still shows as itself rather than as "undefined".
@@ -44,11 +53,10 @@ export const categoryLabel = (category: string): string => (CATEGORY_LABELS as R
 export const OUTCOME_LABELS: Record<RecoveryEvent['outcome'], string> = {
   recovered: 'Recovery successful',
   unsuccessful: 'Attempted but unsuccessful',
-  awaiting_verification: 'Awaiting verification',
-  human_review_required: 'Human review required',
+  skipped: 'Skipped',
 }
 
-export const CHECK_LABELS: Record<Validation2['status'], string> = {
+export const CHECK_LABELS: Record<Validation['status'], string> = {
   passed: 'Passed',
   failed: 'Failed',
   not_applicable: 'Not applicable',
@@ -62,122 +70,94 @@ export const VALIDATION_RESULT_LABELS: Record<RecoveryEvent['validation_result']
   not_checked: 'Not checked',
 }
 
-// ---- field states -------------------------------------------------------------------------------------------------
-// One place decides how a field is named and coloured. Only the server's own status can make a field green: a state
-// that claims verified or recovered on a needs_review field is ignored.
+// ---- field statuses ------------------------------------------------------------------------------------------------
+// One place decides how a field is named and coloured. Only the server's own status can make a field green: a field is
+// "verified" when a rule or a confident reading stands behind it. A healed value was re-read and confirmed; a derived
+// or history-filled value is shown as filled, never as verified.
 
-export type StateName = NonNullable<FieldRecord['state']>
-export type Tone = 'verified' | 'recovered' | 'pending' | 'review' | 'reviewed' | 'rejected' | 'neutral'
+export type StatusName = FieldRecord['status']
+export type Tone = 'verified' | 'healed' | 'filled' | 'failed' | 'neutral'
 
-export const STATE_LABELS: Record<StateName, string> = {
+export const STATUS_LABELS: Record<StatusName, string> = {
   verified: 'Verified',
-  recovered: 'Recovered — verified by rule',
-  pending_verification: 'Recovered — Pending Verification',
-  needs_review: 'Needs Human Review',
-  human_reviewed: 'Reviewed by you',
-  rejected: 'Rejected',
-  not_processed: 'Not Processed',
+  healed: 'Auto-healed',
+  derived: 'Derived (calculated)',
+  from_history: 'Filled from history',
+  not_recoverable: 'Not recoverable',
 }
 
-const STATE_TONES: Record<StateName, Tone> = {
+const STATUS_TONES: Record<StatusName, Tone> = {
   verified: 'verified',
-  recovered: 'recovered',
-  pending_verification: 'pending',
-  needs_review: 'review',
-  human_reviewed: 'reviewed',
-  rejected: 'rejected',
-  not_processed: 'neutral',
+  healed: 'healed',
+  derived: 'filled',
+  from_history: 'filled',
+  not_recoverable: 'failed',
 }
 
-type StateInput = Pick<FieldRecord, 'status'> & Partial<Pick<FieldRecord, 'state' | 'review' | 'suggestion'>>
-
-export function fieldState(f: StateInput): StateName {
-  if (f.status === 'verified') return 'verified'
-  if (f.status === 'recovered_verified') return 'recovered'
-  if (f.state && f.state !== 'verified' && f.state !== 'recovered') return f.state
-  if (f.review) return f.review.decision === 'rejected' ? 'rejected' : 'human_reviewed'
-  return f.suggestion ? 'pending_verification' : 'needs_review'
-}
-
-export const stateLabel = (f: StateInput): string => STATE_LABELS[fieldState(f)]
-export const stateTone = (f: StateInput): Tone => STATE_TONES[fieldState(f)]
+export const statusLabel = (f: Pick<FieldRecord, 'status'>): string => STATUS_LABELS[f.status]
+export const statusTone = (f: Pick<FieldRecord, 'status'>): Tone => STATUS_TONES[f.status]
 
 export interface Counts {
   verified: number
-  recovered: number
-  pending: number // a machine suggestion waits for a rule or a person
-  needsReview: number // still waiting for a person
-  reviewed: number // a person looked; still not machine-verified
-  rejected: number
-  notProcessed: number
+  healed: number
+  filled: number // derived by calculation or filled from history
+  notRecoverable: number
 }
 
-// A human review never changes the status: reviewed fields stay needs_review on the server.
-export const isReviewed = (f: FieldRecord) => f.status === 'needs_review' && !!f.review
-export const needsPerson = (f: FieldRecord) => f.status === 'needs_review' && !f.review
-
-const NO_COUNTS: Counts = { verified: 0, recovered: 0, pending: 0, needsReview: 0, reviewed: 0, rejected: 0, notProcessed: 0 }
+const NO_COUNTS: Counts = { verified: 0, healed: 0, filled: 0, notRecoverable: 0 }
 
 export function countFields(fields: FieldRecord[]): Counts {
   const counts = { ...NO_COUNTS }
   for (const f of fields) {
-    switch (fieldState(f)) {
+    switch (f.status) {
       case 'verified': counts.verified += 1; break
-      case 'recovered': counts.recovered += 1; break
-      case 'pending_verification': counts.pending += 1; break
-      case 'human_reviewed': counts.reviewed += 1; break
-      case 'rejected': counts.rejected += 1; break
-      case 'not_processed': counts.notProcessed += 1; break
-      default: counts.needsReview += 1
+      case 'healed': counts.healed += 1; break
+      case 'not_recoverable': counts.notRecoverable += 1; break
+      default: counts.filled += 1
     }
   }
   return counts
 }
 
-// The stored counts do not know about reviews; a fetched document does.
-export function summaryCounts(summary: DocumentSummary, doc?: DocumentResult): Counts {
-  if (doc) return countFields(doc.fields)
-  return { ...NO_COUNTS, verified: summary.verified, recovered: summary.recovered, needsReview: summary.needs_review }
-}
+// The stored totals of a library row or of the whole library.
+export const summaryCounts = (s: Pick<DocumentSummary, 'verified' | 'healed' | 'filled' | 'not_recoverable'>): Counts => ({
+  verified: s.verified,
+  healed: s.healed,
+  filled: s.filled,
+  notRecoverable: s.not_recoverable,
+})
 
-// The document's own summary when the server sent one; older documents are counted from their fields.
+// The document's own summary when the server sent one; otherwise it is counted from the fields.
 export function documentSummary(doc: DocumentResult): Summary {
   if (doc.summary) return doc.summary
-  const c = countFields(doc.fields)
+  const count = (status: StatusName) => doc.fields.filter((f) => f.status === status).length
   return {
     fields: doc.fields.length,
-    verified: c.verified,
-    recovered: c.recovered,
-    pending_verification: c.pending,
-    needs_review: c.needsReview,
-    human_reviewed: c.reviewed,
-    rejected: c.rejected,
-    not_processed: c.notProcessed,
+    verified: count('verified'),
+    healed: count('healed'),
+    derived: count('derived'),
+    from_history: count('from_history'),
+    not_recoverable: count('not_recoverable'),
     validations_failed: (doc.validations ?? []).filter((v) => v.status === 'failed').length,
-    recovery_attempts: (doc.recovery_events ?? []).length,
+    attempts: (doc.recovery_events ?? []).length,
   }
 }
 
-type Outcome = NonNullable<DocumentResult['outcome']>
+export type Outcome = NonNullable<DocumentResult['outcome']>
 const OUTCOMES: Record<Outcome, { label: string; tone: Tone }> = {
-  verified: { label: 'Verified', tone: 'verified' },
-  recovered: { label: 'Recovered', tone: 'recovered' },
-  needs_review: { label: 'Needs Human Review', tone: 'review' },
-  not_processed: { label: 'Not Processed', tone: 'neutral' },
+  processing: { label: 'Processing', tone: 'neutral' },
+  complete: { label: 'Complete', tone: 'healed' },
+  partial: { label: 'Partial', tone: 'filled' },
+  failed: { label: 'Failed', tone: 'failed' },
 }
 
 export const outcomeInfo = (outcome: Outcome) => ({ outcome, ...OUTCOMES[outcome] })
 
 export function documentOutcome(doc: DocumentResult): { outcome: Outcome; label: string; tone: Tone } {
-  let outcome = doc.outcome
-  if (!outcome) {
-    const c = countFields(doc.fields)
-    const open = c.pending + c.needsReview + c.reviewed + c.rejected + c.notProcessed
-    if (doc.fields.length === 0 || c.notProcessed === doc.fields.length) outcome = 'not_processed'
-    else if (open > 0) outcome = 'needs_review'
-    else outcome = c.recovered > 0 ? 'recovered' : 'verified'
-  }
-  return outcomeInfo(outcome)
+  if (doc.outcome) return outcomeInfo(doc.outcome)
+  if (doc.processing === 'queued' || doc.processing === 'running') return outcomeInfo('processing')
+  if (doc.processing === 'failed' || doc.fields.length === 0) return outcomeInfo('failed')
+  return outcomeInfo(doc.fields.some((f) => f.status === 'not_recoverable') ? 'partial' : 'complete')
 }
 
 const when = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -197,14 +177,8 @@ export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n ==
 
 export function ribbonText(counts: Partial<Counts>): string {
   const c = { ...NO_COUNTS, ...counts }
-  if (c.verified + c.recovered + c.pending + c.needsReview + c.reviewed + c.rejected + c.notProcessed === 0) return 'No fields read'
-  const parts = [`${c.verified} verified`, `${c.recovered} recovered`]
-  if (c.pending > 0) parts.push(`${c.pending} pending verification`)
-  parts.push(`${c.needsReview} ${c.needsReview === 1 ? 'needs' : 'need'} review`)
-  if (c.reviewed > 0) parts.push(`${c.reviewed} reviewed by you`)
-  if (c.rejected > 0) parts.push(`${c.rejected} rejected`)
-  if (c.notProcessed > 0) parts.push(`${c.notProcessed} not processed`)
-  return parts.join(', ')
+  if (c.verified + c.healed + c.filled + c.notRecoverable === 0) return 'No fields read'
+  return `${c.verified} verified, ${c.healed} auto-healed, ${c.filled} filled, ${c.notRecoverable} not recoverable`
 }
 
 // Class of a timeline row. A rule event is coloured by the rule's outcome (the server writes "<label> passed:" or
@@ -228,16 +202,16 @@ export const KIND_LABELS: Record<Kind, string> = {
 }
 
 // The fields that caused a failed check. An older payload has no failing_fields: then every listed field counts.
-export function failingFields(v: Validation2): string[] {
+export function failingFields(v: Validation): string[] {
   if (v.status !== 'failed') return []
   return v.failing_fields && v.failing_fields.length > 0 ? v.failing_fields : v.fields
 }
 
-const CHECK_ORDER: Record<Validation2['status'], number> = { failed: 0, passed: 1, not_applicable: 2 }
-const SEVERITY_ORDER: Record<Validation2['severity'], number> = { error: 0, warning: 1, info: 2 }
+const CHECK_ORDER: Record<Validation['status'], number> = { failed: 0, passed: 1, not_applicable: 2 }
+const SEVERITY_ORDER: Record<Validation['severity'], number> = { error: 0, warning: 1, info: 2 }
 
 // Failed checks first (errors before warnings), then passed, then the ones that do not apply. Stable inside each group.
-export function sortValidations(validations: Validation2[]): Validation2[] {
+export function sortValidations(validations: Validation[]): Validation[] {
   return validations
     .map((v, i) => ({ v, i }))
     .sort((a, b) =>
@@ -247,10 +221,3 @@ export function sortValidations(validations: Validation2[]): Validation2[] {
     )
     .map((x) => x.v)
 }
-
-// What the checks said about a person's own value. It is information only: the field never becomes machine-verified.
-export const VALIDATION_LINE = {
-  passed: 'Your value passes the checks — still not machine-verified',
-  failed: 'Your value fails the checks — still not machine-verified',
-  not_checked: 'No check could test your value — still not machine-verified',
-} as const

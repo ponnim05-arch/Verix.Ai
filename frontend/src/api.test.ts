@@ -8,9 +8,6 @@ import {
   getStats,
   listDocuments,
   listSamples,
-  recoverDocument,
-  removeReview,
-  reviewField,
   runSample,
   uploadDocument,
 } from './api'
@@ -51,7 +48,7 @@ it('never puts the key in the URL', async () => {
   expect(String(fetchMock.mock.calls[0][0])).not.toContain('nvapi-secret')
 })
 
-describe('library, review and export calls', () => {
+describe('library and export calls', () => {
   const ok = (body: unknown, status = 200) => ({ ok: true, status, json: async () => body })
 
   it('lists documents and reads stats from the same origin', async () => {
@@ -74,20 +71,6 @@ describe('library, review and export calls', () => {
     expect(init.method).toBe('POST')
     expect(init.headers).toEqual({ 'X-Vision-Provider': 'openrouter', 'X-Vision-Key': 'sk-mine' })
     expect(String(url)).not.toContain('sk-mine')
-  })
-
-  it('sends a review as JSON with PUT and removes it with DELETE', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(ok({ id: 'd1' }))
-    vi.stubGlobal('fetch', fetchMock)
-    await reviewField('d1', 'total', { decision: 'corrected', value: '25,000.00', note: 'blurred' })
-    const [url, init] = fetchMock.mock.calls[0]
-    expect(url).toBe('/api/documents/d1/fields/total/review')
-    expect(init.method).toBe('PUT')
-    expect(init.headers['Content-Type']).toBe('application/json')
-    expect(JSON.parse(init.body)).toEqual({ decision: 'corrected', value: '25,000.00', note: 'blurred' })
-    await removeReview('d1', 'total')
-    expect(fetchMock.mock.calls[1][0]).toBe('/api/documents/d1/fields/total/review')
-    expect(fetchMock.mock.calls[1][1].method).toBe('DELETE')
   })
 
   it('deletes one document or all of them and accepts an empty 204', async () => {
@@ -152,48 +135,6 @@ describe('first visit', () => {
     const [first, second] = await Promise.allSettled([api.listDocuments(), api.listSamples()])
     expect(first.status).toBe('rejected')
     expect(second.status).toBe('fulfilled')
-  })
-})
-
-describe('intelligent recovery', () => {
-  const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body })
-
-  it('posts to the recover endpoint with the same vision headers as an upload, never in the URL', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(ok({ result: { id: 'd1' }, recovered: ['total'], still_needs_review: [] }))
-    vi.stubGlobal('fetch', fetchMock)
-    saveSettings({ provider: 'openrouter', apiKey: 'sk-mine', model: 'x/y' })
-    const out = await recoverDocument('d1', ['total'])
-    const [url, init] = fetchMock.mock.calls[0]
-    expect(url).toBe('/api/documents/d1/recover')
-    expect(String(url)).not.toContain('sk-mine')
-    expect(init.method).toBe('POST')
-    expect(init.headers).toEqual({
-      'Content-Type': 'application/json',
-      'X-Vision-Provider': 'openrouter',
-      'X-Vision-Key': 'sk-mine',
-      'X-Vision-Model': 'x/y',
-    })
-    expect(JSON.parse(init.body)).toEqual({ fields: ['total'] })
-    expect(out.recovered).toEqual(['total'])
-  })
-
-  it('retries every field that needs review when no fields are named, with explicit settings', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(ok({ result: { id: 'd1' }, recovered: [], still_needs_review: ['total'] }))
-    vi.stubGlobal('fetch', fetchMock)
-    await recoverDocument('d1', undefined, { provider: 'none', apiKey: '', model: '' })
-    const [, init] = fetchMock.mock.calls[0]
-    expect(init.headers).toEqual({ 'Content-Type': 'application/json', 'X-Vision-Provider': 'none' })
-    expect(JSON.parse(init.body)).toEqual({})
-  })
-
-  it('surfaces the fixed server messages as ApiError', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue({ ok: false, status: 409, json: async () => ({ detail: 'A recovery is already running for this document.' }) }),
-    )
-    const error = await recoverDocument('d1').catch((e) => e)
-    expect(error).toBeInstanceOf(ApiError)
-    expect(error.status).toBe(409)
   })
 })
 

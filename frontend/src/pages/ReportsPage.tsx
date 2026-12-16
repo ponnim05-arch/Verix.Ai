@@ -10,19 +10,14 @@ import { librarySummary } from '../lib/reports'
 import { useToast } from '../toast-context'
 import { useWorkspace } from '../workspace-context'
 
-function VerificationSummary({ summary, stats, capped }: { summary: ReturnType<typeof librarySummary>; stats: Stats; capped: boolean }) {
+function VerificationSummary({ summary, stats }: { summary: ReturnType<typeof librarySummary>; stats: Stats }) {
   const { documents, fields, outcome } = summary
   const clean = documents.total - documents.withOpen
-  const read = stats.verified + stats.recovered + stats.needs_review
-  const open: [string, number, string][] = fields
-    ? [
-        ['Pending verification', fields.pending, 'pending'],
-        ['Needs human review', fields.needsReview, 'review'],
-        ['Reviewed by you (not machine-verified)', fields.reviewed, 'reviewed'],
-        ['Rejected', fields.rejected, 'rejected'],
-        ...(fields.notProcessed > 0 ? [['Not processed', fields.notProcessed, 'neutral'] as [string, number, string]] : []),
-      ]
-    : []
+  const read = stats.verified + stats.healed + stats.filled + stats.not_recoverable
+  const open: [string, number, string][] = [
+    ['Filled (calculated or from history)', fields.filled, 'filled'],
+    ['Not recoverable', fields.notRecoverable, 'failed'],
+  ]
   return (
     <section className="panel verification-summary" aria-labelledby="summary-title">
       <div className="summary-head">
@@ -30,39 +25,29 @@ function VerificationSummary({ summary, stats, capped }: { summary: ReturnType<t
         {outcome && <p className="summary-outcome">Overall outcome <span className={`chip chip-${outcome.tone}`}>{outcome.label}</span></p>}
       </div>
       <p>
-        {clean} of {plural(documents.total, 'document')} {clean === 1 ? 'has' : 'have'} every field verified or recovered by rule.
-        {documents.withOpen > 0 && <> {plural(documents.withOpen, 'document')} {documents.withOpen === 1 ? 'has' : 'have'} fields that still need a person.</>}
+        {clean} of {plural(documents.total, 'document')} {clean === 1 ? 'has' : 'have'} no field left unrecovered.
+        {documents.withOpen > 0 && <> {plural(documents.withOpen, 'document')} {documents.withOpen === 1 ? 'has' : 'have'} fields VERIX could not recover.</>}
       </p>
       <p className="muted-text">
-        {read} {read === 1 ? 'field' : 'fields'} read: {ribbonText(fields ?? { verified: stats.verified, recovered: stats.recovered, needsReview: stats.needs_review })}.
+        {read} {read === 1 ? 'field' : 'fields'} read: {ribbonText(fields)}.
       </p>
-      {fields ? (
-        <dl className="summary-figures">
-          {open.map(([name, n, kind]) => (
-            <div key={name} className={`summary-figure summary-${kind}`}>
-              <dt>{name}</dt>
-              <dd>{n}</dd>
-            </div>
-          ))}
-        </dl>
-      ) : (
-        <p className="muted-text">
-          {capped
-            ? 'The split of the fields still open is not shown because more documents need review than this page loads.'
-            : 'The split of the fields still open is not shown because some documents could not be loaded.'}
-        </p>
-      )}
+      <dl className="summary-figures">
+        {open.map(([name, n, kind]) => (
+          <div key={name} className={`summary-figure summary-${kind}`}>
+            <dt>{name}</dt>
+            <dd>{n}</dd>
+          </div>
+        ))}
+      </dl>
       <p className="muted-text">Failed checks are listed on each document&apos;s page; a library-wide count is not available here.</p>
     </section>
   )
 }
 
 export function ReportsPage() {
-  const { loaded, stats, summaries, reviewDocs, capped, reviewed, refresh } = useWorkspace()
+  const { loaded, stats, summaries, refresh } = useWorkspace()
   const toast = useToast()
-  const docs = new Map(reviewDocs.map((d) => [d.id, d]))
-  const fields = stats ? stats.verified + stats.recovered + stats.needs_review : 0
-  const waiting = stats ? Math.max(0, stats.needs_review - reviewed) : 0
+  const fields = stats ? stats.verified + stats.healed + stats.filled + stats.not_recoverable : 0
 
   async function wipe() {
     const { deleted } = await deleteAll()
@@ -70,14 +55,15 @@ export function ReportsPage() {
     toast(`Deleted ${plural(deleted, 'document')} and their page images.`)
   }
 
-  const summary = stats && stats.documents > 0 ? librarySummary(stats, summaries, reviewDocs, capped) : null
+  const summary = stats && stats.documents > 0 ? librarySummary(stats, summaries) : null
 
   const totals: [string, number, string][] = [
     ['Documents', stats?.documents ?? 0, ''],
     ['Fields read', fields, ''],
     ['Verified', stats?.verified ?? 0, 'figure-verified'],
-    ['Recovered', stats?.recovered ?? 0, 'figure-recovered'],
-    ['Need a person', waiting, 'figure-review'],
+    ['Auto-healed', stats?.healed ?? 0, 'figure-healed'],
+    ['Filled', stats?.filled ?? 0, 'figure-filled'],
+    ['Not recoverable', stats?.not_recoverable ?? 0, 'figure-failed'],
   ]
 
   return (
@@ -105,9 +91,8 @@ export function ReportsPage() {
           </div>
         ))}
       </dl>
-      {reviewed > 0 && <p className="muted-text figures-note">{plural(reviewed, 'field')} reviewed by you are counted apart. They are not machine-verified.</p>}
 
-      {summary && stats && <VerificationSummary summary={summary} stats={stats} capped={capped} />}
+      {summary && stats && <VerificationSummary summary={summary} stats={stats} />}
 
       <section className="panel" aria-labelledby="per-doc-title">
         <h2 id="per-doc-title">Each document</h2>
@@ -116,12 +101,12 @@ export function ReportsPage() {
         ) : (
           <ul className="bar-list">
             {summaries.map((s) => {
-              const c = summaryCounts(s, docs.get(s.id))
+              const c = summaryCounts(s)
               return (
                 <li key={s.id}>
                   <Link to={{ name: 'doc', id: s.id }} className="bar-name">{s.filename}</Link>
                   <TrustRibbon size="md" {...c} />
-                  <span className="bar-counts mono">{c.verified} / {c.recovered} / {c.pending + c.needsReview + c.reviewed + c.rejected + c.notProcessed}</span>
+                  <span className="bar-counts mono">{c.verified} / {c.healed} / {c.filled} / {c.notRecoverable}</span>
                   <span className="bar-reports">
                     <DownloadLink format="pdf" id={s.id} className="text-link"><span aria-hidden="true">PDF report</span><span className="visually-hidden">PDF report for {s.filename}</span></DownloadLink>
                     <DownloadLink format="json" id={s.id} className="text-link"><span aria-hidden="true">JSON</span><span className="visually-hidden">JSON for {s.filename}</span></DownloadLink>
@@ -134,10 +119,10 @@ export function ReportsPage() {
         )}
         <p className="legend">
           <span><i className="swatch seg-verified" /> Verified</span>
-          <span><i className="swatch seg-recovered" /> Recovered</span>
-          <span><i className="swatch seg-needs-review" /> Needs review</span>
-          <span><i className="swatch seg-reviewed" /> Reviewed by you</span>
-          <span className="muted-text">Counts read verified / recovered / needs review.</span>
+          <span><i className="swatch seg-healed" /> Auto-healed</span>
+          <span><i className="swatch seg-filled" /> Filled</span>
+          <span><i className="swatch seg-failed" /> Not recoverable</span>
+          <span className="muted-text">Counts read verified / auto-healed / filled / not recoverable.</span>
         </p>
       </section>
 

@@ -1,17 +1,17 @@
-import { CHECK_LABELS, failingFields, fieldLabel, methodLabel, plural, sortValidations, stateLabel } from '../lib/fields'
-import type { FieldRecord, Validation2 } from '../types'
+import { CHECK_LABELS, failingFields, fieldLabel, methodLabel, plural, sortValidations, statusLabel } from '../lib/fields'
+import type { FieldRecord, Validation } from '../types'
 import { CheckIcon, CrossIcon, MinusIcon } from './Icons'
 
-const SEVERITY: Record<Validation2['severity'], string> = { error: 'Error', warning: 'Warning', info: 'Info' }
+const SEVERITY: Record<Validation['severity'], string> = { error: 'Error', warning: 'Warning', info: 'Info' }
 
 const STATUS_ICON = { passed: CheckIcon, failed: CrossIcon, not_applicable: MinusIcon }
 
 // A failed check only counts as failed for a field that is itself a cause; for the others it just covers them.
-function notCause(v: Validation2, field?: string): boolean {
+function notCause(v: Validation, field?: string): boolean {
   return field !== undefined && v.status === 'failed' && !failingFields(v).includes(field)
 }
 
-function Header({ validation: v, forField }: { validation: Validation2; forField?: string }) {
+function Header({ validation: v, forField }: { validation: Validation; forField?: string }) {
   const other = notCause(v, forField)
   const Icon = other ? MinusIcon : STATUS_ICON[v.status]
   return (
@@ -26,7 +26,7 @@ function Header({ validation: v, forField }: { validation: Validation2; forField
   )
 }
 
-function Body({ validation: v, fields, forField }: { validation: Validation2; fields: FieldRecord[]; forField?: string }) {
+function Body({ validation: v, fields, forField }: { validation: Validation; fields: FieldRecord[]; forField?: string }) {
   const causes = failingFields(v)
   const tried = (v.attempted ?? []).map(methodLabel)
   const involved = fields.filter((f) => v.fields.includes(f.field))
@@ -70,7 +70,7 @@ function Body({ validation: v, fields, forField }: { validation: Validation2; fi
             <ul className="validation-states">
               {involved.map((f) => (
                 <li key={f.field}>
-                  <span className="muted-text">{fieldLabel(f.field)}</span> {stateLabel(f)}
+                  <span className="muted-text">{fieldLabel(f.field)}</span> {statusLabel(f)}
                 </li>
               ))}
             </ul>
@@ -82,7 +82,7 @@ function Body({ validation: v, fields, forField }: { validation: Validation2; fi
 }
 
 // One check explained in plain words: what was read, what the rule expects, why it passed or failed, what to do next.
-export function ValidationDetails({ validation, fields = [], forField }: { validation: Validation2; fields?: FieldRecord[]; forField?: string }) {
+export function ValidationDetails({ validation, fields = [], forField }: { validation: Validation; fields?: FieldRecord[]; forField?: string }) {
   return (
     <article className={`validation validation-${notCause(validation, forField) ? 'other' : validation.status}`}>
       <header className="validation-head">
@@ -94,7 +94,7 @@ export function ValidationDetails({ validation, fields = [], forField }: { valid
 }
 
 // The document's checks, failed ones first and open; passed ones stay closed until asked for.
-export function ValidationChecks({ validations, fields }: { validations: Validation2[]; fields: FieldRecord[] }) {
+export function ValidationChecks({ validations, fields }: { validations: Validation[]; fields: FieldRecord[] }) {
   if (validations.length === 0) return null
   const sorted = sortValidations(validations)
   const failed = validations.filter((v) => v.status === 'failed').length

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { deleteDocument, exportUrl } from '../api'
 import type { DocumentSummary } from '../apitypes'
 import { ConfirmAction } from '../components/ConfirmAction'
@@ -13,19 +13,17 @@ import { useWorkspace } from '../workspace-context'
 
 const FILTERS: { id: Filter; label: string }[] = [
   { id: 'all', label: 'All' },
-  { id: 'review', label: 'Has fields to review' },
-  { id: 'verified', label: 'Fully verified' },
+  { id: 'open', label: 'Has fields not recovered' },
+  { id: 'complete', label: 'Complete' },
 ]
 
 export function LibraryPage() {
-  const { loaded, error, summaries, reviewDocs, refresh } = useWorkspace()
+  const { loaded, error, summaries, refresh } = useWorkspace()
   const toast = useToast()
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
   const [newest, setNewest] = useState(true)
-  const docs = useMemo(() => new Map(reviewDocs.map((d) => [d.id, d])), [reviewDocs])
-  const countsOf = (s: DocumentSummary) => summaryCounts(s, docs.get(s.id))
-  const shown = filterDocuments(summaries, countsOf, query, filter, newest)
+  const shown = filterDocuments(summaries, query, filter, newest)
 
   async function remove(s: DocumentSummary) {
     await deleteDocument(s.id)
@@ -84,7 +82,7 @@ export function LibraryPage() {
               </thead>
               <tbody>
                 {shown.map((s) => {
-                  const counts = countsOf(s)
+                  const counts = summaryCounts(s)
                   return (
                     <tr key={s.id} className="row-link" onClick={() => navigate({ name: 'doc', id: s.id })}>
                       <td className="cell-name">
@@ -94,7 +92,7 @@ export function LibraryPage() {
                       <td className="cell-trust">
                         <TrustRibbon size="sm" {...counts} />
                         <span className="counts-text">
-                          {counts.verified} verified, {counts.recovered} recovered, {counts.needsReview + counts.reviewed} to review
+                          {s.processing === 'queued' || s.processing === 'running' ? 'Processing, ' : ''}{counts.verified} verified, {counts.healed} auto-healed, {counts.filled} filled, {counts.notRecoverable} not recoverable
                         </span>
                       </td>
                       <td className="col-actions" onClick={(e) => e.stopPropagation()}>
