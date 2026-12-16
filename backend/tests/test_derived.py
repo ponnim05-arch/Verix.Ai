@@ -5,7 +5,8 @@ from datetime import date
 import pytest
 
 from app.derived import ensure_derived
-from app.pipeline import process_document
+from app.heal import HealLimits
+from app.pipeline import process_document, run_document
 from app.samples import render_sample
 from app.schema import (
     Attempt, DocumentResult, Evidence, FieldRecord, FieldStatus, RuleResult,
@@ -139,7 +140,10 @@ def sample_results(tmp_path_factory):
     for name in ("clean", "wrong_total", "bad_gstin", "missing_total"):
         path = tmp_path_factory.mktemp(name) / f"{name}.png"
         path.write_bytes(render_sample(name))
-        out[name] = process_document(path, today=date(2026, 1, 1))
+        out[name] = process_document(path, today=date(2026, 1, 1))  # the initial read
+    path = tmp_path_factory.mktemp("healed") / "wrong_total.png"
+    path.write_bytes(render_sample("wrong_total"))
+    out["wrong_total_healed"] = run_document(path, limits=HealLimits(), today=date(2026, 1, 1))[0]
     return out
 
 
@@ -196,8 +200,8 @@ def test_missing_total_fails_totals_and_required_without_inventing_a_value(sampl
 
 
 def test_attempted_lists_the_recovery_methods_tried(sample_results):
-    t = vmap(sample_results["wrong_total"])["totals"]
-    methods = {a.method for f in sample_results["wrong_total"].fields
+    t = vmap(sample_results["wrong_total_healed"])["totals"]
+    methods = {a.method for f in sample_results["wrong_total_healed"].fields
                if f.field in ("subtotal", "tax", "total") for a in f.recovery_history[1:]}
     assert methods, "the wrong-total sample must have attempted a recovery"
     assert set(t.attempted) == methods

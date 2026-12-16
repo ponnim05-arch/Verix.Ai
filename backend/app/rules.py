@@ -4,6 +4,7 @@ import re
 from datetime import date, datetime
 from decimal import Decimal
 
+from app.extract import parse_rate
 from app.money import parse_amount
 from app.schema import RuleResult
 
@@ -236,3 +237,88 @@ def parse_date(text: str | None) -> date | None:
         except ValueError:
             continue
     return None
+
+
+
+def check_rate_consistency(
+    rate: Decimal | None,
+    *,
+    subtotal: Decimal | None = None,
+    tax: Decimal | None = None,
+    total: Decimal | None = None,
+    discount: Decimal | None = None,
+    shipping: Decimal | None = None,
+    inclusive: bool = False,
+    tolerance: Decimal = Decimal("1.00"),
+) -> RuleResult:
+    """The printed tax rate independently supports two printed amounts (a confirming rule, unlike the gst_rate hint).
+
+    It is used only where the totals check cannot run (no readable subtotal, tax or total: a receipt prints no
+    subtotal) and never when the totals check runs and fails. The caller passes the rate only when the printed
+    rate itself passed `check_tax_rate`, and exactly two of subtotal, tax, total. With the taxable base
+    B = subtotal - discount and shipping untaxed:
+
+    - tax and total (a receipt): tax == (total - shipping) * r / (100 + r), the same as
+      tax == (total - shipping - tax) * r / 100 for prices without tax and tax-inclusive totals alike;
+    - subtotal and tax: tax == B * r / 100 (inclusive prices: B * r / (100 + r));
+    - subtotal and total (prices without tax): total == B * (100 + r) / 100 + shipping.
+
+    Each within `tolerance` (1.00, as the totals check). A pass confirms both amounts: two numbers read from the
+    page agree through a third printed number. A missing amount never passes.
+    """
+    given = {name: value for name, value in (("subtotal", subtotal), ("tax", tax), ("total", total)) if value is not None}
+    fields = list(given)
+    if rate is None:
+        return RuleResult(name="rate_consistency", passed=False, detail="missing input: tax_rate", fields=fields)
+    if len(given) != 2:
+        return RuleResult(name="rate_consistency", passed=False, detail="missing input: two of subtotal, tax, total", fields=fields)
+    off, ship = discount or Decimal(0), shipping or Decimal(0)
+    if subtotal is None:
+        expected, actual, what = (total - ship) * rate / (100 + rate), tax, f"tax at {rate:g}% inside total {total}"
+    elif total is None:
+        base = subtotal - off
+        expected = base * rate / ((100 + rate) if inclusive else 100)
+        actual, what = tax, f"tax at {rate:g}% of {base}"
+    elif inclusive:  # prices include tax: the rate says nothing about subtotal against total
+        return RuleResult(name="rate_consistency", passed=False, detail="missing input: tax", fields=fields)
+    else:
+        base = subtotal - off
+        expected, actual, what = base * (100 + rate) / 100 + ship, total, f"total of {base} plus {rate:g}% tax"
+    expected = expected.quantize(Decimal("0.01"))
+    passed = abs(expected - actual) <= tolerance
+    verdict = "matches" if passed else "does not match"
+    return RuleResult(
+        name="rate_consistency", passed=passed,
+        detail=f"{what} is {expected}, which {verdict} the printed {actual}", fields=fields,
+    )
+
+
+def rate_consistency_rule(
+    field: str, texts: dict[str, str | None], rate: str | None, inclusive: bool = False
+) -> RuleResult | None:
+    """`check_rate_consistency` for `field` on these readings, or None when it does not apply.
+
+    `rate` is the printed rate text, given only when it was verified. Pairs, in order of preference: tax with
+    the subtotal (else the total); subtotal with the tax (else the total); total with the tax (else the subtotal).
+    A printed discount or shipping line that cannot be read makes it fail on a missing input.
+    """
+    if field not in ("subtotal", "tax", "total") or not rate or not present(field, texts):
+        return None
+    number = parse_rate(rate)
+    if number is None:
+        return None
+    partners = {"tax": ("subtotal", "total"), "subtotal": ("tax", "total"), "total": ("tax", "subtotal")}[field]
+    partner = next((p for p in partners if present(p, texts)), None)
+    if partner is None:
+        return None
+    for optional in ("discount", "shipping"):
+        if optional in texts and not present(optional, texts):
+            return RuleResult(name="rate_consistency", passed=False, detail=f"missing input: {optional}", fields=[field, partner])
+
+    def amount(name: str) -> Decimal | None:
+        return parse_amount(texts[name]) if name in texts and texts[name] else None
+
+    pair = {field: amount(field), partner: amount(partner)}
+    return check_rate_consistency(
+        Decimal(f"{number:g}"), discount=amount("discount"), shipping=amount("shipping"), inclusive=inclusive, **pair,
+    )

@@ -7,12 +7,8 @@ import pytest
 from app.loader import load_first_page
 from app.money import parse_amount
 from app.ocr import ocr_region
-from app.recovery import (
-    NullVisionProvider,
-    RecoveryBudget,
-    enhance,
-    recover_field,
-)
+from app import recovery as recovery_module
+from app.recovery import NullVisionProvider, enhance, read_step, skewed
 from make_fixtures import LAYOUT, make_invoice
 
 TOTAL = LAYOUT["total"]
@@ -44,10 +40,6 @@ def clean(tmp_path_factory):
     return load_first_page(path).image
 
 
-def accept_25000(text):
-    return "total matches" if text == "25,000.00" else None
-
-
 def test_blurred_total_unreadable_without_recovery(blurred):
     word = ocr_region(blurred, TOTAL)
     assert word is None or parse_amount(word.text) is None
@@ -76,160 +68,54 @@ def test_enhance_reduces_skew(clean):
     assert sharpness(enhance(skewed)) > sharpness(skewed)
 
 
-def test_vision_recovers_blurred_total(blurred):
+def test_vision_step_reads_the_region_and_reports_no_confidence(blurred):
     vision = FakeVision("25,000.00")
-    outcome = recover_field(blurred, "total", TOTAL, accept=accept_25000, vision=vision)
-    assert outcome.value == "25,000.00"
-    assert outcome.verification == "total matches"
-    assert outcome.attempts[-1].method == "vision_model"
-    assert outcome.attempts[-1].confidence is None
-    assert [a.attempt for a in outcome.attempts] == list(range(1, len(outcome.attempts) + 1))
+    assert read_step("vision_model", blurred, "total", TOTAL, vision) == ("25,000.00", None)
+    assert vision.calls == 1
 
 
-def test_null_vision_returns_no_value(blurred):
-    outcome = recover_field(blurred, "total", TOTAL, accept=accept_25000, vision=NullVisionProvider())
-    assert outcome.value is None and outcome.verification is None
-    assert [a.method for a in outcome.attempts] == ["enhance_reocr", "alt_ocr", "vision_model"]
-    assert outcome.attempts[-1].result is None
+def test_null_vision_reads_nothing(blurred):
+    assert read_step("vision_model", blurred, "total", TOTAL, NullVisionProvider()) == (None, None)
 
 
 def test_vision_exception_is_contained(blurred):
-    outcome = recover_field(
-        blurred, "total", TOTAL, accept=accept_25000, vision=FakeVision(RuntimeError("boom"))
-    )
-    assert outcome.value is None
-    assert outcome.attempts[-1].result is None
+    assert read_step("vision_model", blurred, "total", TOTAL, FakeVision(RuntimeError("boom"))) == (None, None)
 
 
 def test_vision_junk_reply_is_contained(blurred):
-    outcome = recover_field(blurred, "total", TOTAL, accept=accept_25000, vision=FakeVision(12345))
-    assert outcome.value is None
-    assert outcome.attempts[-1].result is None
+    assert read_step("vision_model", blurred, "total", TOTAL, FakeVision(12345)) == (None, None)
 
 
-def test_stops_at_first_accepted_reading(clean):
-    vision = FakeVision("25,000.00")
-    outcome = recover_field(
-        clean, "total", TOTAL,
-        accept=lambda t: "ok" if parse_amount(t) == Decimal("25000") else None,
-        vision=vision,
-    )
-    assert outcome.value is not None
-    assert len(outcome.attempts) == 1 and outcome.attempts[0].method == "enhance_reocr"
-    assert vision.calls == 0
+def test_a_step_failure_is_an_empty_reading_never_a_crash(blurred, monkeypatch):
+    def boom(*args):
+        raise ValueError("decoder")
+
+    monkeypatch.setitem(recovery_module.STEP_FUNCTIONS, "alt_ocr", boom)
+    assert read_step("alt_ocr", blurred, "total", TOTAL, NullVisionProvider()) == (None, None)
 
 
-def test_budget_limits_attempts(blurred):
-    outcome = recover_field(
-        blurred, "total", TOTAL, accept=accept_25000, vision=FakeVision("25,000.00"),
-        budget=RecoveryBudget(max_attempts=1),
-    )
-    assert len(outcome.attempts) == 1
+def test_missing_tesseract_is_raised_not_swallowed(blurred, monkeypatch):
+    import pytesseract
 
+    def missing(*args):
+        raise pytesseract.TesseractNotFoundError()
 
-def test_time_budget_stops_chain(blurred):
-    times = iter([0.0, 100.0, 100.0, 100.0])
-    outcome = recover_field(
-        blurred, "total", TOTAL, accept=accept_25000, vision=FakeVision("25,000.00"),
-        budget=RecoveryBudget(max_seconds=15.0), clock=lambda: next(times),
-    )
-    assert len(outcome.attempts) == 1
-
-
-def test_an_exception_in_the_acceptance_check_is_a_failed_attempt_never_a_crash(blurred):
-    def accept(text):
-        raise ValueError("substring not found")
-
-    outcome = recover_field(
-        blurred, "total", TOTAL, accept=accept, vision=FakeVision("Rs. 25,000.00"), budget=RecoveryBudget()
-    )
-    assert outcome.value is None and outcome.verification is None
-    assert len(outcome.attempts) == 3
-
-
-# --- T2: strategy steps, plan, per-attempt validation ---
-
-from app import recovery as recovery_module  # noqa: E402
-from app.recovery import plan_steps  # noqa: E402
-
-
-def test_default_steps_are_the_legacy_chain_enhance_alt_vision():
-    assert plan_steps(None, 3) == ["enhance_reocr", "alt_ocr", "vision_model"]
-
-
-def test_plan_reserves_the_last_slot_for_vision_when_the_budget_is_short():
-    ladder = ["alt_ocr", "preprocess_binarize", "enhance_reocr", "preprocess_contrast", "vision_model"]
-    assert plan_steps(ladder, 3) == ["alt_ocr", "preprocess_binarize", "vision_model"]
-    assert plan_steps(ladder, 2) == ["alt_ocr", "vision_model"]
-    assert plan_steps(ladder, 1) == ["alt_ocr"]
-    assert plan_steps(ladder, 5) == ladder
-    assert plan_steps(ladder, 9) == ladder
-
-
-def test_plan_without_vision_in_the_ladder_is_just_a_prefix():
-    assert plan_steps(["alt_ocr", "enhance_reocr", "preprocess_contrast"], 2) == ["alt_ocr", "enhance_reocr"]
-
-
-def test_a_missing_value_ladder_plans_nothing():
-    assert plan_steps([], 3) == []
+    monkeypatch.setitem(recovery_module.STEP_FUNCTIONS, "alt_ocr", missing)
+    with pytest.raises(pytesseract.TesseractNotFoundError):
+        read_step("alt_ocr", blurred, "total", TOTAL, NullVisionProvider())
 
 
 @pytest.mark.parametrize("step", ["preprocess_contrast", "preprocess_binarize", "enhance_reocr", "alt_ocr"])
 def test_each_preprocess_step_re_reads_a_clean_total(clean, step):
-    outcome = recover_field(
-        clean, "total", TOTAL, accept=lambda t: "ok" if parse_amount(t) == Decimal("25000") else None,
-        vision=NullVisionProvider(), steps=[step],
-    )
-    assert [a.method for a in outcome.attempts] == [step]
-    assert outcome.attempts[0].result  # every step really re-reads the region
+    text, conf = read_step(step, clean, "total", TOTAL, NullVisionProvider())
+    assert text and conf is not None  # every step really re-reads the region
     if step != "alt_ocr":  # the enlarged single-word read glues "Rs." to the digits: it reads, but needs its rule to judge
-        assert outcome.value is not None
+        assert parse_amount(text) == Decimal("25000")
 
 
-def test_deskew_step_straightens_a_skewed_crop_and_reads_it(clean, monkeypatch):
+def test_deskew_is_worth_trying_only_on_a_skewed_crop(clean, monkeypatch):
     monkeypatch.setattr(recovery_module, "_skew_angle", lambda gray: 0.0)
-    outcome = recover_field(clean, "total", TOTAL, accept=lambda t: None, vision=NullVisionProvider(),
-                            steps=["preprocess_deskew", "alt_ocr"])
-    assert [a.method for a in outcome.attempts] == ["alt_ocr"]  # no skew detected: the step would change nothing
+    assert not skewed(clean, TOTAL)
     monkeypatch.setattr(recovery_module, "_skew_angle", lambda gray: 2.0)
-    outcome = recover_field(clean, "total", TOTAL, accept=lambda t: None, vision=NullVisionProvider(),
-                            steps=["preprocess_deskew", "alt_ocr"])
-    assert [a.method for a in outcome.attempts] == ["preprocess_deskew", "alt_ocr"]
-
-
-def test_steps_run_in_the_given_order_within_the_budget(blurred):
-    outcome = recover_field(
-        blurred, "total", TOTAL, accept=lambda t: None, vision=FakeVision("x"),
-        steps=["alt_ocr", "preprocess_binarize", "enhance_reocr", "preprocess_contrast", "vision_model"],
-        budget=RecoveryBudget(max_attempts=3),
-    )
-    assert [a.method for a in outcome.attempts] == ["alt_ocr", "preprocess_binarize", "vision_model"]
-
-
-def test_each_attempt_reports_a_validation_result(blurred):
-    def judge(text):
-        return "failed" if text == "wrong" else "not_checked"
-
-    outcome = recover_field(
-        blurred, "total", TOTAL, accept=accept_25000, vision=FakeVision("25,000.00"), judge=judge,
-    )
-    assert len(outcome.validations) == len(outcome.attempts)
-    assert outcome.validations[-1] == "passed"
-    assert all(v == "not_checked" for v in outcome.validations[:-1])  # no reading -> not checked
-
-
-def test_judge_failure_is_reported_as_failed_for_a_reading_that_misses_the_rule(blurred):
-    outcome = recover_field(
-        blurred, "total", TOTAL, accept=accept_25000, vision=FakeVision("26,000.00"),
-        judge=lambda t: "failed",
-    )
-    assert outcome.value is None
-    assert outcome.validations[-1] == "failed"
-
-
-def test_a_crashing_judge_is_not_checked_never_a_crash(blurred):
-    def judge(text):
-        raise ValueError("x")
-
-    outcome = recover_field(blurred, "total", TOTAL, accept=accept_25000, vision=FakeVision("26,000.00"), judge=judge)
-    assert outcome.validations[-1] == "not_checked"
+    assert skewed(clean, TOTAL)
+    assert read_step("preprocess_deskew", clean, "total", TOTAL, NullVisionProvider())[0]

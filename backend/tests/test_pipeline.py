@@ -5,7 +5,8 @@ import pytest
 from PIL import Image
 
 from app.config import OPTIONAL_FIELDS
-from app.pipeline import FIELDS, process_document
+from app.heal import HealLimits
+from app.pipeline import FIELDS, process_document, run_document
 from app.recovery import NullVisionProvider
 from app.confidence import ACCEPT_THRESHOLD
 from app.schema import FieldStatus
@@ -47,24 +48,23 @@ def blurred_png(tmp_path_factory):
     return path
 
 
+def heal(path, vision=None):
+    return run_document(path, vision=vision, limits=HealLimits())[0]
+
+
 def test_clean_invoice_is_fully_verified_and_needs_no_vision(clean_png):
     vision = FakeVision()
-    result = process_document(clean_png, vision=vision)
+    result = heal(clean_png, vision)
     assert [f.field for f in result.fields] == ON_CLEAN_PAGE
     for record in result.fields:
-        assert record.status != FieldStatus.NOT_RECOVERABLE, record
-        assert record.source is not None
-        if record.status == FieldStatus.VERIFIED:
-            assert record.recovery_history == []
-        else:  # a low-confidence read (e.g. a long GSTIN) is re-checked, and the log says why
-            assert record.recovery_history[0].method == "ocr"
-            assert record.recovery_history[0].confidence < ACCEPT_THRESHOLD
+        assert record.status == FieldStatus.VERIFIED, record  # even the GSTIN: its check character confirms it
+        assert record.source is not None and record.recovery_history == []
     assert vision.calls == 0
-    assert result.warnings == []
+    assert result.warnings == [] and result.recovery_events == []
 
 
 def test_blurred_total_with_vision_is_recovered_verified(blurred_png):
-    result = process_document(blurred_png, vision=FakeVision())
+    result = heal(blurred_png, FakeVision())
     fields = by_field(result)
     total = fields["total"]
     assert total.status == FieldStatus.HEALED
@@ -78,20 +78,20 @@ def test_blurred_total_with_vision_is_recovered_verified(blurred_png):
     assert fields["tax"].status == FieldStatus.VERIFIED
 
 
-def test_blurred_total_without_vision_is_not_recoverable(blurred_png):
-    result = process_document(blurred_png, vision=NullVisionProvider())
-    fields = by_field(result)
+def test_blurred_total_without_vision_is_calculated_never_read(blurred_png):
+    initial = by_field(process_document(blurred_png))
+    assert initial["total"].status == FieldStatus.NOT_RECOVERABLE and initial["total"].reason == "Awaiting healing"
+    for name in ("subtotal", "tax"):  # the printed 18% confirms them although the total is unreadable
+        assert initial[name].status == FieldStatus.VERIFIED
+    fields = by_field(heal(blurred_png, NullVisionProvider()))
     total = fields["total"]
-    assert total.status == FieldStatus.NOT_RECOVERABLE
-    assert total.final_value is None
-    assert [a.method for a in total.recovery_history] == ["ocr", "enhance_reocr", "alt_ocr", "vision_model"]
-    # with the total unverifiable, subtotal and tax have no confirming rule: not recoverable, value kept
-    for name in ("subtotal", "tax"):
-        assert fields[name].status == FieldStatus.NOT_RECOVERABLE
-        assert fields[name].final_value is None and fields[name].original_value
+    assert total.status == FieldStatus.DERIVED and total.final_value == "25,000.00"
+    assert total.evidence.kind == "formula" and total.method == "derive"
+    methods = [a.method for a in total.recovery_history]
+    assert methods[0] == "ocr" and methods[-1] == "derive" and "vision_model" in methods
 
 
-def test_default_vision_is_null_and_never_fabricates(blurred_png):
+def test_the_initial_read_never_fabricates(blurred_png):
     total = by_field(process_document(blurred_png))["total"]
     assert total.status == FieldStatus.NOT_RECOVERABLE and total.final_value is None
 
@@ -99,7 +99,7 @@ def test_default_vision_is_null_and_never_fabricates(blurred_png):
 def test_misread_total_is_recovered_and_original_is_kept(tmp_path):
     path = tmp_path / "misread.png"
     make_invoice(path, subtotal=S, tax=T, total_text="Rs. 2,500.00")
-    total = by_field(process_document(path, vision=FakeVision()))["total"]
+    total = by_field(heal(path, FakeVision()))["total"]
     assert total.status == FieldStatus.HEALED
     assert total.original_value == "Rs. 2,500.00"
     assert total.final_value == "25,000.00"
@@ -108,7 +108,7 @@ def test_misread_total_is_recovered_and_original_is_kept(tmp_path):
 def test_misread_total_without_vision_keeps_the_original_reading(tmp_path):
     path = tmp_path / "misread.png"
     make_invoice(path, subtotal=S, tax=T, total_text="Rs. 2,500.00")
-    fields = by_field(process_document(path, vision=NullVisionProvider()))
+    fields = by_field(heal(path))
     assert fields["total"].status == FieldStatus.NOT_RECOVERABLE
     assert fields["total"].original_value == "Rs. 2,500.00"
     assert fields["total"].final_value is None
@@ -120,22 +120,24 @@ def test_misread_total_without_vision_keeps_the_original_reading(tmp_path):
 def test_arithmetic_alone_never_becomes_final(tmp_path):
     path = tmp_path / "no_total.png"
     make_invoice(path, subtotal=S, tax=T, omit_total=True)
-    fields = by_field(process_document(path, vision=FakeVision()))
+    fields = by_field(process_document(path))
     total = fields["total"]
-    assert total.status == FieldStatus.NOT_RECOVERABLE
+    assert total.status == FieldStatus.NOT_RECOVERABLE  # the initial read never calculates
     assert total.final_value is None and total.original_value is None
     assert total.recovery_history == []
 
 
-def test_vision_failure_still_finishes_not_recoverable(blurred_png):
-    result = process_document(blurred_png, vision=FakeVision(RuntimeError("provider down")))
-    assert by_field(result)["total"].status == FieldStatus.NOT_RECOVERABLE
+def test_vision_failure_still_finishes_without_a_read_value(blurred_png):
+    result = heal(blurred_png, FakeVision(RuntimeError("provider down")))
+    total = by_field(result)["total"]
+    assert total.status == FieldStatus.DERIVED  # no reading came back; the verified amounts still give it
+    assert any(a.method == "vision_model" and a.result is None for a in total.recovery_history)
 
 
 def test_blank_page_all_not_recoverable_no_crash(tmp_path):
     path = tmp_path / "blank.png"
     Image.fromarray(np.full((2339, 1654, 3), 255, dtype=np.uint8)).save(path)
-    result = process_document(path, vision=FakeVision())
+    result = process_document(path)
     assert [f.field for f in result.fields] == PRESENT  # optional fields have no record without a label
     assert all(f.status == FieldStatus.NOT_RECOVERABLE for f in result.fields)
     assert all(f.reason == "Not found on the document" for f in result.fields)
@@ -146,7 +148,7 @@ def test_multipage_pdf_warns(clean_png, tmp_path):
     pdf = tmp_path / "two.pdf"
     first = Image.open(clean_png).convert("RGB")
     first.save(pdf, "PDF", resolution=200.0, save_all=True, append_images=[first.copy()])
-    result = process_document(pdf, vision=NullVisionProvider())
+    result = process_document(pdf)
     assert any("Only page 1 of 2" in w for w in result.warnings)
     assert by_field(result)["total"].status == FieldStatus.VERIFIED
 
@@ -248,7 +250,7 @@ def test_a_non_ascii_gstin_from_vision_leaves_the_field_not_recoverable(tmp_path
         def read_region(self, image, field):
             return "२७AAPFU0939F1ZV" if field == "gstin" else None
 
-    result = process_document(path, vision=Vision())
+    result = heal(path, Vision())
     gstin = next(f for f in result.fields if f.field == "gstin")
     assert gstin.status.value == "not_recoverable"
     assert gstin.final_value is None
@@ -365,7 +367,7 @@ def _png(tmp_path, name="x.png", **kwargs):
 
 def test_discount_and_shipping_are_extracted_and_verified_by_the_totals_check(tmp_path):
     path, truth = _png(tmp_path, subtotal=Decimal("1000"), tax=Decimal("162"), discount=Decimal("100"), shipping=Decimal("50"))
-    result = process_document(path, vision=NullVisionProvider())
+    result = process_document(path)
     got = by_field(result)
     for field in ("discount", "shipping", "subtotal", "tax", "total"):
         assert got[field].final_value == truth[field] == got[field].original_value, field
@@ -377,29 +379,30 @@ def test_discount_and_shipping_are_extracted_and_verified_by_the_totals_check(tm
 
 def test_a_wrong_total_with_a_discount_is_not_accepted(tmp_path):
     path, _ = _png(tmp_path, subtotal=Decimal("1000"), tax=Decimal("162"), discount=Decimal("100"), total_text="Rs. 1,180.00")
-    got = by_field(process_document(path, vision=NullVisionProvider()))
+    got = by_field(process_document(path))
     assert got["total"].status == FieldStatus.NOT_RECOVERABLE and got["total"].final_value is None
     assert got["discount"].status == FieldStatus.NOT_RECOVERABLE
 
 
 def test_a_page_without_discount_or_shipping_has_no_record_for_them(clean_png):
-    got = by_field(process_document(clean_png, vision=NullVisionProvider()))
+    got = by_field(process_document(clean_png))
     assert "discount" not in got and "shipping" not in got and "vendor_email" in got
 
 
 def test_inclusive_prices_are_detected_and_the_tax_is_not_added_twice(tmp_path):
     path, truth = _png(tmp_path, subtotal=Decimal("1180"), tax=Decimal("180"), inclusive=True)
-    result = process_document(path, vision=NullVisionProvider())
+    result = process_document(path)
     got = by_field(result)
     assert result.tax_inclusive is True and truth["total"] == "Rs. 1,180.00"
     assert got["subtotal"].status == got["total"].status == FieldStatus.VERIFIED
     assert next(r for r in result.rule_results if r.name == "totals").passed is True
-    # the totals check does not read the tax here, so it cannot confirm it: nothing invents a verification
-    assert got["tax"].status == FieldStatus.NOT_RECOVERABLE and got["tax"].original_value == truth["tax"]
+    # the totals check does not read the tax here; the printed 18% inside the total confirms it instead
+    assert got["tax"].status == FieldStatus.VERIFIED and got["tax"].original_value == truth["tax"]
+    assert any(c.startswith("rate_consistency") for c in got["tax"].checks_passed)
 
 
 def test_tax_rate_is_verified_by_its_format_check(clean_png):
-    rate = by_field(process_document(clean_png, vision=NullVisionProvider()))["tax_rate"]
+    rate = by_field(process_document(clean_png))["tax_rate"]
     assert rate.status == FieldStatus.VERIFIED and rate.final_value == "18%"
     assert rate.checks_passed == ["tax_rate: 18% is a standard GST slab"]
 
@@ -414,19 +417,19 @@ def test_an_odd_tax_rate_is_not_verified(tmp_path):
     draw.rectangle((VALUE_X - 10, 1290, 1560, 1370), fill="white")
     draw.text((VALUE_X, 1300), "17%", fill="black", font=_font(44))
     image.save(path)
-    rate = by_field(process_document(path, vision=NullVisionProvider()))["tax_rate"]
+    rate = by_field(process_document(path))["tax_rate"]
     assert rate.status == FieldStatus.NOT_RECOVERABLE and rate.original_value == "17%" and rate.final_value is None
 
 
 def test_receipt_reads_vendor_rate_and_total_without_inventing_the_rest(tmp_path):
     path = tmp_path / "receipt.png"
     path.write_bytes(make_receipt())
-    got = by_field(process_document(path, vision=NullVisionProvider()))
+    got = by_field(process_document(path))
     truth = SAMPLE_TRUTH["receipt"]
-    for field in ("vendor_name", "vendor_address", "vendor_phone", "date", "tax_rate"):
+    for field in ("vendor_name", "vendor_address", "vendor_phone", "date", "tax_rate", "tax", "total"):
         assert got[field].status == FieldStatus.VERIFIED and got[field].final_value == truth[field], field
     assert got["total"].original_value == truth["total"] and got["tax"].original_value == truth["tax"]
     for field in ("invoice_number", "gstin", "customer_name", "subtotal"):
         assert got[field].status == FieldStatus.NOT_RECOVERABLE and got[field].original_value is None, field
-    # no subtotal on a receipt, so the totals check cannot run and the amounts wait for healing
-    assert got["total"].status == FieldStatus.NOT_RECOVERABLE
+    # no subtotal on a receipt, so the totals check cannot run: the printed rate links tax and total instead
+    assert got["total"].status == got["tax"].status == FieldStatus.VERIFIED

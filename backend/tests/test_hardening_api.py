@@ -302,7 +302,7 @@ def test_ocr_unavailable_is_a_fixed_503(client, monkeypatch):
     def boom(*a, **k):
         raise OcrUnavailable("/usr/bin/tesseract missing")
 
-    monkeypatch.setattr(main, "process_document", boom)
+    monkeypatch.setattr(main, "run_document", boom)
     response = client.post("/api/samples/clean")
     assert response.status_code == 503
     assert response.json() == {"detail": "Text recognition is unavailable on the server."}

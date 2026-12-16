@@ -33,9 +33,10 @@ from app.limits import (
     max_ocr_jobs_from_env,
     trust_proxy_from_env,
 )
-from app.loader import SUPPORTED_SUFFIXES, UnsupportedDocument, load_first_page
-from app.pipeline import OcrUnavailable, process_document
-from app.recovery import VisionProvider
+from app.loader import SUPPORTED_SUFFIXES, UnsupportedDocument
+from app.heal import HealLimits
+from app.pipeline import OcrUnavailable, run_document
+from app.recovery import NullVisionProvider, VisionProvider
 from app.samples import SAMPLE_NAMES, SAMPLES, render_sample
 from app.schema import DocumentResult
 from app.storage import make_store
@@ -169,10 +170,10 @@ def create_app(
             temp = uploads / f"{uuid.uuid4().hex}{suffix}"
             temp.write_bytes(data)
             try:
-                loaded = load_first_page(temp)
-                page = loaded.image
                 collector = ErrorCollector(provider, label)
-                result = process_document(temp, vision=collector, loaded=loaded)
+                vision = None if isinstance(provider, NullVisionProvider) else collector  # none: steps logged as skipped
+                # history is wired with the background jobs (Task 6); until then a document heals on its own
+                result, page = run_document(temp, vision=vision, limits=HealLimits.from_env(os.environ))
                 result.warnings.extend(collector.errors)
             except UnsupportedDocument as exc:
                 log.info("unreadable document: %s", exc)

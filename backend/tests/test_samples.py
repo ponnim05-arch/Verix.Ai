@@ -59,19 +59,20 @@ def test_the_list_endpoint(client):
 def test_clean_sample_has_nothing_to_review(client):
     doc = create(client, "clean")
     assert doc["filename"] == "sample-clean.png"
-    # The GSTIN word reads at OCR confidence ~0.6, so it is re-read and healed, as it always was (see test_pipeline).
-    assert [f["field"] for f in doc["fields"] if f["status"] != "verified"] == ["gstin"]
-    assert next(f for f in doc["fields"] if f["field"] == "gstin")["status"] == "healed"
+    # The GSTIN word reads at OCR confidence ~0.6, but its check character confirms it: verified as read.
+    assert [f["field"] for f in doc["fields"] if f["status"] != "verified"] == []
+    assert doc["recovery_events"] == []
     assert doc["events"][0]["kind"] == "upload"
     assert client.get(f"/api/documents/{doc['id']}").json() == doc
 
 
-def test_blurred_total_is_unreadable_and_nothing_is_invented(client):
+def test_blurred_total_is_unreadable_and_is_calculated_not_read(client):
     doc = create(client, "blurred_total")
     total = status_of(doc, "total")
-    assert total["status"] == "not_recoverable" and total["final_value"] is None
-    assert status_of(doc, "subtotal")["status"] == "not_recoverable"
-    assert status_of(doc, "tax")["status"] == "not_recoverable"
+    assert total["status"] == "derived" and total["final_value"] == "25,000.00"
+    assert total["evidence"]["formula"] == "total = subtotal - discount + shipping + tax"
+    assert status_of(doc, "subtotal")["status"] == "verified"  # confirmed by the printed 18%
+    assert status_of(doc, "tax")["status"] == "verified"
 
 
 def test_wrong_total_is_never_accepted(client):
@@ -83,11 +84,11 @@ def test_wrong_total_is_never_accepted(client):
     assert totals_rule["passed"] is False
 
 
-def test_missing_total_has_no_reading_and_no_value(client):
+def test_missing_total_has_no_reading_and_is_derived(client):
     doc = create(client, "missing_total")
     total = status_of(doc, "total")
-    assert total["status"] == "not_recoverable"
-    assert total["original_value"] is None and total["final_value"] is None
+    assert total["status"] == "derived" and total["method"] == "derive"
+    assert total["original_value"] is None and total["final_value"] == "25,000.00"
 
 
 def test_bad_gstin_fails_its_check_and_is_not_verified(client):
@@ -222,9 +223,9 @@ def test_defective_samples_fail_only_the_intended_fields(client, name):
     doc = create(client, name)
     failed = {f["field"] for f in doc["fields"] if f["status"] == "not_recoverable"}
     intended = {
-        "blurred_total": {"subtotal", "tax", "total"},
+        "blurred_total": set(),  # the total is derived
         "wrong_total": {"subtotal", "tax", "total"},
-        "missing_total": {"subtotal", "tax", "total"},
+        "missing_total": set(),  # the total is derived
         "bad_gstin": {"gstin"},
     }[name]
     assert failed == intended

@@ -109,3 +109,12 @@ def test_negative_result_is_not_derived():
 def test_inclusive_subtotal_keeps_the_tax_inside():
     d = derive("subtotal", {"total": "1,200.00", "discount": "0.00", "shipping": "20.00"}, inclusive=True)
     assert d.value == "1,180.00" and "tax" not in d.inputs
+
+
+def test_tax_from_the_printed_amounts_is_exact_and_preferred():
+    d = derive("tax", {"total": "25,000.00", "subtotal": "21,186.00", "discount": "0.00", "shipping": "0.00", "tax_rate": "18%"})
+    assert d.value == "3,814.00" and d.formula == "tax = total - subtotal + discount - shipping"
+
+
+def test_tax_formulas_that_disagree_give_no_answer():
+    assert derive("tax", {"total": "1,300.00", "subtotal": "1,000.00", "discount": "0.00", "shipping": "0.00", "tax_rate": "18%"}) is None

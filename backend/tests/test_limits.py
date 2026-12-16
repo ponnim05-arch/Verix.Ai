@@ -122,12 +122,3 @@ def test_client_ip_ignores_the_forwarded_header_unless_the_proxy_is_trusted():
     assert client_ip("10.0.0.1", "not an ip", trust_proxy=True) == "10.0.0.1"
     assert client_ip(None, None, trust_proxy=False) == "unknown"
     assert client_ip("10.0.0.1", "::1", trust_proxy=True) == "::1"
-
-
-def test_recovery_attempts_from_env():
-    from app.limits import recovery_attempts_from_env
-
-    assert recovery_attempts_from_env({}) == 3
-    assert recovery_attempts_from_env({"VERIX_RECOVERY_ATTEMPTS": "2"}) == 2
-    for bad in ("", "x", "-1", "0", "99", "２"):  # a recovery needs at least one attempt, at most 10
-        assert recovery_attempts_from_env({"VERIX_RECOVERY_ATTEMPTS": bad}) == 3

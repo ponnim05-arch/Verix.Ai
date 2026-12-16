@@ -114,8 +114,10 @@ def test_single_export_is_read_only(client, app, clean_bytes):
     assert "export" not in [e["kind"] for e in before["events"]]
 
 
-def test_export_labels_unrecoverable_fields_and_has_no_human_columns(client, blurred_bytes):
-    doc = upload(client, "blurred.png", blurred_bytes)
+def test_export_labels_unrecoverable_fields_and_has_no_human_columns(client):
+    from app.samples import render_sample
+
+    doc = upload(client, "wrong.png", render_sample("wrong_total"))
     rows = parse_csv(client.get(f"/api/documents/{doc['id']}/export?format=csv").text)
     assert not {"human_decision", "human_value"} & set(rows[0])
     row = next(r for r in rows if r[2] == "total")

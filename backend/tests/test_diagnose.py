@@ -88,30 +88,41 @@ def test_diagnosis_is_deterministic():
     assert diagnose(*args) == diagnose(*args)
 
 
-def test_every_category_has_a_strategy_and_vision_is_always_last():
+def test_every_category_has_a_strategy_ending_in_derive_then_history():
     assert set(STRATEGIES) == {
         "ocr_misread", "arithmetic_mismatch", "invalid_format", "missing_value", "low_confidence", "unreadable_region",
     }
     for category, ladder in STRATEGIES.items():
         assert len(set(ladder)) == len(ladder)
-        if ladder:
-            assert ladder[-1] == "vision_model", category
+        assert ladder[-2:] == ("derive", "history"), category
+
+
+CLEANUP = {"enhance_reocr", "alt_ocr", "preprocess_contrast", "preprocess_binarize", "preprocess_deskew"}
 
 
 @pytest.mark.parametrize(
-    "category, expected",
+    "category, first",
     [
-        ("unreadable_region", ["enhance_reocr", "alt_ocr", "preprocess_contrast", "preprocess_binarize", "preprocess_deskew", "vision_model"]),
-        ("ocr_misread", ["alt_ocr", "preprocess_binarize", "enhance_reocr", "preprocess_contrast", "preprocess_deskew", "vision_model"]),
-        ("arithmetic_mismatch", ["alt_ocr", "enhance_reocr", "preprocess_binarize", "preprocess_contrast", "preprocess_deskew", "vision_model"]),
-        ("invalid_format", ["preprocess_binarize", "alt_ocr", "enhance_reocr", "preprocess_contrast", "preprocess_deskew", "vision_model"]),
-        ("low_confidence", ["preprocess_contrast", "enhance_reocr", "alt_ocr", "preprocess_binarize", "preprocess_deskew", "vision_model"]),
-        ("missing_value", []),
+        ("unreadable_region", "enhance_reocr"),
+        ("ocr_misread", "alt_ocr"),
+        ("arithmetic_mismatch", "alt_ocr"),
+        ("invalid_format", "preprocess_binarize"),
+        ("low_confidence", "preprocess_contrast"),
     ],
 )
-def test_strategy_order_per_category(category, expected):
-    assert list(strategy_for(category)) == expected
+def test_strategy_order_depends_on_the_diagnosis(category, first):
+    ladder = list(strategy_for(category))
+    assert ladder[0] == first
+    assert set(ladder[:5]) == CLEANUP  # every clean-up step, then the other readings
+    assert ladder.index("text_layer") < ladder.index("vision_model")
 
 
-def test_a_missing_value_has_nothing_to_re_read():
-    assert strategy_for("missing_value") == ()
+def test_an_unreadable_region_tries_a_model_before_the_visible_characters():
+    ladder = strategy_for("unreadable_region")
+    assert ladder.index("vision_model") < ladder.index("constrained")
+    misread = strategy_for("arithmetic_mismatch")  # most characters are visible: check them first
+    assert misread.index("constrained") < misread.index("vision_model")
+
+
+def test_a_missing_value_has_nothing_to_re_read_and_tries_calculation_and_history_first():
+    assert strategy_for("missing_value") == ("text_layer", "derive", "history")

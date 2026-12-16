@@ -2,8 +2,8 @@
 
 `diagnose` looks at the machine reading, its OCR confidence and what the rules say about it, and returns
 one of six error categories, a short `detected_error` and a plain-language `diagnosis`. It never reads the
-image and never guesses: with nothing read it says so. `STRATEGIES` is the ordered ladder of recovery steps
-tried for each category (the recovery engine plans them against the attempt budget).
+image and never guesses: with nothing read it says so. `STRATEGIES` is the ordered list of healing strategies
+for each category (the healing loop fits it to the field and its attempt limit).
 """
 
 from dataclasses import dataclass
@@ -27,31 +27,41 @@ _LABELS = {
     "vendor_email": "vendor email", "discount": "discount", "shipping": "shipping", "tax_rate": "tax rate",
 }
 
-# Ordered ladders. Each is tried front to back; vision_model is always last (it is the slowest and the only
-# step that leaves the machine, and the budget planner keeps a slot for it). A missing value has no region to
-# re-read, so nothing is tried: it is never invented.
+# Ordered healing strategies per category: the re-read steps (image clean-up, enlarged re-read, the PDF text layer,
+# a vision model, a constrained re-read of the visible characters), then `derive` (calculate from verified amounts)
+# and `history` (earlier verified documents). The healing loop runs the re-reads first in this order, then derive,
+# then history, skipping what does not apply to a field (no region, no text layer, no rule to judge a vision
+# reading, not an amount, not fillable). A missing value has no region: only the text layer, a calculation or
+# history can supply it, so those come first. Nothing is ever invented: every result must pass the gate.
+_REST = ("derive", "history")
 STRATEGIES: dict[str, tuple[str, ...]] = {
-    # blur or noise: clean the image first
+    # blur or noise: clean the image first, then the text layer, a vision model, the visible characters
     "unreadable_region": (
-        "enhance_reocr", "alt_ocr", "preprocess_contrast", "preprocess_binarize", "preprocess_deskew", "vision_model",
+        "enhance_reocr", "preprocess_contrast", "preprocess_binarize", "alt_ocr", "preprocess_deskew",
+        "text_layer", "vision_model", "constrained", *_REST,
     ),
-    # wrong glyphs: bigger glyphs first (the resolution step), then clean strokes
+    # wrong glyphs: bigger glyphs first (the resolution step), then clean strokes; the visible characters before a model
     "ocr_misread": (
-        "alt_ocr", "preprocess_binarize", "enhance_reocr", "preprocess_contrast", "preprocess_deskew", "vision_model",
+        "alt_ocr", "preprocess_binarize", "enhance_reocr", "preprocess_contrast", "preprocess_deskew",
+        "text_layer", "constrained", "vision_model", *_REST,
     ),
     # one digit of an amount is wrong: resolution first
     "arithmetic_mismatch": (
-        "alt_ocr", "enhance_reocr", "preprocess_binarize", "preprocess_contrast", "preprocess_deskew", "vision_model",
+        "alt_ocr", "enhance_reocr", "preprocess_binarize", "preprocess_contrast", "preprocess_deskew",
+        "text_layer", "constrained", "vision_model", *_REST,
     ),
     # separators and layout characters: crisp strokes first
     "invalid_format": (
-        "preprocess_binarize", "alt_ocr", "enhance_reocr", "preprocess_contrast", "preprocess_deskew", "vision_model",
+        "preprocess_binarize", "alt_ocr", "enhance_reocr", "preprocess_contrast", "preprocess_deskew",
+        "text_layer", "vision_model", "constrained", *_REST,
     ),
     # a plausible but weak reading: lift contrast first
     "low_confidence": (
-        "preprocess_contrast", "enhance_reocr", "alt_ocr", "preprocess_binarize", "preprocess_deskew", "vision_model",
+        "preprocess_contrast", "enhance_reocr", "alt_ocr", "preprocess_binarize", "preprocess_deskew",
+        "text_layer", "vision_model", "constrained", *_REST,
     ),
-    "missing_value": (),
+    # nothing on the page to re-read
+    "missing_value": ("text_layer", *_REST),
 }
 
 
@@ -66,8 +76,11 @@ class Diagnosis:
     diagnosis: str
 
 
-def _label(field: str) -> str:
+def field_label(field: str) -> str:
     return _LABELS.get(field, field)
+
+
+_label = field_label
 
 
 def _shown(text: str, limit: int = 60) -> str:

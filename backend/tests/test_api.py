@@ -72,7 +72,8 @@ def test_list_counts_statuses(client, clean_bytes, blurred_bytes):
     clean, blurred = summaries["clean.png"], summaries["blurred.png"]
     assert clean["not_recoverable"] == 0 and clean["verified"] + clean["healed"] == 12
     assert clean["filled"] == 0 and clean["processing"] == "done"
-    assert blurred["not_recoverable"] == 3  # total unreadable; subtotal and tax lose their only check
+    # total unreadable: subtotal and tax are confirmed by the printed 18%, the total is calculated from them
+    assert blurred["not_recoverable"] == 0 and blurred["filled"] == 1
 
 
 def test_image_endpoint_returns_png(client, clean_bytes):
@@ -121,7 +122,7 @@ def test_missing_tesseract_returns_503_and_stores_nothing(client, clean_bytes, m
 
 
 def test_upload_decodes_the_document_only_once(client, clean_bytes, monkeypatch):
-    from app import loader, main, pipeline
+    from app import loader, pipeline
 
     calls = []
 
@@ -129,7 +130,6 @@ def test_upload_decodes_the_document_only_once(client, clean_bytes, monkeypatch)
         calls.append(path)
         return loader.load_first_page(path)
 
-    monkeypatch.setattr(main, "load_first_page", counting)
     monkeypatch.setattr(pipeline, "load_first_page", counting)
     assert upload(client, "invoice.png", clean_bytes).status_code == 201
     assert len(calls) == 1
@@ -217,7 +217,7 @@ def test_provider_none_turns_vision_off_even_when_the_server_has_a_default(spy_a
     assert response.status_code == 201
     assert spy.calls == 0 and seen == []
     total = next(f for f in response.json()["fields"] if f["field"] == "total")
-    assert total["status"] == "not_recoverable"
+    assert total["status"] == "derived"  # never read: calculated from the verified subtotal and tax
 
 
 def test_without_headers_the_server_default_is_used(spy_app, blurred_bytes):
@@ -266,7 +266,7 @@ def test_a_rejected_user_key_is_reported_as_a_warning_not_hidden(tmp_path, blurr
     assert response.status_code == 201
     body = response.json()
     total = next(f for f in body["fields"] if f["field"] == "total")
-    assert total["status"] == "not_recoverable"
+    assert total["status"] == "derived"  # the vision step failed; the verified amounts still give the total
     assert any("rejected" in w and "openrouter" in w.lower() for w in body["warnings"]), body["warnings"]
     assert USER_KEY not in response.text
 
@@ -330,7 +330,7 @@ def test_delete_all_documents_and_stats(client, clean_bytes, blurred_bytes):
     upload(client, "clean.png", clean_bytes)
     upload(client, "blurred.png", blurred_bytes)
     stats = client.get("/api/stats").json()
-    assert stats["documents"] == 2 and stats["not_recoverable"] == 3 and stats["verified"] + stats["healed"] > 12
+    assert stats["documents"] == 2 and stats["not_recoverable"] == 0 and stats["filled"] == 1 and stats["verified"] + stats["healed"] > 12
     assert client.delete("/api/documents").json() == {"deleted": 2}
     assert client.get("/api/documents").json() == []
     assert client.get("/api/stats").json()["documents"] == 0

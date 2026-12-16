@@ -106,12 +106,12 @@ def test_scenario_01_normal_clean_document(tmp_path):
 def test_scenario_02_low_confidence_field_is_never_verified(tmp_path):
     client, _ = make_client(tmp_path)
     doc = upload_sample(client, "blurred_total")
-    low = [f for f in doc["fields"] if f["confidence"] and f["confidence"]["level"] == "low"]
-    assert low, "the blurred sample must produce a low-confidence field"
-    for f in low:
-        assert f["status"] == "not_recoverable"
-        assert f["final_value"] is None  # a low-confidence reading is kept as the machine reading only
-        assert f["confidence"]["score"] < 0.60 and f["confidence"]["estimated"] is True
+    total = field(doc, "total")
+    first = total["recovery_history"][0]
+    assert first["method"] == "ocr" and (first["confidence"] is None or first["confidence"] < 0.60)
+    # the weak reading never becomes the value: nothing re-read passed the gate, so the total is calculated, labelled so
+    assert total["status"] == "derived" and total["final_value"] != first["result"]
+    assert total["evidence"]["kind"] == "formula" and total["confidence"] is None
     # and nothing that is verified is low
     assert all(f["confidence"]["level"] != "low" for f in doc["fields"] if f["status"] == "verified")
 
@@ -151,12 +151,14 @@ def test_scenario_05_unreadable_region_invents_nothing(tmp_path):
     client, _ = make_client(tmp_path)
     doc = upload_sample(client, "blurred_total")
     total = field(doc, "total")
-    assert total["status"] == "not_recoverable" and total["final_value"] is None
-    assert total["reason"] == "Awaiting healing"
-    assert not total["original_value"] or "25,000" not in total["original_value"]  # nothing derived and put in
-    assert total["confidence"] is None or total["confidence"]["level"] == "low"
+    assert not total["original_value"] or "25,000" not in total["original_value"]  # nothing read is replaced
     events = [e for e in doc["recovery_events"] if e["field"] == "total"]
-    assert events and events[-1]["outcome"] == "unsuccessful"
+    rereads = [e for e in events if e["method"] not in ("derive", "vision_model")]
+    assert rereads and all(e["outcome"] == "unsuccessful" for e in rereads)  # the region stayed unreadable
+    assert [e["outcome"] for e in events if e["method"] == "vision_model"] == ["skipped"]  # no provider
+    # the value is not a reading: it is calculated from verified amounts, with the formula and inputs stored
+    assert total["status"] == "derived" and events[-1]["method"] == "derive"
+    assert total["evidence"]["inputs"]["subtotal"] == field(doc, "subtotal")["final_value"]
 
 
 def test_scenario_05_a_blank_image_reads_nothing_and_invents_nothing(tmp_path):
@@ -166,7 +168,7 @@ def test_scenario_05_a_blank_image_reads_nothing_and_invents_nothing(tmp_path):
     assert response.status_code == 201
     doc = response.json()
     assert all(f["final_value"] is None and not f["original_value"] for f in doc["fields"])  # no invented value
-    assert all(f["status"] == "not_recoverable" and f["reason"] == "Not found on the document" for f in doc["fields"])
+    assert all(f["status"] == "not_recoverable" and f["reason"].startswith("Not found on the document") for f in doc["fields"])
     assert doc["outcome"] == "partial" and doc["summary"]["not_recoverable"] == len(doc["fields"])
     assert doc["summary"]["verified"] == 0
 
@@ -195,8 +197,9 @@ def test_scenario_06_a_re_read_that_no_rule_confirms_is_not_accepted(tmp_path):
     client, _ = make_client(tmp_path, vision=FakeVision("30,000.00"))
     result = client.post("/api/samples/blurred_total").json()
     total = field(result, "total")
-    assert total["status"] == "not_recoverable" and total["final_value"] is None
-    assert all(e["outcome"] != "recovered" for e in result["recovery_events"] if e["field"] == "total")
+    assert total["final_value"] != "30,000.00" and total["status"] != "healed"
+    assert all(e["outcome"] != "recovered" for e in result["recovery_events"] if e["field"] == "total" and e["method"] == "vision_model")
+    assert total["status"] == "derived"  # calculated from the verified subtotal and tax instead, and labelled so
 
 
 # ----------------------------------------------------------------------------- 7. unsuccessful recovery
@@ -208,7 +211,8 @@ def test_scenario_07_unsuccessful_recovery_preserves_the_original(tmp_path):
     assert total["original_value"] == "Rs. 26,000.00"  # preserved
     events = [e for e in doc["recovery_events"] if e["field"] == "total"]
     assert events and "recovered" not in {e["outcome"] for e in events}
-    assert {e["outcome"] for e in events} == {"unsuccessful"}
+    assert {e["outcome"] for e in events} == {"unsuccessful", "skipped"}
+    assert {e["method"] for e in events if e["outcome"] == "skipped"} == {"vision_model"}  # no provider configured
     assert all(e["original_value"] == "Rs. 26,000.00" for e in events)
     assert doc["outcome"] == "partial"
 

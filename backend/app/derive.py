@@ -4,7 +4,9 @@ The caller passes ONLY values whose status is verified or healed. A derived valu
 the equation that produced it, so the caller stores it as `derived` with the formula and inputs below.
 `discount` and `shipping` are inputs like any other: a caller that knows the page prints no such line
 passes "0.00" for it; a key that is missing (or None) is an unknown, and the answer is then None.
-Dates, text and the GSTIN are never derived.
+Dates, text and the GSTIN are never derived. The tax comes from the printed amounts (total - subtotal + discount
+- shipping) when they are given, else from the printed rate; when both are given and differ by more than 1.00 the
+answer is ambiguous and None.
 """
 
 from dataclasses import dataclass
@@ -12,6 +14,9 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from .extract import parse_rate
 from .money import format_amount, parse_amount
+
+
+AGREEMENT = Decimal("1.00")  # two formulas agree within this (the totals check's tolerance)
 
 
 @dataclass(frozen=True)
@@ -59,8 +64,13 @@ def derive(field: str, values: dict[str, str | None], *, inclusive: bool = False
         return build("tax = total * tax_rate / (100 + tax_rate)", ("total", "tax_rate"),
                      lambda total, tax_rate: total * tax_rate / (100 + tax_rate))
     if field == "tax":
-        return build("tax = (subtotal - discount) * tax_rate / 100", ("subtotal", "discount", "tax_rate"),
-                     lambda subtotal, discount, tax_rate: (subtotal - discount) * tax_rate / 100)
+        by_total = build("tax = total - subtotal + discount - shipping", ("total", "subtotal", "discount", "shipping"),
+                         lambda total, subtotal, discount, shipping: total - subtotal + discount - shipping)
+        by_rate = build("tax = (subtotal - discount) * tax_rate / 100", ("subtotal", "discount", "tax_rate"),
+                        lambda subtotal, discount, tax_rate: (subtotal - discount) * tax_rate / 100)
+        if by_total and by_rate and abs(parse_amount(by_total.value) - parse_amount(by_rate.value)) > AGREEMENT:
+            return None  # the printed amounts and the printed rate give two answers: no single value
+        return by_total or by_rate
     if field == "subtotal" and inclusive:
         return build("subtotal = total + discount - shipping", ("total", "discount", "shipping"),
                      lambda total, discount, shipping: total + discount - shipping)

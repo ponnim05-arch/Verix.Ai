@@ -72,11 +72,12 @@ def test_e2e_blurred_total_is_recovered_with_vision(vision_client, fixtures):
     assert total["recovery_history"][-1]["method"] == "vision_model"
 
 
-def test_e2e_blurred_total_without_a_key_is_not_recoverable(no_key_client, fixtures):
+def test_e2e_blurred_total_without_a_key_is_calculated_never_read(no_key_client, fixtures):
     body = post(no_key_client, fixtures["blurred"]).json()
     total = field(body, "total")
-    assert total["status"] == "not_recoverable" and total["final_value"] is None
-    assert field(body, "subtotal")["status"] == "not_recoverable"  # no verified total to confirm it
+    assert total["status"] == "derived" and total["final_value"] == "25,000.00"
+    assert total["original_value"] != "25,000.00" and total["evidence"]["kind"] == "formula"
+    assert field(body, "subtotal")["status"] == "verified"  # the printed 18% confirms subtotal and tax
     assert field(body, "subtotal")["original_value"] == "Rs. 21,186.00"
 
 

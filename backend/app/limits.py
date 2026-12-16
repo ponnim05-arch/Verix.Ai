@@ -13,8 +13,6 @@ MAX_UPLOADS_PER_10MIN = 10_000
 DEFAULT_MAX_DOCS_PER_WORKSPACE = 200
 DEFAULT_MAX_OCR_JOBS = 2
 MAX_OCR_JOBS = 16
-DEFAULT_RECOVERY_ATTEMPTS = 3
-MAX_RECOVERY_ATTEMPTS = 10
 WINDOW_SECONDS = 600
 
 
@@ -45,11 +43,6 @@ def max_docs_from_env(env: Mapping[str, str]) -> int:
 def max_ocr_jobs_from_env(env: Mapping[str, str]) -> int:
     """VERIX_MAX_OCR_JOBS: parallel OCR jobs, at least 1."""
     return _int_setting(env, "VERIX_MAX_OCR_JOBS", DEFAULT_MAX_OCR_JOBS, MAX_OCR_JOBS, minimum=1)
-
-
-def recovery_attempts_from_env(env: Mapping[str, str]) -> int:
-    """VERIX_RECOVERY_ATTEMPTS: re-read attempts per failing field in the initial pipeline (1 to 10, default 3)."""
-    return _int_setting(env, "VERIX_RECOVERY_ATTEMPTS", DEFAULT_RECOVERY_ATTEMPTS, MAX_RECOVERY_ATTEMPTS, minimum=1)
 
 
 def trust_proxy_from_env(env: Mapping[str, str]) -> bool:
