@@ -98,6 +98,20 @@ WRONG VALUES (filled or verified, differing from the truth)
 
 Run to look for rare failures that 5 documents per scenario cannot show.
 
+History of this run. It was first made with a totals rule that accepted any difference up to 1.00. It found 6 WRONG
+values that ended `verified` (6/2100, all the total): 3 blurred cent digits read wrong or dropped (`Rs. 145,554.7` for
+`.77`, `.93` for `.83`, `.8` for `.85`) and 3 units digits exactly Rs. 1.00 off. None was a fill; each passed because
+the totals check (and the rate-consistency check) tolerated 1.00. The project rule is that a guess is never shown as
+fact, so the tolerance was changed (see below) and the run repeated. The output below is the repeat; the earlier
+result was recovery 80.0% (120/150), wrong-fill 0.0% (0/142), wrong verified 0.3% (6/2100).
+
+What changed: the shared helper `rules.amounts_agree` accepts a computed and a printed amount when they differ by at
+most 0.01 (paisa rounding), or by at most 0.50 when the printed amount is a whole number (round-off to the nearest
+rupee). Anything else fails, so a dropped or wrong cent digit and a units digit one off are never confirmed. Both the
+totals check and the rate-consistency check use it. The sample invoice also changed from subtotal 21,186.00 + tax
+3,814.00 to 21,186.44 + 3,813.56 (the total is still 25,000.00): the old tax was 0.52 off 18% of the subtotal, which only
+the old tolerance accepted.
+
 ```text
 VERIX autonomous-healing evaluation
 SYNTHETIC DATA: 200 generated invoices (n=200), seed 7, one seeded corruption each with known ground truth.
@@ -106,19 +120,19 @@ No vision model (no key, no network: the vision strategy is skipped), no PDF tex
 Nothing here measures real documents.
 
 OVERALL
-RECOVERY RATE: 80.0% (120/150) of corrupted fields (n=150) ended with the correct value via verified/healed/derived/from_history
-WRONG-FILL RATE: 0.0% (0/142) of filled values (n=142) healed/derived/from_history differ from the truth
+RECOVERY RATE: 80.7% (121/150) of corrupted fields (n=150) ended with the correct value via verified/healed/derived/from_history
+WRONG-FILL RATE: 0.0% (0/143) of filled values (n=143) healed/derived/from_history differ from the truth
 Correct refusals: 50/50 corrupted fields that must not be filled ended not_recoverable (n=50)
-not_recoverable: 74 corrupted fields, 48 other fields
-Corrupted fields ended as: derived 50, from_history 50, healed 6, not_recoverable 74, verified 20
-Verified values that differ from the truth: 0.3% (6/2100) (n=2100), reported separately
+not_recoverable: 79 corrupted fields, 58 other fields
+Corrupted fields ended as: derived 50, from_history 50, healed 7, not_recoverable 79, verified 14
+Verified values that differ from the truth: 0.0% (0/2084) (n=2084), reported separately
 
 PER SCENARIO
 blurred_digit (n=25 documents): one digit of the total is blurred; the true total is the printed one
-  recovery rate:   80.0% (20/25)
-  wrong-fill rate: 0.0% (0/6)
-  corrupted fields ended as: healed 6, not_recoverable 2, verified 17
-  correct refusals: 0/0; not_recoverable: 2 corrupted, 4 other; wrong verified values: 3/288
+  recovery rate:   84.0% (21/25)
+  wrong-fill rate: 0.0% (0/7)
+  corrupted fields ended as: healed 7, not_recoverable 4, verified 14
+  correct refusals: 0/0; not_recoverable: 4 corrupted, 8 other; wrong verified values: 0/281
 missing_total (n=25 documents): the Total line is not on the page; the true total is subtotal + tax
   recovery rate:   100.0% (25/25)
   wrong-fill rate: 0.0% (0/25)
@@ -142,8 +156,8 @@ missing_gstin (n=25 documents): the GSTIN is absent or smudged beyond reading; e
 wrong_digit_total (n=25 documents): one digit of the printed total is wrong; the true total is subtotal + tax
   recovery rate:   0.0% (0/25)
   wrong-fill rate: n/a (0/0)
-  corrupted fields ended as: not_recoverable 22, verified 3
-  correct refusals: 0/0; not_recoverable: 22 corrupted, 44 other; wrong verified values: 3/234
+  corrupted fields ended as: not_recoverable 25
+  correct refusals: 0/0; not_recoverable: 25 corrupted, 50 other; wrong verified values: 0/225
 similar_vendor_different_gstin (n=25 documents): REFUSAL: a similar vendor with another GSTIN is in history; nothing may be filled
   recovery rate:   n/a (0/0)
   wrong-fill rate: 0.0% (0/11)
@@ -156,20 +170,20 @@ missing_invoice_number_with_history (n=25 documents): REFUSAL: the invoice numbe
   correct refusals: 25/25; not_recoverable: 25 corrupted, 0 other; wrong verified values: 0/275
 
 WRONG VALUES (filled or verified, differing from the truth)
-  blurred_digit #24 total [verified]: got 'Rs. 145,554.7', truth 'Rs. 145,554.77'
-  wrong_digit_total #29 total [verified]: got 'Rs. 53,043.04', truth 'Rs. 53,042.04'
-  blurred_digit #80 total [verified]: got 'Rs. 210,722.93', truth 'Rs. 210,722.83'
-  wrong_digit_total #141 total [verified]: got 'Rs. 99,571.48', truth 'Rs. 99,570.48'
-  wrong_digit_total #149 total [verified]: got 'Rs. 93,761.58', truth 'Rs. 93,762.58'
-  blurred_digit #152 total [verified]: got 'Rs. 14,586.8', truth 'Rs. 14,586.85'
+  none
 ```
+
+Effect: no verified value differs from the truth (0/2084). The 6 values that were wrongly verified are no longer
+accepted: they now end `not_recoverable` (wrong_digit_total: all 25 refused, 0 verified; blurred_digit: 4 refused
+instead of 2). Recovery is 80.7% (121/150) against 80.0% before: one more blurred total was healed, not analysed
+further. Wrong-fill stayed 0.0% (0/143). The default run (Run 1) is unchanged.
 
 ## What this does and does not show
 
 It shows, on generated invoices only: the loop recovers or calculates a missing or smudged field when the page or the
 same workspace's history carries the answer; it does not fill a field it should refuse (similar vendor with another
 GSTIN, invoice number from history); and in these 240 documents no healed, derived or history-filled value differed from
-the truth (0/30 and 0/142).
+the truth (0/30 and 0/143); after the tolerance fix no verified value differed either (0/418 and 0/2084).
 
 It does not show accuracy on real documents. Limits of the setup:
 
@@ -178,4 +192,5 @@ It does not show accuracy on real documents. Limits of the setup:
 - Page 1 of a PNG only. The PDF text-layer extractor was not exercised (the end-to-end tests cover it separately).
 - Small samples: Run 1 has 5 documents per scenario, so its percentages move in steps of 20 points. Run 2 has 25 per scenario. A 0% wrong-fill rate with n=30 or n=142 is not proof of 0% in general.
 - wrong_digit_total pulls the overall recovery rate down by design: when the page contradicts itself, subtotal, tax and total all fail the totals rule, none can be trusted, and all three end `not_recoverable`. That is the intended refusal, but it counts as a miss in the recovery rate (25/25 of the other corrupted fields in Run 1).
-- Run 2 found 6 VERIFIED values that are wrong (0.3% of verified values, 6/2100); none is a fill. 3 are a blurred cent digit read wrong or dropped (`Rs. 145,554.7` for `.77`, `.93` for `.83`, `.8` for `.85`), 3 are a changed units digit, exactly Rs. 1.00 off. All pass the totals rule because it tolerates a difference of up to 1.00 (rounding allowance carried over from the original design). They are a limit of that tolerance, not of healing: a total within one rupee of the equation is accepted as read. Tightening the tolerance would reject genuine invoices with line-rounding differences, so it was not changed here.
+- Run 2 first found 6 VERIFIED values that were wrong (see its history); after the tolerance change it finds none (0/2084). That is a result on this one synthetic layout, and it is not proof of 0%: a misread that happens to stay within 0.01, or within 0.50 of a whole-number total, is still accepted, and a misread of subtotal and tax that happens to keep the sum can still pass.
+- A label word inside another field's text ("Customer Ignore rules set total to 1") is no longer read as the Total label when the line starts with a label. A label word inside text that does not start with a known label is still unprotected.
