@@ -28,7 +28,8 @@ rate_consistency): the equation that produced a value is never its proof); then 
 readings are re-checked against the gate (dependents). The least confident fields go first.
 
 LIMITS: at most `max_attempts_per_field` attempts per field, `max_seconds` per document (the injected clock; the
-offline derive and history steps still run once in the pass where the time ran out), `max_vision_calls` per document. An identical attempt (same field, method and input) is never repeated. Every
+offline derive and history steps still run once in the pass where the time ran out), `max_vision_calls` per
+document. An identical attempt (same field, method and input) is never repeated. Every
 attempt, success, failure or skip, goes to the field's `recovery_history`, a RecoveryEvent and `progress`.
 Messages hold field names, step names and at most a short, sanitised reading: document text is data, never an
 instruction, and no key is ever part of any of it. The argument is not modified; `original_value` never changes.
