@@ -69,8 +69,8 @@ def doc_a():
 
 @pytest.fixture(scope="module")
 def doc_b():
-    """Same vendor and GSTIN as A, another invoice number; the vendor name and address are not on the page."""
-    return make_variant("clean", texts={"invoice_number": "INV-2025-0043"}, omit=("vendor_name", "vendor_address"))[0]
+    """Same vendor and GSTIN as A, another invoice number; the vendor name is smudged beyond reading."""
+    return make_variant("clean", texts={"invoice_number": "INV-2025-0043"}, smudge=("vendor_name",), smudge_radius=8)[0]
 
 
 @pytest.fixture
@@ -256,7 +256,7 @@ def test_filled_values_never_history_evidence(client, doc_a, doc_b):
     b = upload(client, doc_b)
     assert field(b, "vendor_name")["status"] == "from_history"
     assert client.delete(f"/api/documents/{a['id']}").status_code == 204  # only B (with a FILLED name) remains
-    c = upload(client, make_variant("clean", texts={"invoice_number": "INV-2025-0044"}, omit=("vendor_name", "vendor_address"))[0])
+    c = upload(client, make_variant("clean", texts={"invoice_number": "INV-2025-0044"}, smudge=("vendor_name",), smudge_radius=8)[0])
     assert field(c, "vendor_name")["status"] == "not_recoverable"
     assert field(c, "gstin")["status"] in ("verified", "healed")
 
@@ -265,7 +265,7 @@ def test_similar_name_with_a_different_gstin_is_not_used(client):
     for number in ("0050", "0051"):
         upload(client, make_variant("clean", texts={"invoice_number": f"INV-2025-{number}"})[0])
     other = make_variant(
-        "clean", texts={"gstin": other_gstin(), "invoice_number": "INV-2025-0052"}, omit=("vendor_name", "vendor_address")
+        "clean", texts={"gstin": other_gstin(), "invoice_number": "INV-2025-0052"}, smudge=("vendor_name",), smudge_radius=8
     )[0]
     body = upload(client, other)
     assert field(body, "gstin")["status"] in ("verified", "healed") and field(body, "gstin")["final_value"] == other_gstin()
@@ -462,3 +462,27 @@ def test_the_vision_key_never_reaches_storage_events_or_logs(tmp_path, monkeypat
         client, render_sample("clean"), headers={"X-Vision-Provider": "openrouter", "X-Vision-Key": KEY}
     ).json()["id"])
     assert failed["processing"] == "failed" and KEY not in json.dumps(failed) and KEY not in caplog.text
+
+
+# --- VERIX_INLINE_JOBS: serverless hosts run the job inside the request ---
+
+
+@pytest.mark.parametrize("value,inline", [("1", True), ("true", True), ("", False), ("0", False)])
+def test_inline_jobs_env_switch(tmp_path, monkeypatch, value, inline):
+    monkeypatch.setenv("VERIX_INLINE_JOBS", value)
+    monkeypatch.setenv("VERIX_UPLOADS_PER_10MIN", "0")
+    monkeypatch.setenv("VERIX_UPLOADS_PER_IP_10MIN", "0")
+    app = create_app(data_dir=tmp_path / "data", vision=NullVisionProvider())
+    assert app.state.jobs.inline is inline
+
+
+def test_inline_jobs_env_finishes_the_document_inside_the_request(tmp_path, monkeypatch):
+    monkeypatch.setenv("VERIX_INLINE_JOBS", "1")
+    monkeypatch.setenv("VERIX_UPLOADS_PER_10MIN", "0")
+    monkeypatch.setenv("VERIX_UPLOADS_PER_IP_10MIN", "0")
+    client = TestClient(create_app(data_dir=tmp_path / "data", vision=NullVisionProvider()))
+    response = post_png(client, render_sample("clean"))
+    assert response.status_code == 202
+    # no waiting: the very first read of the document is already the finished one
+    body = client.get(f"/api/documents/{response.json()['id']}").json()
+    assert body["processing"] == "done" and body["outcome"] == "complete"

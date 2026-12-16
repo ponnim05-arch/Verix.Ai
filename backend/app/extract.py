@@ -42,6 +42,19 @@ _TITLE_WORDS = frozenset({
 })
 _TITLE_KEYS = frozenset({"invoice", "bill", "receipt", "memo"})
 MAX_ADDRESS_LINES = 3
+# Tokens that make a line an address or a labelled/contact line, never a name.
+_ADDRESS_WORDS = frozenset({
+    "road", "rd", "street", "st", "nagar", "floor", "plot", "lane", "marg", "sector", "colony", "block", "phase",
+    "near", "opp", "opposite", "building", "bldg", "tower", "society", "chowk", "pin", "pincode", "district",
+    "flat", "shop", "no", "estate", "area", "highway", "hwy", "avenue", "ave",
+})
+_LABEL_WORDS = frozenset({
+    "invoice", "date", "gstin", "gst", "phone", "tel", "email", "mobile", "customer", "subtotal", "total", "bill",
+    "due", "pan", "cin", "fax",
+})
+_PIN = re.compile(r"(?<!\d)\d{6}(?!\d)")
+_GSTIN = re.compile(r"^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$")
+MIN_LETTER_SHARE = 0.7
 # Token that, directly before a label, makes it a different label ("Due Date" is not the date).
 NOT_BEFORE: dict[str, frozenset[str]] = {
     "date": frozenset({"due"}),
@@ -158,6 +171,32 @@ def _line_has_label(line: list[Word], tokens: list[str]) -> bool:
     )
 
 
+def _looks_like_name(words: list[Word]) -> bool:
+    """A name is mostly letters. Never an address (digits, PIN code, street words), a phone or e-mail, a GSTIN,
+    a date or a labelled line: a wrong name would otherwise pass as a clean, confident read."""
+    text = " ".join(w.text for w in words)
+    tokens = [_token(w) for w in words]
+    visible = [c for c in text if not c.isspace()]
+    letters = sum(c.isalpha() for c in visible)
+    if not visible or letters / len(visible) < MIN_LETTER_SHARE:
+        return False
+    if _PIN.search(text) or _plausible_phone(text) or _line_has_label(words, tokens):
+        return False
+    if any(t in _ADDRESS_WORDS or t in _LABEL_WORDS for t in tokens):
+        return False
+    for w in words:
+        raw = w.text.strip(".,;:()<>")
+        if _GSTIN.match(raw) or _EMAIL.match(raw) or (any(c.isdigit() for c in raw) and sum(c.isdigit() for c in raw) * 2 > len(raw)):
+            return False
+    return True
+
+
+def _not_address(line: list[Word], tokens: list[str]) -> bool:
+    """A contact or labelled line that ends the address even without a label the extractor knows."""
+    text = " ".join(w.text for w in line)
+    return _plausible_phone(text) or any(t in _LABEL_WORDS for t in tokens) or any(_GSTIN.match(w.text) for w in line)
+
+
 def _vendor_header(lines: list[list[Word]]) -> dict[str, Candidate]:
     """The vendor name is the first text line of the page that is not a title or a labelled line; the address
     is the unlabelled lines right under it (at most MAX_ADDRESS_LINES, no big gap)."""
@@ -174,6 +213,8 @@ def _vendor_header(lines: list[list[Word]]) -> dict[str, Candidate]:
     if _line_has_label(lines[index], [_token(w) for w in lines[index]]):
         return out
     name = lines[index]
+    if not _looks_like_name(name):
+        return out  # unreadable or absent name line: the next line is the address, not the name
     out["vendor_name"] = _candidate("vendor_name", name)
     address: list[list[Word]] = []
     previous = name
@@ -183,7 +224,7 @@ def _vendor_header(lines: list[list[Word]]) -> dict[str, Candidate]:
         gap = min(w.bbox[1] for w in line) - max(w.bbox[3] for w in previous)
         if (
             len(address) >= MAX_ADDRESS_LINES or not any(tokens) or _is_title(tokens)
-            or _line_has_label(line, tokens) or gap > 1.5 * height
+            or _line_has_label(line, tokens) or _not_address(line, tokens) or gap > 1.5 * height
         ):
             break
         address.append(line)
@@ -238,6 +279,9 @@ def extract_candidates(words: list[Word]) -> dict[str, Candidate]:
                     value = value[1:]
                 if value:
                     found[field] = _candidate(field, value)
+                    if field == "customer_name" and not _looks_like_name(value):
+                        # an address, phone, date... where the name should be: keep what was read, never accept it
+                        found[field] = Candidate(field, found[field].text, 0.0, found[field].bbox)
                     if field == "vendor_phone" and not _plausible_phone(found[field].text):
                         # letters or an e-mail address mixed into the "phone" (two lines merged by a skewed scan):
                         # keep what was read but give it no confidence, so it can never be accepted as it stands

@@ -255,3 +255,84 @@ def test_a_phone_mixed_with_other_text_gets_no_confidence_so_it_cannot_be_accept
 def test_a_clean_phone_keeps_its_confidence():
     found = extract_candidates(_words((("Tel", 100), ("+91", 500), ("20", 620), ("5551", 740), ("0142", 860))))
     assert found["vendor_phone"].text == "+91 20 5551 0142" and found["vendor_phone"].conf == 0.95
+
+
+# --- a vendor name that is unreadable or absent must never be replaced by the address line ---
+
+from app.samples import make_variant  # noqa: E402
+
+
+def _variant_candidates(**kwargs):
+    import cv2
+
+    png, _ = make_variant("clean", **kwargs)
+    return extract_candidates(ocr_words(cv2.imdecode(np.frombuffer(png, dtype=np.uint8), cv2.IMREAD_COLOR)))
+
+
+@pytest.mark.parametrize("variant", [{"smudge": ("vendor_name",), "smudge_radius": 8}, {"omit": ("vendor_name",)}])
+def test_unreadable_or_absent_vendor_name_is_not_the_street_address(variant):
+    found = _variant_candidates(**variant)
+    assert "vendor_name" not in found
+    assert "vendor_address" not in found  # the header is anchored on a name: no name, no address from it
+
+
+def test_a_smudged_vendor_name_read_as_letters_keeps_its_low_confidence():
+    found = _variant_candidates(smudge=("vendor_name",), smudge_radius=5)
+    assert found["vendor_name"].conf < 0.85 and found["vendor_name"].text != SAMPLE_TRUTH["clean"]["vendor_name"]
+
+
+def test_omitted_address_keeps_the_exact_name_and_gives_no_address():
+    found = _variant_candidates(omit=("vendor_address",))
+    assert found["vendor_name"].text == SAMPLE_TRUTH["clean"]["vendor_name"] and "vendor_address" not in found
+
+
+def test_an_omitted_customer_gives_no_name_and_a_smudged_one_is_not_a_confident_read():
+    assert not _variant_candidates(omit=("customer_name",))["customer_name"].text
+    smudged = _variant_candidates(smudge=("customer_name",), smudge_radius=8)["customer_name"]
+    assert smudged.conf < 0.85 or not smudged.text
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        ("14", "Industrial", "Estate"),
+        ("Pune,", "Maharashtra", "411001"),
+        ("MG", "Road", "Pune"),
+        ("Shivaji", "Nagar"),
+        ("Plot", "No", "5", "Sector", "9"),
+        ("+91", "20", "5551", "0142"),
+        ("accounts@zed.in",),
+        ("GSTIN", "27AAPFU0939F1ZV"),
+        ("Invoice", "INV-1"),
+        ("Date", "14/03/2025"),
+        ("2nd", "Floor", "Metro", "House"),
+    ],
+)
+def test_a_line_that_is_not_a_name_is_never_the_vendor_name(line):
+    found = extract_candidates(_words(tuple((t, 100 + 130 * i) for i, t in enumerate(line)), (("Phone", 100), ("98765", 500), ("43210", 620))))
+    assert "vendor_name" not in found
+
+
+@pytest.mark.parametrize("name", ["Zed Traders", "3M India Ltd", "Bharat Office Supplies Pvt Ltd", "A & B Stores"])
+def test_name_like_first_lines_are_still_taken(name):
+    line = tuple((t, 100 + 130 * i) for i, t in enumerate(name.split()))
+    found = extract_candidates(_words(line, (("5", 100), ("High", 220), ("Street", 340)), (("Phone", 100), ("98765", 500), ("43210", 620))))
+    assert found["vendor_name"].text == name and found["vendor_address"].text == "5 High Street"
+
+
+def test_the_address_stops_before_phone_email_and_invoice_lines_without_labels():
+    for stray in (("+91", "20", "5551", "0142"), ("accounts@zed.in",), ("Invoice", "INV-1"), ("GSTIN", "27AAPFU0939F1ZV"), ("Date", "14/03/2025")):
+        found = extract_candidates(_words(
+            (("Zed", 100), ("Traders", 220)),
+            (("5", 100), ("High", 220), ("Street", 340)),
+            tuple((t, 100 + 130 * i) for i, t in enumerate(stray)),
+            (("Customer", 100), ("Acme", 500)),
+        ))
+        assert found["vendor_address"].text == "5 High Street", stray
+
+
+@pytest.mark.parametrize("value", ["411001", "+91 20 5551 0142", "accounts@zed.in", "27AAPFU0939F1ZV", "14/03/2025"])
+def test_a_customer_value_that_is_not_a_name_gets_no_confidence(value):
+    line = (("Customer", 100),) + tuple((t, 500 + 130 * i) for i, t in enumerate(value.split()))
+    found = extract_candidates(_words(line))
+    assert found["customer_name"].conf == 0.0

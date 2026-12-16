@@ -91,6 +91,8 @@ def create_app(
     inline_jobs: bool = False,
 ) -> FastAPI:
     _configure_logging()
+    # VERIX_INLINE_JOBS=1: run each job inside its request (hosts such as Vercel freeze background threads)
+    inline_jobs = inline_jobs or os.environ.get("VERIX_INLINE_JOBS", "").strip().lower() in ("1", "true", "yes", "on")
     data_dir = Path(data_dir or os.environ.get("VERIX_DATA_DIR", "./data"))
     uploads = data_dir / "uploads"
     uploads.mkdir(parents=True, exist_ok=True)

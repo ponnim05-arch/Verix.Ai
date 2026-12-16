@@ -103,6 +103,22 @@ def test_clean_gstin_is_verified(tmp_path):
     assert all(f.status == FieldStatus.VERIFIED for f in result.fields), [f.field for f in result.fields if f.status != "verified"]
 
 
+def test_a_gstin_read_correctly_at_low_ocr_confidence_is_verified_without_healing(tmp_path, monkeypatch):
+    misread(monkeypatch, "gstin", VALID_GSTIN, conf=0.19)  # right characters, a doubtful word confidence
+    result, _ = run(sample(tmp_path, "clean"))
+    gstin = by_field(result)["gstin"]
+    assert gstin.status == FieldStatus.VERIFIED and gstin.final_value == VALID_GSTIN and gstin.recovery_history == []
+
+
+def test_a_gstin_misread_then_read_correctly_from_its_region_is_healed_not_verified(tmp_path, monkeypatch):
+    misread(monkeypatch, "gstin", "27AAPFU0939F12ZV", conf=0.19)  # 16 characters: the checksum rule fails
+    result, _ = run(sample(tmp_path, "clean"))
+    gstin = by_field(result)["gstin"]
+    assert gstin.status == FieldStatus.HEALED and gstin.final_value == VALID_GSTIN
+    assert gstin.original_value == "27AAPFU0939F12ZV"  # the first reading is kept as it was
+    assert gstin.recovery_history[0].result == "27AAPFU0939F12ZV" and gstin.recovery_history[-1].result == VALID_GSTIN
+
+
 def test_initial_read_leaves_unconfirmed_fields_awaiting_healing(tmp_path):
     result = process_document(sample(tmp_path, "wrong_total"), today=TODAY)
     for name in ("subtotal", "tax", "total"):

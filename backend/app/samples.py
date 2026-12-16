@@ -303,9 +303,10 @@ def make_blurred_photo(name: str) -> bytes:
 
 def make_variant(
     name: str = "clean", *, texts: dict[str, str] | None = None, smudge: tuple[str, ...] = (), omit: tuple[str, ...] = (),
+    smudge_radius: int = SMUDGE_RADIUS,
 ) -> tuple[bytes, dict[str, str]]:
     """PNG of sample `name` with single-line fields changed: `texts` replaces what is printed for a field,
-    `smudge` blurs that field's line until OCR reads it unreliably, `omit` leaves it off the page (`vendor_address` removes both address lines). Returns the PNG and the
+    `smudge` blurs that field's line (radius `smudge_radius`: 5 reads unreliably, 6+ not at all), `omit` leaves it off the page (`vendor_address` removes both address lines). Returns the PNG and the
     strings now printed (a smudged field is still listed, an omitted one is not)."""
     items, truth = invoice_items(subtotal=_SUBTOTAL, tax=_TAX, **{k: v for k, v in _OPTIONS[name].items() if k != "blur_total"})
     lines = {field: next(i for i in items if i.text == text and i.x == (LABEL_X if field == "vendor_name" else VALUE_X))
@@ -325,7 +326,7 @@ def make_variant(
     for field in smudge:
         line = lines[field]
         box = (line.x - 10, line.y - 10, 1600, line.y + line.size + 30)
-        image.paste(image.crop(box).filter(ImageFilter.GaussianBlur(SMUDGE_RADIUS)), box[:2])
+        image.paste(image.crop(box).filter(ImageFilter.GaussianBlur(smudge_radius)), box[:2])
     return _png(image), truth
 
 
