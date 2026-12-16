@@ -39,13 +39,16 @@ class OcrUnavailable(Exception):
     """Tesseract is not installed or not runnable: nothing can be read, so say so."""
 
 
+OCR_FAILED_WARNING = "Text recognition failed on page 1, so nothing could be read from it."
+
+
 def _safe_ocr(image: np.ndarray, warnings: list[str]) -> list[Word]:
     try:
         return ocr_words(image)
     except pytesseract.TesseractNotFoundError as exc:
         raise OcrUnavailable("Tesseract OCR is not installed or not on the PATH") from exc
-    except Exception as exc:  # an unreadable page must not crash the pipeline, but must be said
-        warnings.append(f"OCR failed on page 1: {exc}")
+    except Exception:  # an unreadable page must not crash the pipeline, but must be said: in a fixed sentence,
+        warnings.append(OCR_FAILED_WARNING)  # since an OCR error can carry a temp path or stderr
         return []
 
 

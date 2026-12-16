@@ -221,12 +221,13 @@ def test_fields_without_any_rule_may_still_be_verified_by_confidence(blank_png, 
 
 def test_ocr_crash_is_reported_not_silent(blank_png, monkeypatch):
     def boom(image):
-        raise RuntimeError("tesseract exploded")
+        raise RuntimeError("tesseract exploded reading /tmp/secret-upload.png")
 
     monkeypatch.setattr(pipeline_module, "ocr_words", boom)
     result = process_document(blank_png)
     assert all(f.status == FieldStatus.NOT_RECOVERABLE for f in result.fields)
-    assert any("OCR failed" in w and "tesseract exploded" in w for w in result.warnings)
+    # said in a fixed sentence: the API returns warnings, and an OCR error can carry a temp path or stderr
+    assert result.warnings == ["Text recognition failed on page 1, so nothing could be read from it."]
 
 
 def test_missing_tesseract_is_an_error_not_seven_empty_fields(blank_png, monkeypatch):

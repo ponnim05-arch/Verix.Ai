@@ -44,6 +44,8 @@ def test_rows_use_the_status_labels_and_only_stored_values():
     assert rows["date"]["verification_note"] == "Awaiting healing"
     assert rows["subtotal"]["recovery_status"] == "not_needed"
     assert rows["invoice_number"]["recovery_status"] == "healed"
+    # a healed vendor/invoice field passed the confidence gate, not necessarily a rule: the label claims only the gate
+    assert rows["invoice_number"]["recovery_status_label"] == "Auto-healed: re-read, passed the verification gate"
     assert rows["total"]["recovery_status"] == rows["vendor_name"]["recovery_status"] == "filled"
     assert rows["date"]["recovery_status"] == "not_attempted"
     assert rows["total"]["evidence_summary"] == "subtotal + tax (subtotal=21,186.00, tax=3,814.00)"

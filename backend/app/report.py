@@ -30,7 +30,7 @@ OUTCOME_LABELS = {
 RECOVERY_LABELS = {
     "not_needed": "Not needed",
     "not_attempted": "Not attempted",
-    "healed": "Auto-healed, verified by rule",
+    "healed": "Auto-healed: re-read, passed the verification gate",
     "filled": "Filled by the agent",
     "unsuccessful": "Unsuccessful",
 }
