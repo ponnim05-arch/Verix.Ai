@@ -37,10 +37,21 @@ describe('ValidationDetails', () => {
 
   it('names the recovery methods that were tried and the statuses of the fields it covers', () => {
     render(<ValidationDetails validation={failed} fields={[field('subtotal'), field('total', { status: 'verified' })]} />)
-    expect(screen.getByText('Recovery attempted: Enhanced re-read, Vision model')).toBeInTheDocument()
+    expect(screen.getByText('Tried: Enhanced re-read, Vision model')).toBeInTheDocument()
     const states = screen.getByText('Current state').nextElementSibling as HTMLElement
     expect(within(states).getByText('Not recoverable')).toBeInTheDocument()
     expect(within(states).getByText('Verified')).toBeInTheDocument()
+  })
+
+  it('says what came of each attempt and never claims a fill that did not happen', () => {
+    const gstin: Validation = {
+      ...failed, rule: 'gstin', label: 'GSTIN check', fields: ['gstin'], actual: { gstin: null },
+      attempted: ['vision_model', 'history'],
+      tried: ['vision model (skipped: no vision provider)', 'history lookup (no match)'],
+    }
+    const { container } = render(<ValidationDetails validation={gstin} fields={[field('gstin')]} />)
+    expect(screen.getByText('Tried: vision model (skipped: no vision provider), history lookup (no match)')).toBeInTheDocument()
+    expect(container.textContent).not.toMatch(/Filled from history|Recovery attempted/)
   })
 
   it('says plainly when no recovery was attempted', () => {

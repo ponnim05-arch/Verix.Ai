@@ -1,4 +1,4 @@
-import { CHECK_LABELS, failingFields, fieldLabel, methodLabel, plural, sortValidations, statusLabel } from '../lib/fields'
+import { attemptLabel, CHECK_LABELS, failingFields, fieldLabel, plural, sortValidations, statusLabel } from '../lib/fields'
 import type { FieldRecord, Validation } from '../types'
 import { CheckIcon, CrossIcon, MinusIcon } from './Icons'
 
@@ -28,7 +28,8 @@ function Header({ validation: v, forField }: { validation: Validation; forField?
 
 function Body({ validation: v, fields, forField }: { validation: Validation; fields: FieldRecord[]; forField?: string }) {
   const causes = failingFields(v)
-  const tried = (v.attempted ?? []).map(methodLabel)
+  // what came of each attempt, as the server words it; an older payload only names the methods tried
+  const tried = v.tried && v.tried.length > 0 ? v.tried : (v.attempted ?? []).map(attemptLabel)
   const involved = fields.filter((f) => v.fields.includes(f.field))
   return (
     <dl className="validation-body">
@@ -62,7 +63,7 @@ function Body({ validation: v, fields, forField }: { validation: Validation; fie
       <dt>What the agent did</dt>
       <dd>{v.suggestion}</dd>
       <dt>Recovery</dt>
-      <dd>{tried.length > 0 ? `Recovery attempted: ${tried.join(', ')}` : 'No recovery was attempted.'}</dd>
+      <dd>{tried.length > 0 ? `Tried: ${tried.join(', ')}` : 'No recovery was attempted.'}</dd>
       {involved.length > 0 && (
         <>
           <dt>Current state</dt>

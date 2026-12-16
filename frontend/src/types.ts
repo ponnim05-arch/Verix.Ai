@@ -114,6 +114,7 @@ export type Rule = string;
 export type Severity = "error" | "warning" | "info";
 export type Status = "passed" | "failed" | "not_applicable";
 export type Suggestion = string;
+export type Tried = string[];
 export type Validations = Validation[];
 export type Warnings = string[];
 
@@ -245,6 +246,7 @@ export interface Validation {
   severity: Severity;
   status: Status;
   suggestion: Suggestion;
+  tried?: Tried;
 }
 export interface Actual {
   [k: string]: string | null;

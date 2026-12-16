@@ -39,6 +39,11 @@ export const METHOD_LABELS: Record<Method, string> = {
 // A method key the server may add later still shows as itself rather than as "undefined".
 export const methodLabel = (method: string): string => (METHOD_LABELS as Record<string, string>)[method] ?? method
 
+// The same methods named as ATTEMPTS: an attempt may fail or be skipped, so a lookup is never called a fill and a
+// calculation is not called a result. METHOD_LABELS name the method behind a value that was accepted.
+const ATTEMPT_LABELS: Partial<Record<Method, string>> = { derive: 'Calculation', history: 'History lookup' }
+export const attemptLabel = (method: string): string => (ATTEMPT_LABELS as Record<string, string>)[method] ?? methodLabel(method)
+
 export const CATEGORY_LABELS: Record<RecoveryEvent['error_category'], string> = {
   ocr_misread: 'Characters misread',
   arithmetic_mismatch: 'Amounts do not add up',

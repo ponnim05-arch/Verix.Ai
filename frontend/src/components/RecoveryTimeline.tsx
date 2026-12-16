@@ -1,5 +1,5 @@
 import { percent } from '../lib/confidence'
-import { categoryLabel, fieldLabel, formatWhen, methodLabel, OUTCOME_LABELS, runLabel, VALIDATION_RESULT_LABELS, whyNotWorked } from '../lib/fields'
+import { attemptLabel, categoryLabel, fieldLabel, formatWhen, OUTCOME_LABELS, runLabel, VALIDATION_RESULT_LABELS, whyNotWorked } from '../lib/fields'
 import type { RecoveryEvent } from '../types'
 import { CheckIcon, CrossIcon, MinusIcon } from './Icons'
 
@@ -9,8 +9,16 @@ const RESULT_ICON = { passed: CheckIcon, failed: CrossIcon, not_checked: MinusIc
 const confidenceChange = (before: number | null, after: number | null) =>
   before === null && after === null ? 'confidence not reported' : `${before === null ? 'not reported' : percent(before)} to ${after === null ? 'not reported' : percent(after)}`
 
-function Value({ value }: { value: string | null }) {
-  return value === null ? <span className="value-missing">Not read</span> : <code className="mono">{value}</code>
+function Value({ value, missing = 'Not read' }: { value: string | null; missing?: string }) {
+  return value === null ? <span className="value-missing">{missing}</span> : <code className="mono">{value}</code>
+}
+
+// What the attempt produced, named for what the method does: a calculation and a lookup read nothing, and a
+// skipped step never ran.
+function produced(e: RecoveryEvent): { label: string; missing: string } {
+  if (e.method === 'derive') return { label: 'Calculated', missing: e.outcome === 'skipped' ? 'Not run' : 'No answer' }
+  if (e.method === 'history') return { label: 'From history', missing: e.outcome === 'skipped' ? 'Not run' : 'No match' }
+  return { label: 'Read', missing: e.outcome === 'skipped' ? 'Not run' : 'Not read' }
 }
 
 export function OutcomeBadge({ outcome }: { outcome: RecoveryEvent['outcome'] }) {
@@ -44,10 +52,10 @@ export function RecoveryTimeline({ events, showField = false }: { events: Recove
               const Result = RESULT_ICON[e.validation_result]
               const why = whyNotWorked(e)
               return (
-                <li key={e.id} className="rt-event" aria-label={`Attempt ${e.attempt}, ${methodLabel(e.method)}${showField ? `, ${fieldLabel(e.field)}` : ''}`}>
+                <li key={e.id} className="rt-event" aria-label={`Attempt ${e.attempt}, ${attemptLabel(e.method)}${showField ? `, ${fieldLabel(e.field)}` : ''}`}>
                   <div className="rt-head">
                     <strong>Attempt {e.attempt}</strong>
-                    <span className="rt-method">{methodLabel(e.method)}</span>
+                    <span className="rt-method">{attemptLabel(e.method)}</span>
                     {showField && <span className="tl-field">{fieldLabel(e.field)}</span>}
                     <OutcomeBadge outcome={e.outcome} />
                     <time className="mono tl-time" dateTime={e.at}>{formatWhen(e.at)}</time>
@@ -59,8 +67,14 @@ export function RecoveryTimeline({ events, showField = false }: { events: Recove
                   )}
                   <dl className="rt-facts">
                     <div>
-                      <dt>Read</dt>
-                      <dd><Value value={e.original_value} /> <span aria-hidden="true">→</span><span className="visually-hidden"> became </span> <Value value={e.recovered_value} /></dd>
+                      <dt>{produced(e).label}</dt>
+                      <dd>
+                        {e.method === 'derive' || e.method === 'history' ? (
+                          <Value value={e.recovered_value} missing={produced(e).missing} />
+                        ) : (
+                          <><Value value={e.original_value} /> <span aria-hidden="true">→</span><span className="visually-hidden"> became </span> <Value value={e.recovered_value} missing={produced(e).missing} /></>
+                        )}
+                      </dd>
                     </div>
                     <div>
                       <dt>Confidence</dt>

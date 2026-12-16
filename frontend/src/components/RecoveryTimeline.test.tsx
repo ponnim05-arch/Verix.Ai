@@ -87,4 +87,22 @@ describe('RecoveryTimeline', () => {
     const { container } = render(<RecoveryTimeline events={[]} />)
     expect(container).toBeEmptyDOMElement()
   })
+
+  it('names a lookup and a calculation for what they are, and a skipped step as not run', () => {
+    const events = [
+      ev({ id: 'h', field: 'vendor_name', method: 'history', original_value: null, recovered_value: null, validation_result: 'not_checked', outcome: 'unsuccessful' }),
+      ev({ id: 'd', field: 'total', attempt: 2, method: 'derive', original_value: null, recovered_value: '25,000.00', validation_result: 'not_checked', outcome: 'recovered' }),
+      ev({ id: 'v', field: 'total', attempt: 3, method: 'vision_model', original_value: null, recovered_value: null, validation_result: 'not_checked', outcome: 'skipped' }),
+    ]
+    const { container } = render(<RecoveryTimeline events={events} />)
+    expect(container.textContent).not.toMatch(/Filled from history/)
+    const lookup = screen.getByRole('listitem', { name: /History lookup/ })
+    expect(within(lookup).getByText('No match')).toBeInTheDocument()
+    const calc = screen.getByRole('listitem', { name: /Calculation/ })
+    expect(within(calc).getByText('Calculated')).toBeInTheDocument()
+    expect(within(calc).queryByText('Read')).toBeNull()
+    expect(within(calc).getByText('25,000.00')).toBeInTheDocument()
+    const vision = screen.getByRole('listitem', { name: /Vision model/ })
+    expect(within(vision).getByText('Not run')).toBeInTheDocument()
+  })
 })

@@ -175,7 +175,7 @@ describe('FieldTable', () => {
       expect(screen.getByRole('heading', { name: 'Totals check' })).toBeInTheDocument()
       expect(screen.queryByRole('heading', { name: 'Date check' })).not.toBeInTheDocument()
       expect(screen.getByText('Cannot be checked: total could not be read.')).toBeInTheDocument()
-      expect(screen.getByText('Recovery attempted: Enhanced re-read')).toBeInTheDocument()
+      expect(screen.getByText('Tried: Enhanced re-read')).toBeInTheDocument()
     })
 
     it('lists a failed check that only covers a verified field without calling that field failed', async () => {

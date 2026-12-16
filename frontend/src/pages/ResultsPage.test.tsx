@@ -130,7 +130,7 @@ describe('ResultsPage evidence, summary and checks', () => {
     const headings = within(section).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
     expect(headings).toEqual(['Totals check', 'Date check'])
     expect(within(section).getByText('Cannot be checked: total could not be read.')).toBeVisible()
-    expect(within(section).getByText('Recovery attempted: Enhanced re-read')).toBeInTheDocument()
+    expect(within(section).getByText('Tried: Enhanced re-read')).toBeInTheDocument()
   })
 
   it('falls back to the plain rule list for a document with no validations', async () => {
