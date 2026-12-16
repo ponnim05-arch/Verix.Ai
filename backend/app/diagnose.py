@@ -12,7 +12,7 @@ from typing import Literal
 
 from app.confidence import ACCEPT_THRESHOLD
 from app.money import parse_amount
-from app.rules import AMOUNT_FIELDS, RULE_INPUTS, check_gstin, parse_date, present, run_rule
+from app.rules import AMOUNT_FIELDS, check_gstin, parse_date, present, rule_inputs, run_rule
 
 ErrorCategory = Literal[
     "ocr_misread", "arithmetic_mismatch", "invalid_format", "missing_value", "low_confidence", "unreadable_region",
@@ -86,7 +86,7 @@ def _low_confidence(label: str, ocr_conf: float | None, why: str) -> Diagnosis:
 
 def diagnose(
     field: str, reading: str | None, ocr_conf: float | None, texts: dict[str, str | None], today: date,
-    *, has_region: bool = True,
+    *, has_region: bool = True, inclusive: bool = False,
 ) -> Diagnosis:
     """Classify why `field` is failing. `texts` are the current readings of every field (for the rules)."""
     label = _label(field)
@@ -121,14 +121,14 @@ def diagnose(
                 f"The {label} contains characters that cannot be part of an amount (l for 1, O for 0, a stray comma or "
                 "symbol). One of them was probably misread. VERIX will re-read the region at a larger size and cleaner.",
             )
-        inputs = RULE_INPUTS["totals"]
+        inputs = rule_inputs("totals", trial, inclusive)
         if all(present(f, trial) for f in inputs):
-            outcome = run_rule("totals", trial, today)
+            outcome = run_rule("totals", trial, today, inclusive=inclusive)
             if not outcome.passed:
                 return Diagnosis(
                     "arithmetic_mismatch",
                     outcome.detail,
-                    f"The subtotal, tax and total do not add up, so at least one of them was misread; the {label} is "
+                    f"The amounts on the page do not add up (subtotal, discount, shipping, tax, total), so at least one of them was misread; the {label} is "
                     "the one VERIX re-reads first. A matching value must come from the document, never from arithmetic alone.",
                 )
         else:

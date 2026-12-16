@@ -102,6 +102,7 @@ export type Healed = number;
 export type NotRecoverable = number;
 export type ValidationsFailed = number;
 export type Verified = number;
+export type TaxInclusive = boolean;
 export type ValidatedOn = string | null;
 export type Attempted = string[];
 export type Expected = string;
@@ -126,6 +127,7 @@ export interface DocumentResult {
   recovery_events?: RecoveryEvents;
   rule_results: RuleResults;
   summary?: Summary | null;
+  tax_inclusive?: TaxInclusive;
   validated_on?: ValidatedOn;
   validations?: Validations;
   warnings?: Warnings;

@@ -33,11 +33,11 @@ def upload(client, name, data):
     return client.post("/api/documents", files={"file": (name, data)})
 
 
-def test_upload_clean_png_returns_201_with_eight_fields(client, clean_bytes):
+def test_upload_clean_png_returns_201_with_twelve_fields(client, clean_bytes):
     response = upload(client, "invoice.png", clean_bytes)
     assert response.status_code == 201
     body = response.json()
-    assert len(body["fields"]) == 8  # the 7 labelled fields + vendor_name (no vendor header is read yet)
+    assert len(body["fields"]) == 12  # every field the page prints (no discount or shipping line)
     assert body["filename"] == "invoice.png"
     assert body["id"]
 
@@ -70,9 +70,9 @@ def test_list_counts_statuses(client, clean_bytes, blurred_bytes):
     upload(client, "blurred.png", blurred_bytes)
     summaries = {s["filename"]: s for s in client.get("/api/documents").json()}
     clean, blurred = summaries["clean.png"], summaries["blurred.png"]
-    assert clean["not_recoverable"] == 1 and clean["verified"] + clean["healed"] == 7  # vendor_name is not found
+    assert clean["not_recoverable"] == 0 and clean["verified"] + clean["healed"] == 12
     assert clean["filled"] == 0 and clean["processing"] == "done"
-    assert blurred["not_recoverable"] == 4  # total unreadable; subtotal and tax lose their only check; vendor_name
+    assert blurred["not_recoverable"] == 3  # total unreadable; subtotal and tax lose their only check
 
 
 def test_image_endpoint_returns_png(client, clean_bytes):
@@ -330,7 +330,7 @@ def test_delete_all_documents_and_stats(client, clean_bytes, blurred_bytes):
     upload(client, "clean.png", clean_bytes)
     upload(client, "blurred.png", blurred_bytes)
     stats = client.get("/api/stats").json()
-    assert stats["documents"] == 2 and stats["not_recoverable"] == 5 and stats["verified"] + stats["healed"] > 7
+    assert stats["documents"] == 2 and stats["not_recoverable"] == 3 and stats["verified"] + stats["healed"] > 12
     assert client.delete("/api/documents").json() == {"deleted": 2}
     assert client.get("/api/documents").json() == []
     assert client.get("/api/stats").json()["documents"] == 0
@@ -364,9 +364,9 @@ def test_a_6300_square_upload_is_a_422_with_a_fixed_message(client, tmp_path):
 
 def test_upload_returns_confidence_validations_and_summary(client, clean_bytes):
     body = upload(client, "invoice.png", clean_bytes).json()
-    assert body["outcome"] == "partial" and body["processing"] == "done"  # vendor_name is not found yet
-    assert body["summary"]["fields"] == 8 and body["summary"]["validations_failed"] == 0
-    assert body["summary"]["not_recoverable"] == 1 and body["summary"]["derived"] == 0
+    assert body["outcome"] == "complete" and body["processing"] == "done"
+    assert body["summary"]["fields"] == 12 and body["summary"]["validations_failed"] == 0
+    assert body["summary"]["not_recoverable"] == 0 and body["summary"]["derived"] == 0
     assert [v["rule"] for v in body["validations"]] == [
         "totals", "gst_rate", "date", "gstin", "required", "invoice_number"]
     total = next(f for f in body["fields"] if f["field"] == "total")

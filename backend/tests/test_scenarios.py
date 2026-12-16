@@ -16,6 +16,7 @@ import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
+from app.export import neutralise
 from app.main import create_app
 from app.recovery import NullVisionProvider
 from docfactory import make_client as make_stored_client, rich_fields, store_doc
@@ -88,18 +89,17 @@ def csv_rows(text):
 def test_scenario_01_normal_clean_document(tmp_path):
     client, _ = make_client(tmp_path)
     doc = upload_sample(client, "clean")
-    assert len(doc["fields"]) == 8
-    read = [f for f in doc["fields"] if f["field"] != "vendor_name"]  # no vendor header is read yet (Task 3)
+    assert len(doc["fields"]) == 12  # discount and shipping are not printed on the sample, so have no record
+    read = doc["fields"]
     assert all(f["status"] in ("verified", "healed") for f in read)
-    assert field(doc, "vendor_name")["status"] == "not_recoverable"
-    assert field(doc, "vendor_name")["reason"] == "Not found on the document"
-    assert doc["processing"] == "done" and doc["outcome"] == "partial"
-    assert doc["summary"]["not_recoverable"] == 1 and doc["summary"]["validations_failed"] == 0
+    assert field(doc, "vendor_name")["status"] == "verified"
+    assert doc["processing"] == "done" and doc["outcome"] == "complete"
+    assert doc["summary"]["not_recoverable"] == 0 and doc["summary"]["validations_failed"] == 0
     assert all(v["status"] == "passed" for v in doc["validations"])
     for f in read:
         assert f["confidence"]["estimated"] is True and f["confidence"]["signals"]  # real signals, labelled estimated
         assert f["source"]["page"] == 1 and f["source"]["bbox"]  # evidence points at the page
-    assert client.get("/api/stats").json()["not_recoverable"] == 1
+    assert client.get("/api/stats").json()["not_recoverable"] == 0
 
 
 # ----------------------------------------------------------------------------- 2. low-confidence field
@@ -243,7 +243,8 @@ def test_scenario_12_csv_export(exported):
     assert response.status_code == 200 and response.headers["content-type"].startswith("text/csv")
     rows = csv_rows(response.text)
     assert [r["field"] for r in rows] == [
-        "invoice_number", "date", "vendor_name", "gstin", "customer_name", "subtotal", "tax", "total"]
+        "invoice_number", "date", "vendor_name", "vendor_address", "vendor_phone", "vendor_email", "gstin",
+        "customer_name", "subtotal", "tax_rate", "tax", "total"]
     for column in ("confidence_score", "confidence_level", "recovery_status", "validation_result", "source_page"):
         assert column in rows[0]
     assert "human_decision" not in rows[0]
@@ -267,7 +268,7 @@ def test_scenario_13_json_export_and_all_three_formats_agree(exported):
     assert [r["field"] for r in rows] == [f["field"] for f in doc["fields"]]
     for csv_row, row in zip(rows, doc["fields"]):
         assert csv_row["status"] == row["status"]
-        assert csv_row["final_value"] == (row["final_value"] or "")
+        assert csv_row["final_value"] == neutralise(row["final_value"] or "")  # a "+91 ..." phone gets the formula guard
         assert csv_row["recovery_status"] == row["recovery_status"]
         assert csv_row["validation_result"] == row["validation_result"]
     # JSON == PDF: states, values, summary numbers

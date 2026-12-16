@@ -14,8 +14,12 @@ RULE_INPUTS: dict[str, tuple[str, ...]] = {
     "date": ("date",),
     "gstin": ("gstin",),
 }
-AMOUNT_FIELDS = {"subtotal", "tax", "total"}
+# Optional inputs of a rule: they take part only when the document prints that label (the key is in `texts`).
+OPTIONAL_INPUTS: dict[str, tuple[str, ...]] = {"totals": ("discount", "shipping"), "gst_rate": ("discount",)}
+AMOUNT_FIELDS = {"subtotal", "tax", "total", "discount", "shipping"}
 _GST_RATES = (0, 5, 12, 18, 28)
+# Rates an invoice may print (the tax_rate check); 0.25 and 3 are the special precious-goods slabs.
+_PRINTED_RATES = (Decimal("0"), Decimal("0.25"), Decimal("3"), Decimal("5"), Decimal("12"), Decimal("18"), Decimal("28"))
 _GST_TOLERANCE_POINTS = Decimal("0.5")
 _DATE_FORMATS = ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d")
 # ASCII only: \d would also match Devanagari, Arabic-Indic and full-width digits, which are not GSTIN characters.
@@ -46,40 +50,62 @@ def _missing(name: str, fields: list[str], **inputs: object) -> RuleResult | Non
 
 def check_totals(
     subtotal: Decimal | None,
+    discount: Decimal | None,
+    shipping: Decimal | None,
     tax: Decimal | None,
     total: Decimal | None,
+    inclusive: bool = False,
     tolerance: Decimal = Decimal("1.00"),
 ) -> RuleResult:
+    """total == subtotal - discount + shipping + tax (inclusive prices: the tax is already inside the subtotal).
+
+    `discount` and `shipping` are None when the document prints no such line (they count as 0); the caller
+    passes a value only for a line that was printed. An unreadable printed line must not reach here as None:
+    run_rule reports it as a missing input instead.
+    """
     fields = ["subtotal", "tax", "total"]
-    absent = _missing("totals", fields, subtotal=subtotal, tax=tax, total=total)
+    absent = _missing("totals", fields, subtotal=subtotal, total=total, **({} if inclusive else {"tax": tax}))
     if absent:
         return absent
-    expected = subtotal + tax
+    off, ship = discount or Decimal(0), shipping or Decimal(0)
+    expected = subtotal - off + ship + (Decimal(0) if inclusive else tax)
+    parts = f"subtotal {subtotal}" + (f" - discount {off}" if discount is not None else "")
+    parts += f" + shipping {ship}" if shipping is not None else ""
+    parts += " (tax included)" if inclusive else f" + tax {tax}"
     if abs(expected - total) <= tolerance:
-        return RuleResult(
-            name="totals",
-            passed=True,
-            detail=f"subtotal {subtotal} + tax {tax} = {expected} matches total {total}",
-            fields=fields,
-        )
-    return RuleResult(
-        name="totals",
-        passed=False,
-        detail=f"expected total {expected} (subtotal {subtotal} + tax {tax}) but read {total}",
-        fields=fields,
-    )
+        return RuleResult(name="totals", passed=True, detail=f"{parts} = {expected} matches total {total}", fields=fields)
+    return RuleResult(name="totals", passed=False, detail=f"expected total {expected} ({parts}) but read {total}", fields=fields)
 
 
-def check_gst_rate(subtotal: Decimal | None, tax: Decimal | None) -> RuleResult:
+def check_tax_rate(rate: Decimal | None) -> RuleResult:
+    """A printed tax rate is one of the standard slabs. Format only: it says nothing about the tax amount."""
+    fields = ["tax_rate"]
+    absent = _missing("tax_rate", fields, tax_rate=rate)
+    if absent:
+        return absent
+    if rate in _PRINTED_RATES:
+        return RuleResult(name="tax_rate", passed=True, detail=f"{rate:g}% is a standard GST slab", fields=fields)
+    return RuleResult(name="tax_rate", passed=False, detail=f"{rate:g}% is not a standard GST slab", fields=fields)
+
+
+def check_gst_rate(
+    subtotal: Decimal | None,
+    tax: Decimal | None,
+    discount: Decimal | None = None,
+    inclusive: bool = False,
+) -> RuleResult:
+    """Plausibility hint: tax over the taxable base is a standard slab. The base is the subtotal less any
+    discount (and, when prices include tax, less the tax itself)."""
     fields = ["subtotal", "tax"]
     absent = _missing("gst_rate", fields, subtotal=subtotal, tax=tax)
     if absent:
         return absent
-    if subtotal == 0:
+    base = subtotal - (discount or Decimal(0)) - (tax if inclusive else Decimal(0))
+    if base == 0:
         return RuleResult(
             name="gst_rate", passed=False, detail="subtotal is zero", fields=fields
         )
-    rate = tax / subtotal * 100
+    rate = tax / base * 100
     nearest = min(_GST_RATES, key=lambda r: abs(rate - r))
     if nearest == 0:
         passed = tax == 0  # a small non-zero tax is a misread, not a 0% invoice
@@ -150,17 +176,50 @@ def present(field: str, texts: dict[str, str | None]) -> bool:
     return bool(value)
 
 
-def run_rule(name: str, texts: dict[str, str | None], today: date) -> RuleResult:
-    """Evaluate the named rule on field texts (amounts are parsed here). One implementation for everyone."""
+def rule_inputs(name: str, texts: dict[str, str | None], inclusive: bool = False) -> tuple[str, ...]:
+    """The fields a rule reads on this document: its fixed inputs plus the optional ones the page printed.
+    With tax-inclusive prices the totals check does not read the tax (so it never confirms it)."""
+    fixed = tuple(f for f in RULE_INPUTS[name] if not (inclusive and name == "totals" and f == "tax"))
+    return fixed + tuple(f for f in OPTIONAL_INPUTS.get(name, ()) if f in texts)
+
+
+def run_rule(
+    name: str, texts: dict[str, str | None], today: date, *, inclusive: bool = False
+) -> RuleResult:
+    """Evaluate the named rule on field texts (amounts are parsed here). One implementation for everyone.
+
+    A key in `texts` means the document printed that label: an unreadable discount or shipping line
+    (None or unparseable) makes the totals check fail on a missing input rather than count as 0.
+    """
 
     def amount(field: str) -> Decimal | None:
         value = texts.get(field)
         return parse_amount(value) if value else None
 
+    def optional(field: str) -> tuple[Decimal | None, bool]:
+        """(value, unreadable): absent label -> (None, False); printed but unreadable -> (None, True)."""
+        if field not in texts:
+            return None, False
+        value = amount(field)
+        return value, value is None
+
     if name == "totals":
-        return check_totals(amount("subtotal"), amount("tax"), amount("total"))
+        discount, bad_discount = optional("discount")
+        shipping, bad_shipping = optional("shipping")
+        unreadable = [f for f, bad in (("discount", bad_discount), ("shipping", bad_shipping)) if bad]
+        if unreadable:
+            return RuleResult(
+                name="totals", passed=False, detail="missing input: " + ", ".join(unreadable),
+                fields=["subtotal", "tax", "total"],
+            )
+        return check_totals(amount("subtotal"), discount, shipping, amount("tax"), amount("total"), inclusive)
     if name == "gst_rate":
-        return check_gst_rate(amount("subtotal"), amount("tax"))
+        discount, bad_discount = optional("discount")
+        if bad_discount:
+            return RuleResult(
+                name="gst_rate", passed=False, detail="missing input: discount", fields=["subtotal", "tax"]
+            )
+        return check_gst_rate(amount("subtotal"), amount("tax"), discount, inclusive)
     if name == "date":
         return check_date(texts.get("date") or None, today)
     return check_gstin(texts.get("gstin") or None)

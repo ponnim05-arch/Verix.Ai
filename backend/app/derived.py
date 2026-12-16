@@ -17,7 +17,7 @@ from datetime import date
 from typing import Literal
 
 from app.config import RULE_NAMES, required_fields_from_env, rules_from_env
-from app.rules import RULE_INPUTS, present, run_rule
+from app.rules import RULE_INPUTS, present, rule_inputs, run_rule
 from app.schema import DocumentResult, FieldRecord, FieldStatus, Summary, Validation
 
 _FIELD_LABELS = {
@@ -103,7 +103,7 @@ def _validation(
 
 
 def _rule_validation(rule: str, read: dict[str, str | None], today: date, result: DocumentResult) -> Validation:
-    fields = list(RULE_INPUTS[rule])
+    fields = list(rule_inputs(rule, read, result.tax_inclusive))
     actual = {f: read.get(f) for f in fields}
     expected = _META[rule][2]
     attempted = _tried(result, fields)
@@ -124,7 +124,7 @@ def _rule_validation(rule: str, read: dict[str, str | None], today: date, result
         )
     if rule == "totals" and any(f.status == FieldStatus.DERIVED and f.field in fields for f in result.fields):
         return _validation(rule, "not_applicable", fields, actual, expected, _CALCULATED_TOTALS, "The agent skipped this check.", attempted)
-    outcome = run_rule(rule, read, today)
+    outcome = run_rule(rule, read, today, inclusive=result.tax_inclusive)
     if outcome.passed:
         return _validation(rule, "passed", fields, actual, expected, outcome.detail, "The check passed, so the agent did nothing further.", attempted)
     # The rule fails on the inputs together (an amount sum or a rate): every input is a possible cause.

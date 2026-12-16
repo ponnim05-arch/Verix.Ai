@@ -59,7 +59,9 @@ def test_the_list_endpoint(client):
 def test_clean_sample_has_nothing_to_review(client):
     doc = create(client, "clean")
     assert doc["filename"] == "sample-clean.png"
-    assert [f["field"] for f in doc["fields"] if f["status"] == "not_recoverable"] == ["vendor_name"]  # no vendor header read yet (Task 3)
+    # The GSTIN word reads at OCR confidence ~0.6, so it is re-read and healed, as it always was (see test_pipeline).
+    assert [f["field"] for f in doc["fields"] if f["status"] != "verified"] == ["gstin"]
+    assert next(f for f in doc["fields"] if f["field"] == "gstin")["status"] == "healed"
     assert doc["events"][0]["kind"] == "upload"
     assert client.get(f"/api/documents/{doc['id']}").json() == doc
 
@@ -115,3 +117,123 @@ def test_no_sample_file_is_left_in_the_uploads_directory(tmp_path):
     create(client, "clean")
     assert list((data / "uploads").iterdir()) == []
     assert not list(data.rglob("sample-*"))
+
+
+# --- Task 3: vendor header, ground truth, document-type generators ---
+
+import pymupdf  # noqa: E402
+from PIL import ImageDraw  # noqa: E402
+
+from app.samples import (  # noqa: E402
+    SAMPLE_TRUTH, make_blurred_photo, make_pdf_sample, make_receipt, make_scanned_pdf,
+)
+from app.textlayer import text_words  # noqa: E402
+
+NAMES = [s.name for s in SAMPLES]
+
+
+def test_sample_truth_covers_every_sample_and_the_receipt():
+    assert set(SAMPLE_TRUTH) == set(NAMES) | {"receipt"}
+
+
+def test_clean_truth_is_the_exact_new_vendor_header():
+    truth = SAMPLE_TRUTH["clean"]
+    assert truth["vendor_name"] == "Bharat Office Supplies Pvt Ltd"
+    assert truth["vendor_address"] == "14 Industrial Estate, Phase 2, Pune, Maharashtra 411001"
+    assert truth["vendor_phone"] == "+91 20 5551 0142"
+    assert truth["vendor_email"] == "accounts@bharatoffice.in"
+    assert truth["tax_rate"] == "18%"
+    assert truth["gstin"] == VALID_GSTIN
+    assert check_gstin(truth["gstin"]).passed is True
+    assert truth["total"] == "Rs. 25,000.00" and truth["subtotal"] == "Rs. 21,186.00" and truth["tax"] == "Rs. 3,814.00"
+
+
+@pytest.mark.parametrize("name", NAMES + ["receipt"])
+def test_sample_truth_is_exactly_what_the_generator_prints(name, monkeypatch):
+    printed: list[str] = []
+    real = ImageDraw.ImageDraw.text
+
+    def spy(self, xy, text, *args, **kwargs):
+        printed.append(text)
+        return real(self, xy, text, *args, **kwargs)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "text", spy)
+    render_sample.__wrapped__(name) if name != "receipt" else make_receipt()
+    for field, value in SAMPLE_TRUTH[name].items():
+        if field == "vendor_address":  # printed as separate lines, read back joined with ", "
+            lines = [p for p in printed if p in value]
+            assert ", ".join(lines) == value, (name, value, printed)
+        else:
+            assert value in printed, (name, field, value, printed)
+
+
+def test_the_five_samples_print_their_intended_defects_in_the_truth():
+    assert "total" not in SAMPLE_TRUTH["missing_total"]  # the line is not printed
+    assert SAMPLE_TRUTH["wrong_total"]["total"] == "Rs. 26,000.00"
+    assert SAMPLE_TRUTH["bad_gstin"]["gstin"] == bad_gstin()
+    assert SAMPLE_TRUTH["blurred_total"]["total"] == "Rs. 25,000.00"  # printed, then smudged
+
+
+def test_pdf_sample_has_a_text_layer_with_the_printed_words():
+    pdf = make_pdf_sample("clean")
+    assert pdf[:5] == b"%PDF-"
+    with pymupdf.open(stream=pdf, filetype="pdf") as doc:
+        text = doc[0].get_text()
+    for field in ("vendor_name", "invoice_number", "gstin", "total"):
+        assert SAMPLE_TRUTH["clean"][field] in text
+
+
+def test_scanned_pdf_is_image_only():
+    pdf = make_scanned_pdf("clean")
+    assert pdf[:5] == b"%PDF-"
+    with pymupdf.open(stream=pdf, filetype="pdf") as doc:
+        assert doc[0].get_text().strip() == ""
+        assert doc[0].get_images()
+
+
+def test_blurred_photo_is_a_png_of_the_same_page_size_changed():
+    photo = make_blurred_photo("clean")
+    image = Image.open(io.BytesIO(photo))
+    assert image.format == "PNG" and image.size[1] >= 1000
+    assert photo != render_sample("clean")
+
+
+def test_receipt_is_narrow_and_has_no_invoice_number_label():
+    image = Image.open(io.BytesIO(make_receipt()))
+    assert image.format == "PNG" and image.size[0] < 900
+    assert "invoice_number" not in SAMPLE_TRUTH["receipt"]
+    assert {"vendor_name", "total", "tax"} <= set(SAMPLE_TRUTH["receipt"])
+
+
+def test_a_pdf_sample_exists_for_every_name():
+    for name in NAMES:
+        assert make_pdf_sample(name)[:5] == b"%PDF-"
+
+
+def test_the_clean_sample_has_every_field_verified(client):
+    doc = create(client, "clean")
+    expected = [f for f in doc["fields"]]
+    assert {f["field"] for f in expected} == set(SAMPLE_TRUTH["clean"])
+    assert [f["field"] for f in expected if f["status"] not in ("verified", "healed")] == []
+
+
+@pytest.mark.parametrize("name", ["blurred_total", "wrong_total", "missing_total", "bad_gstin"])
+def test_defective_samples_fail_only_the_intended_fields(client, name):
+    doc = create(client, name)
+    failed = {f["field"] for f in doc["fields"] if f["status"] == "not_recoverable"}
+    intended = {
+        "blurred_total": {"subtotal", "tax", "total"},
+        "wrong_total": {"subtotal", "tax", "total"},
+        "missing_total": {"subtotal", "tax", "total"},
+        "bad_gstin": {"gstin"},
+    }[name]
+    assert failed == intended
+
+
+def test_the_pipeline_wires_the_new_fields(client):
+    doc = create(client, "clean")
+    got = {f["field"]: f["final_value"] for f in doc["fields"]}
+    assert got == SAMPLE_TRUTH["clean"]
+    assert doc["tax_inclusive"] is False
+    rate = next(f for f in doc["fields"] if f["field"] == "tax_rate")
+    assert any(c.startswith("tax_rate") for c in rate["checks_passed"])

@@ -10,6 +10,7 @@ and is NOT_RECOVERABLE ("Not found on the document") when it is not.
 
 import os
 import uuid
+from decimal import Decimal
 from collections.abc import Callable
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -22,13 +23,13 @@ from app.confidence import ACCEPT_THRESHOLD, decide, level_for, score_field, sco
 from app.derived import ensure_derived
 from app.diagnose import diagnose, strategy_for
 from app.events import iso_utc
-from app.extract import Candidate, extract_candidates
+from app.extract import Candidate, detect_tax_inclusive, extract_candidates, parse_rate
 from app.limits import recovery_attempts_from_env
 from app.loader import LoadedPage, load_first_page
 from app.ocr import Word, ocr_words
 from app.recovery import NullVisionProvider, RecoveryBudget, VisionProvider, recover_field
 from app.recovery_log import field_events
-from app.rules import RULE_INPUTS, present, run_rule
+from app.rules import OPTIONAL_INPUTS, RULE_INPUTS, check_tax_rate, present, rule_inputs, run_rule
 from app.schema import (
     Attempt, Confidence, DocumentResult, FieldRecord, FieldStatus, RecoveryEvent, RuleResult, Signal, Source,
     ValidationState,
@@ -41,7 +42,7 @@ NOT_FOUND = "Not found on the document"
 # gst_rate is a plausibility check: it can fail a field and hint at which reading is the suspect,
 # but its tolerance lets a wrong low digit pass, so it never verifies a field or accepts a re-read.
 CONFIRMING_RULES = ("totals", "date", "gstin")
-RULE_FIELDS = {f for inputs in RULE_INPUTS.values() for f in inputs}
+RULE_FIELDS = {f for inputs in RULE_INPUTS.values() for f in inputs} | {f for o in OPTIONAL_INPUTS.values() for f in o}
 
 Texts = dict[str, str | None]
 
@@ -50,13 +51,14 @@ _present = present
 _run_rule = run_rule
 
 
-def _applicable(field: str, texts: Texts, today: date) -> list[RuleResult]:
+def _applicable(field: str, texts: Texts, today: date, inclusive: bool = False) -> list[RuleResult]:
     """Rules touching `field` whose inputs are all present, evaluated on `texts`."""
-    return [
-        _run_rule(name, texts, today)
-        for name, inputs in RULE_INPUTS.items()
-        if field in inputs and all(_present(f, texts) for f in inputs)
-    ]
+    out = []
+    for name in RULE_INPUTS:
+        inputs = rule_inputs(name, texts, inclusive)
+        if field in inputs and all(_present(f, texts) for f in inputs):
+            out.append(_run_rule(name, texts, today, inclusive=inclusive))
+    return out
 
 
 def _confirmed(rules: list[RuleResult]) -> bool:
@@ -68,33 +70,33 @@ def _confirmed(rules: list[RuleResult]) -> bool:
     )
 
 
-def make_accept(field: str, texts: Texts, today: date) -> Callable[[str], str | None]:
+def make_accept(field: str, texts: Texts, today: date, inclusive: bool = False) -> Callable[[str], str | None]:
     """Acceptance of a re-read of `field`: a note only when every applicable rule passes and one is confirming."""
 
     def accept(text: str) -> str | None:
-        rules = _applicable(field, {**texts, field: text}, today)
+        rules = _applicable(field, {**texts, field: text}, today, inclusive)
         return "; ".join(r.detail for r in rules) if _confirmed(rules) else None
 
     return accept
 
 
-def make_judge(field: str, texts: Texts, today: date) -> Callable[[str], ValidationState]:
+def make_judge(field: str, texts: Texts, today: date, inclusive: bool = False) -> Callable[[str], ValidationState]:
     """How a reading that was not accepted fares: `failed` if a confirming rule fails on it, else `not_checked`."""
 
     def judge(text: str) -> ValidationState:
-        rules = [r for r in _applicable(field, {**texts, field: text}, today) if r.name in CONFIRMING_RULES]
+        rules = [r for r in _applicable(field, {**texts, field: text}, today, inclusive) if r.name in CONFIRMING_RULES]
         return "failed" if any(not r.passed for r in rules) else "not_checked"
 
     return judge
 
 
-def _checkable(field: str, texts: Texts) -> bool:
+def _checkable(field: str, texts: Texts, inclusive: bool = False) -> bool:
     """Could a re-read of `field` be confirmed by a rule (all other inputs present)?"""
-    return any(
-        field in inputs and all(_present(f, texts) for f in inputs if f != field)
-        for name, inputs in RULE_INPUTS.items()
-        if name in CONFIRMING_RULES
-    )
+    for name in CONFIRMING_RULES:
+        inputs = rule_inputs(name, texts, inclusive)
+        if field in inputs and all(_present(f, texts) for f in inputs if f != field):
+            return True
+    return False
 
 
 def _history(cand: Candidate, attempts: list[Attempt]) -> list[Attempt]:
@@ -108,7 +110,7 @@ def _norm(text: str | None) -> str | None:
 
 
 def field_confidence(
-    record: FieldRecord, candidate_conf: float | None, read_texts: Texts, today: date
+    record: FieldRecord, candidate_conf: float | None, read_texts: Texts, today: date, inclusive: bool = False
 ) -> Confidence | None:
     """An estimated confidence in the machine's reading of one field, from real signals only.
 
@@ -148,12 +150,12 @@ def field_confidence(
     signals = [Signal(name="ocr", value=ocr_value, note=ocr_note)]
 
     rules_value: float | None = None
-    covering = [name for name in CONFIRMING_RULES if record.field in RULE_INPUTS[name]]
+    covering = [name for name in CONFIRMING_RULES if record.field in rule_inputs(name, read_texts, inclusive)]
     if covering:
         notes, ok = [], True
         for name in covering:
-            if all(_present(f, read_texts) for f in RULE_INPUTS[name]):
-                outcome = run_rule(name, read_texts, today)
+            if all(_present(f, read_texts) for f in rule_inputs(name, read_texts, inclusive)):
+                outcome = run_rule(name, read_texts, today, inclusive=inclusive)
                 notes.append(f"{name} {'passed' if outcome.passed else 'failed'}")
                 ok = ok and outcome.passed
             else:  # a rule that cannot be evaluated has not confirmed anything
@@ -210,8 +212,15 @@ def process_document(
     image = loaded.image
     warnings = [f"Only page 1 of {loaded.page_count} processed"] if loaded.page_count > 1 else []
 
-    candidates = extract_candidates(_safe_ocr(image, warnings))
-    texts: Texts = {f: (candidates[f].text or None) if f in candidates else None for f in FIELDS}
+    ocr_found = _safe_ocr(image, warnings)
+    candidates = extract_candidates(ocr_found)
+    inclusive = detect_tax_inclusive(ocr_found)
+    # A key means "the page has this line": an optional line the page does not print has no key, so the
+    # totals check does not read it (an unreadable printed discount, by contrast, has a None value).
+    texts: Texts = {
+        f: (candidates[f].text or None) if f in candidates else None
+        for f in FIELDS if f in candidates or f not in OPTIONAL_FIELDS
+    }
     records: dict[str, FieldRecord] = {}
     conflicted: set[str] = set()
     trails: dict[str, tuple] = {}  # field -> (diagnosis, outcome, OCR confidence of the original reading)
@@ -234,10 +243,22 @@ def process_document(
             checks_passed=[f"{r.name}: {r.detail}" for r in rules],
         )
 
-    pending = [f for f in FIELDS if f in candidates]
+    if "tax_rate" in candidates:  # the printed rate is checked by format alone; no other field depends on it
+        cand = candidates["tax_rate"]
+        rate = parse_rate(cand.text)
+        rule = check_tax_rate(Decimal(f"{rate:g}") if rate is not None else None)
+        if rule.passed and decide(score_field(cand.conf, True, 1, 1)) == "accept":
+            verified_by_rules("tax_rate", [rule])
+        else:
+            records["tax_rate"] = FieldRecord(
+                field="tax_rate", original_value=cand.text or None, final_value=None,
+                status=FieldStatus.NOT_RECOVERABLE, reason=AWAITING_HEALING, source=source("tax_rate"),
+            )
+
+    pending = [f for f in FIELDS if f in candidates and f != "tax_rate"]
     while pending:
         for field in list(pending):
-            rules = _applicable(field, texts, today)
+            rules = _applicable(field, texts, today, inclusive)
             if not rules:
                 continue
             if all(r.passed for r in rules):
@@ -250,7 +271,7 @@ def process_document(
         if not pending:
             break
 
-        eligible = [f for f in pending if _checkable(f, texts)]
+        eligible = [f for f in pending if _checkable(f, texts, inclusive)]
         if not eligible:
             for field in pending:
                 cand = candidates[field]
@@ -271,7 +292,7 @@ def process_document(
             break
 
         def exonerated(field: str) -> bool:
-            return any(r.passed for r in _applicable(field, texts, today))
+            return any(r.passed for r in _applicable(field, texts, today, inclusive))
 
         suspect = min(
             eligible,
@@ -280,10 +301,10 @@ def process_document(
         cand = candidates[suspect]
 
         original_conf = cand.conf if cand.text else None
-        diag = diagnose(suspect, cand.text or None, original_conf, texts, today, has_region=True)
+        diag = diagnose(suspect, cand.text or None, original_conf, texts, today, has_region=True, inclusive=inclusive)
         outcome = recover_field(
-            image, suspect, cand.bbox, accept=make_accept(suspect, texts, today), vision=vision, budget=budget,
-            steps=strategy_for(diag.category), judge=make_judge(suspect, texts, today),
+            image, suspect, cand.bbox, accept=make_accept(suspect, texts, today, inclusive), vision=vision, budget=budget,
+            steps=strategy_for(diag.category), judge=make_judge(suspect, texts, today, inclusive),
         )
         trails[suspect] = (diag, outcome, original_conf)
         if outcome.value is not None:
@@ -320,7 +341,7 @@ def process_document(
     ordered = [
         r.model_copy(update={
             "confidence": field_confidence(
-                r, candidates[r.field].conf if r.field in candidates else None, read_texts, today
+                r, candidates[r.field].conf if r.field in candidates else None, read_texts, today, inclusive
             )
         })
         for r in ordered
@@ -330,7 +351,8 @@ def process_document(
         id=uuid.uuid4().hex,
         filename=path.name,
         fields=ordered,
-        rule_results=[_run_rule(name, final_texts, today) for name in RULE_INPUTS],
+        rule_results=[_run_rule(name, final_texts, today, inclusive=inclusive) for name in RULE_INPUTS],
+        tax_inclusive=inclusive,
         warnings=warnings,
         recovery_events=recovery_events,
         validated_on=today.isoformat(),

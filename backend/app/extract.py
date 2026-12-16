@@ -14,9 +14,34 @@ LABELS: dict[str, tuple[str, ...]] = {
     "tax": ("gst",),
     "total": ("total",),
     "gstin": ("gstin",),
+    "discount": ("discount",),
+    "shipping": ("shipping",),
+    "vendor_phone": ("phone",),
 }
 # Extra spellings of a label ("Sub Total" is the subtotal, never the total).
-ALIASES: dict[str, tuple[tuple[str, ...], ...]] = {"subtotal": (("sub", "total"),)}
+ALIASES: dict[str, tuple[tuple[str, ...], ...]] = {
+    "subtotal": (("sub", "total"),),
+    "shipping": (("freight",), ("delivery",)),
+    "vendor_phone": (("tel",), ("telephone",), ("mobile",), ("ph",)),
+}
+# Words dropped from the front of a value: "Shipping Charges Rs. 50", "Discount (10%) Rs. 100", "Mobile No 98..."
+FILLER: dict[str, frozenset[str]] = {
+    "discount": frozenset({"charges", "charge", "amount"}),
+    "shipping": frozenset({"charges", "charge", "fee", "fees"}),
+    "vendor_phone": frozenset({"no", "number"}),
+}
+PERCENT_FIELDS = frozenset({"discount", "shipping"})  # a leading "(10%)" is the basis, not the amount
+# Tax-rate lines: GST 18%, IGST 18%, CGST 9% SGST 9% (summed).
+RATE_LABELS = frozenset({"gst", "igst", "cgst", "sgst", "utgst"})
+_PERCENT = re.compile(r"^[(@]*(\d+(?:\.\d+)?)\s*%[)]*$")
+_PHONE = re.compile(r"^\+?[\d\s().\-/]+$")  # digits and phone punctuation only
+_EMAIL = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$")
+_TITLE_WORDS = frozenset({
+    "tax", "invoice", "bill", "receipt", "cash", "memo", "original", "duplicate", "copy", "of", "supply",
+    "proforma", "retail", "credit", "debit", "note", "for", "recipient", "transporter",
+})
+_TITLE_KEYS = frozenset({"invoice", "bill", "receipt", "memo"})
+MAX_ADDRESS_LINES = 3
 # Token that, directly before a label, makes it a different label ("Due Date" is not the date).
 NOT_BEFORE: dict[str, frozenset[str]] = {
     "date": frozenset({"due"}),
@@ -56,6 +81,28 @@ def _group_lines(words: list[Word]) -> list[list[Word]]:
     return lines
 
 
+def parse_rate(text: str | None) -> float | None:
+    """The rate a printed percentage text states: "18%" -> 18, "9% 9%" -> 18 (CGST + SGST). None if no percentage."""
+    found = [float(m.group(1)) for w in (text or "").split() if (m := _PERCENT.match(w))]
+    return sum(found) if found else None
+
+
+def detect_tax_inclusive(words: list[Word]) -> bool:
+    """True when the page says prices include tax: "inclusive of GST", "incl. GST", "including tax", "GST inclusive"."""
+    taxes = {"gst", "igst", "tax", "taxes", "all", "vat"}
+    for line in _group_lines(words):
+        t = [_token(w) for w in line]
+        for i, tok in enumerate(t):
+            after = t[i + 1 : i + 3]
+            if (
+                (tok == "inclusive" and after[:1] == ["of"] and after[1:] and after[1] in taxes)
+                or (tok in ("incl", "including") and after[:1] and after[0] in taxes)
+                or (tok in ("gst", "tax") and after[:1] in (["inclusive"], ["included"]))
+            ):
+                return True
+    return False
+
+
 def _union(words: list[Word]) -> BBox:
     return (
         min(w.bbox[0] for w in words),
@@ -65,10 +112,112 @@ def _union(words: list[Word]) -> BBox:
     )
 
 
+def _candidate(field: str, words: list[Word]) -> Candidate:
+    return Candidate(
+        field=field, text=" ".join(w.text for w in words),
+        conf=sum(w.conf for w in words) / len(words), bbox=_union(words),
+    )
+
+
+def _rate_line(line: list[Word], tokens: list[str]) -> tuple[Candidate, list[Word]] | None:
+    """A tax-rate line: a GST label whose first value is a percentage. Returns the rate and the words after it."""
+    for start, token in enumerate(tokens):
+        if token not in RATE_LABELS:
+            continue
+        rest = line[start + 1 :]
+        first = next((w for w in rest if _PERCENT.match(w.text) or (_token(w) and _token(w) not in RATE_LABELS)), None)
+        if first is None or not _PERCENT.match(first.text):
+            continue
+        percents = [w for w in rest if _PERCENT.match(w.text)]
+        total = sum(float(_PERCENT.match(w.text).group(1)) for w in percents)
+        text = f"{total:g}%"
+        rate = Candidate(
+            field="tax_rate", text=text,
+            conf=sum(w.conf for w in percents) / len(percents), bbox=_union(percents),
+        )
+        last = percents[-1].bbox[2]
+        return rate, [w for w in rest if w.bbox[0] >= last]
+    return None
+
+
+def _plausible_phone(text: str) -> bool:
+    return bool(_PHONE.match(text)) and 7 <= sum(c.isdigit() for c in text) <= 15
+
+
+def _is_title(tokens: list[str]) -> bool:
+    words = [t for t in tokens if t]
+    return bool(words) and all(t in _TITLE_WORDS for t in words) and any(t in _TITLE_KEYS for t in words)
+
+
+def _line_has_label(line: list[Word], tokens: list[str]) -> bool:
+    if any(_EMAIL.match(w.text.strip("<>(),;:")) for w in line) or _rate_line(line, tokens):
+        return True
+    spellings = [label for label in LABELS.values()] + [a for aliases in ALIASES.values() for a in aliases]
+    return any(
+        tuple(tokens[i : i + len(label)]) == label for label in spellings for i in range(len(tokens) - len(label) + 1)
+    )
+
+
+def _vendor_header(lines: list[list[Word]]) -> dict[str, Candidate]:
+    """The vendor name is the first text line of the page that is not a title or a labelled line; the address
+    is the unlabelled lines right under it (at most MAX_ADDRESS_LINES, no big gap)."""
+    out: dict[str, Candidate] = {}
+    index = 0
+    while index < len(lines):
+        tokens = [_token(w) for w in lines[index]]
+        if not any(tokens) or _is_title(tokens):
+            index += 1
+            continue
+        break
+    else:
+        return out
+    if _line_has_label(lines[index], [_token(w) for w in lines[index]]):
+        return out
+    name = lines[index]
+    out["vendor_name"] = _candidate("vendor_name", name)
+    address: list[list[Word]] = []
+    previous = name
+    for line in lines[index + 1 :]:
+        tokens = [_token(w) for w in line]
+        height = max(w.bbox[3] - w.bbox[1] for w in line)
+        gap = min(w.bbox[1] for w in line) - max(w.bbox[3] for w in previous)
+        if (
+            len(address) >= MAX_ADDRESS_LINES or not any(tokens) or _is_title(tokens)
+            or _line_has_label(line, tokens) or gap > 1.5 * height
+        ):
+            break
+        address.append(line)
+        previous = line
+    if address:
+        texts = [" ".join(w.text for w in line) for line in address]
+        joined = texts[0]
+        for text in texts[1:]:
+            joined += (" " if joined.endswith(",") else ", ") + text
+        flat = [w for line in address for w in line]
+        out["vendor_address"] = Candidate(
+            field="vendor_address", text=joined, conf=sum(w.conf for w in flat) / len(flat), bbox=_union(flat)
+        )
+    return out
+
+
 def extract_candidates(words: list[Word]) -> dict[str, Candidate]:
     found: dict[str, Candidate] = {}
-    for line in _group_lines(words):
+    lines = _group_lines(words)
+    for line in lines:
+        for word in line:
+            email = word.text.strip("<>(),;:")
+            if "vendor_email" not in found and _EMAIL.match(email):
+                found["vendor_email"] = Candidate("vendor_email", email, word.conf, word.bbox)
+    for line in lines:
         tokens = [_token(w) for w in line]
+        rate_line = _rate_line(line, tokens)
+        if rate_line:
+            if "tax_rate" not in found:
+                found["tax_rate"] = rate_line[0]
+            amount = rate_line[1]
+            if amount and "tax" not in found:
+                found["tax"] = _candidate("tax", amount)
+            continue  # "GST 18%" is not the GST amount
         spellings = [(field, label) for field, label in LABELS.items()]
         spellings += [(field, alias) for field, aliases in ALIASES.items() for alias in aliases]
         for field, label in spellings:
@@ -82,13 +231,17 @@ def extract_candidates(words: list[Word]) -> dict[str, Candidate]:
                 label_words = line[start : start + len(label)]
                 right = max(w.bbox[2] for w in label_words)
                 value = [w for w in line[start + len(label) :] if w.bbox[0] >= right]
+                while value and (
+                    (field in PERCENT_FIELDS and _PERCENT.match(value[0].text))
+                    or _token(value[0]) in FILLER.get(field, frozenset())
+                ):
+                    value = value[1:]
                 if value:
-                    found[field] = Candidate(
-                        field=field,
-                        text=" ".join(w.text for w in value),
-                        conf=sum(w.conf for w in value) / len(value),
-                        bbox=_union(value),
-                    )
+                    found[field] = _candidate(field, value)
+                    if field == "vendor_phone" and not _plausible_phone(found[field].text):
+                        # letters or an e-mail address mixed into the "phone" (two lines merged by a skewed scan):
+                        # keep what was read but give it no confidence, so it can never be accepted as it stands
+                        found[field] = Candidate(field, found[field].text, 0.0, found[field].bbox)
                 else:
                     _, y0, _, y1 = _union(label_words)
                     x0 = right + ESTIMATED_VALUE_GAP
@@ -97,4 +250,6 @@ def extract_candidates(words: list[Word]) -> dict[str, Candidate]:
                         bbox=(x0, y0, x0 + ESTIMATED_VALUE_WIDTH, y1),
                     )
                 break
+    for name, candidate in _vendor_header(lines).items():
+        found.setdefault(name, candidate)
     return found

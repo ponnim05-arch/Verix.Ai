@@ -14,8 +14,8 @@ from make_fixtures import make_invoice
 S, T = Decimal("21186"), Decimal("3814")
 # A record exists for every field whose label can be missing without harm only when the label was found.
 PRESENT = [f for f in FIELDS if f not in OPTIONAL_FIELDS]
-# The extractor does not read a vendor header yet (Task 3): the one required field not found on a sample.
-NOT_YET_EXTRACTED = {"vendor_name"}
+# The clean sample prints no discount or shipping line, so those two optional fields have no record.
+ON_CLEAN_PAGE = [f for f in FIELDS if f not in ("discount", "shipping")]
 
 
 class FakeVision:
@@ -50,11 +50,8 @@ def blurred_png(tmp_path_factory):
 def test_clean_invoice_is_fully_verified_and_needs_no_vision(clean_png):
     vision = FakeVision()
     result = process_document(clean_png, vision=vision)
-    assert [f.field for f in result.fields] == PRESENT
+    assert [f.field for f in result.fields] == ON_CLEAN_PAGE
     for record in result.fields:
-        if record.field in NOT_YET_EXTRACTED:
-            assert record.status == FieldStatus.NOT_RECOVERABLE and record.reason == "Not found on the document"
-            continue
         assert record.status != FieldStatus.NOT_RECOVERABLE, record
         assert record.source is not None
         if record.status == FieldStatus.VERIFIED:
@@ -272,9 +269,6 @@ def _sig(conf, name):
 def test_every_read_field_has_a_reasoned_estimated_confidence(clean_png):
     result = process_document(clean_png, today=_date(2026, 1, 1))
     for record in result.fields:
-        if record.field in NOT_YET_EXTRACTED:
-            assert record.confidence is None  # nothing was read: no made-up score
-            continue
         c = record.confidence
         assert c is not None, record.field
         assert c.estimated is True and c.method
@@ -355,3 +349,84 @@ def test_score_signals_renormalises_over_existing_signals():
     assert score_signals(0.9, None, None) == pytest.approx(0.9)
     assert score_signals(1.0, 1.0, 1.0) == pytest.approx(1.0)
     assert score_signals(None, 1.0, None) == pytest.approx(0.3 / 0.8)
+
+
+# --- Task 3: discount, shipping, inclusive prices, tax rate, receipt ---
+
+from app.samples import SAMPLE_TRUTH, make_receipt, render_invoice  # noqa: E402
+
+
+def _png(tmp_path, name="x.png", **kwargs):
+    image, truth = render_invoice(**kwargs)
+    path = tmp_path / name
+    image.save(path)
+    return path, truth
+
+
+def test_discount_and_shipping_are_extracted_and_verified_by_the_totals_check(tmp_path):
+    path, truth = _png(tmp_path, subtotal=Decimal("1000"), tax=Decimal("162"), discount=Decimal("100"), shipping=Decimal("50"))
+    result = process_document(path, vision=NullVisionProvider())
+    got = by_field(result)
+    for field in ("discount", "shipping", "subtotal", "tax", "total"):
+        assert got[field].final_value == truth[field] == got[field].original_value, field
+        assert got[field].status == FieldStatus.VERIFIED, field
+        assert any("discount" in c for c in got[field].checks_passed), field  # the totals note names the discount
+    assert truth["total"] == "Rs. 1,112.00"
+    assert result.tax_inclusive is False
+
+
+def test_a_wrong_total_with_a_discount_is_not_accepted(tmp_path):
+    path, _ = _png(tmp_path, subtotal=Decimal("1000"), tax=Decimal("162"), discount=Decimal("100"), total_text="Rs. 1,180.00")
+    got = by_field(process_document(path, vision=NullVisionProvider()))
+    assert got["total"].status == FieldStatus.NOT_RECOVERABLE and got["total"].final_value is None
+    assert got["discount"].status == FieldStatus.NOT_RECOVERABLE
+
+
+def test_a_page_without_discount_or_shipping_has_no_record_for_them(clean_png):
+    got = by_field(process_document(clean_png, vision=NullVisionProvider()))
+    assert "discount" not in got and "shipping" not in got and "vendor_email" in got
+
+
+def test_inclusive_prices_are_detected_and_the_tax_is_not_added_twice(tmp_path):
+    path, truth = _png(tmp_path, subtotal=Decimal("1180"), tax=Decimal("180"), inclusive=True)
+    result = process_document(path, vision=NullVisionProvider())
+    got = by_field(result)
+    assert result.tax_inclusive is True and truth["total"] == "Rs. 1,180.00"
+    assert got["subtotal"].status == got["total"].status == FieldStatus.VERIFIED
+    assert next(r for r in result.rule_results if r.name == "totals").passed is True
+    # the totals check does not read the tax here, so it cannot confirm it: nothing invents a verification
+    assert got["tax"].status == FieldStatus.NOT_RECOVERABLE and got["tax"].original_value == truth["tax"]
+
+
+def test_tax_rate_is_verified_by_its_format_check(clean_png):
+    rate = by_field(process_document(clean_png, vision=NullVisionProvider()))["tax_rate"]
+    assert rate.status == FieldStatus.VERIFIED and rate.final_value == "18%"
+    assert rate.checks_passed == ["tax_rate: 18% is a standard GST slab"]
+
+
+def test_an_odd_tax_rate_is_not_verified(tmp_path):
+    path = tmp_path / "odd.png"
+    image, _ = render_invoice(subtotal=S, tax=T)
+    from PIL import ImageDraw
+    from app.samples import LABEL_X, VALUE_X, _font
+
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((VALUE_X - 10, 1290, 1560, 1370), fill="white")
+    draw.text((VALUE_X, 1300), "17%", fill="black", font=_font(44))
+    image.save(path)
+    rate = by_field(process_document(path, vision=NullVisionProvider()))["tax_rate"]
+    assert rate.status == FieldStatus.NOT_RECOVERABLE and rate.original_value == "17%" and rate.final_value is None
+
+
+def test_receipt_reads_vendor_rate_and_total_without_inventing_the_rest(tmp_path):
+    path = tmp_path / "receipt.png"
+    path.write_bytes(make_receipt())
+    got = by_field(process_document(path, vision=NullVisionProvider()))
+    truth = SAMPLE_TRUTH["receipt"]
+    for field in ("vendor_name", "vendor_address", "vendor_phone", "date", "tax_rate"):
+        assert got[field].status == FieldStatus.VERIFIED and got[field].final_value == truth[field], field
+    assert got["total"].original_value == truth["total"] and got["tax"].original_value == truth["tax"]
+    for field in ("invoice_number", "gstin", "customer_name", "subtotal"):
+        assert got[field].status == FieldStatus.NOT_RECOVERABLE and got[field].original_value is None, field
+    # no subtotal on a receipt, so the totals check cannot run and the amounts wait for healing
+    assert got["total"].status == FieldStatus.NOT_RECOVERABLE

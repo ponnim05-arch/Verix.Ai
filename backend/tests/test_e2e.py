@@ -59,7 +59,7 @@ def vision_client(tmp_path):
 def test_e2e_clean_invoice_has_nothing_not_recoverable(vision_client, fixtures):
     client, vision = vision_client
     body = post(client, fixtures["clean"]).json()
-    assert [f["field"] for f in body["fields"] if f["status"] == "not_recoverable"] == ["vendor_name"]  # no vendor header read yet (Task 3)
+    assert [f["field"] for f in body["fields"] if f["status"] == "not_recoverable"] == []
     assert vision.calls == 0
 
 

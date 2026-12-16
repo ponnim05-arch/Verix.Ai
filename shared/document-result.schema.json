@@ -826,6 +826,11 @@
       ],
       "default": null
     },
+    "tax_inclusive": {
+      "default": false,
+      "title": "Tax Inclusive",
+      "type": "boolean"
+    },
     "validated_on": {
       "anyOf": [
         {

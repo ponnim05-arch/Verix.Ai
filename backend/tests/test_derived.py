@@ -155,9 +155,8 @@ def test_clean_invoice_passes_every_validation(sample_results):
     v = vmap(r)
     assert list(v) == RULES
     assert {x.status for x in v.values()} == {"passed"}
-    # The extractor does not read vendor headers yet (Task 3), so vendor_name is the one field not found.
-    assert [f.field for f in r.fields if f.status == FieldStatus.NOT_RECOVERABLE] == ["vendor_name"]
-    assert r.outcome == "partial"
+    assert [f.field for f in r.fields if f.status == FieldStatus.NOT_RECOVERABLE] == []
+    assert r.outcome == "complete"
     assert v["totals"].actual == {"subtotal": "Rs. 21,186.00", "tax": "Rs. 3,814.00", "total": "Rs. 25,000.00"}
     assert v["totals"].expected and v["totals"].reason and v["totals"].suggestion
     assert v["gst_rate"].severity == "warning"

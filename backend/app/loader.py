@@ -56,6 +56,14 @@ def _fit(image: np.ndarray) -> np.ndarray:
     return cv2.resize(image, size, interpolation=cv2.INTER_AREA)
 
 
+def pdf_render_scale(width_pt: float, height_pt: float) -> float:
+    """Points -> pixels of the page image `load_first_page` returns: PDF_DPI, then the MAX_SIDE downscale.
+    The text-layer words use it so their boxes sit on the same pixels as the OCR words."""
+    scale = PDF_DPI / 72
+    longest = max(width_pt, height_pt) * scale
+    return scale * (MAX_SIDE / longest if longest > MAX_SIDE else 1.0)
+
+
 def _too_large(width: float, height: float) -> UnsupportedDocument:
     return UnsupportedDocument(
         f"page is too large to process ({width:.0f} x {height:.0f} pixels)", public=TOO_LARGE_MESSAGE

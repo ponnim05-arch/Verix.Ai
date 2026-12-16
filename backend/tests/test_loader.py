@@ -57,8 +57,8 @@ def test_ground_truth_matches_printed_strings(tmp_path):
     assert truth["subtotal"] == "Rs. 21,186.00"
     assert truth["gstin"] == "27AAPFU0939F1ZV"
     assert set(truth) == {
-        "invoice_number", "date", "customer_name",
-        "subtotal", "tax", "total", "gstin",
+        "invoice_number", "date", "customer_name", "vendor_name", "vendor_address", "vendor_phone",
+        "vendor_email", "subtotal", "tax_rate", "tax", "total", "gstin",
     }
 
 
