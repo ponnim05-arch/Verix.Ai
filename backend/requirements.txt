@@ -1,0 +1,12 @@
+fastapi
+uvicorn
+python-multipart
+pydantic>=2
+pytesseract
+opencv-python-headless
+pymupdf
+pillow
+numpy
+httpx
+cryptography>=42
+reportlab>=4

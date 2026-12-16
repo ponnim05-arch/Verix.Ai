@@ -1,0 +1,113 @@
+:root {
+  /* palette */
+  --ink: #13232e;
+  --fog: #eef1f4;
+  --surface: #ffffff;
+  --line: #d9dfe6;
+  --pine: #1f7a5c;
+  --tide: #1c6e8c;
+  --saffron: #c97a00;
+  --saffron-wash: #fff3dc;
+  --indigo: #5b4bdb;
+  --indigo-wash: #eceafd;
+  --focus: #2f5bea;
+
+  /* roles */
+  --bg: var(--fog);
+  --panel: var(--surface);
+  --text: #1c2d38;
+  --muted: #4f616d;
+  --heading: var(--ink);
+  --line-strong: #aeb9c4;
+  --control: #77889a;
+  --hover: #e8ecf0;
+  --selected: #eef3fd;
+  --input-bg: #ffffff;
+
+  --verified-fill: var(--pine);
+  --verified-text: #176048;
+  --verified-wash: #e3f2eb;
+  --recovered-fill: var(--tide);
+  --recovered-text: #175670;
+  --recovered-wash: #e1eff5;
+  --review-fill: var(--saffron);
+  --review-text: #7a4600;
+  --review-wash: var(--saffron-wash);
+  --reviewed-fill: var(--indigo);
+  --reviewed-text: #4637c2;
+  --reviewed-wash: var(--indigo-wash);
+  --danger: #b3261e;
+  --danger-wash: #fdecea;
+  --neutral-text: #4f616d;
+  --neutral-wash: #e8ecf0;
+
+  --primary-bg: var(--ink);
+  --primary-text: #ffffff;
+  --primary-hover: #223a4a;
+
+  --sidebar-bg: var(--ink);
+  --sidebar-text: #cdd9e1;
+  --sidebar-muted: #93a7b5;
+  --sidebar-hover: rgb(255 255 255 / 7%);
+  --sidebar-active: rgb(255 255 255 / 12%);
+  --sidebar-focus: #9db8ff;
+  --accent-bar: #58b7d9;
+  --badge-bg: #f2b857;
+  --badge-text: #13232e;
+
+  --radius: 10px;
+  --radius-sm: 6px;
+  --sans: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+
+  /* type scale */
+  --t-13: 0.8125rem;
+  --t-14: 0.875rem;
+  --t-16: 1rem;
+  --t-20: 1.25rem;
+  --t-28: 1.75rem;
+  --t-40: 2.5rem;
+
+  color-scheme: light;
+}
+
+[data-theme='dark'] {
+  --bg: #0c171e;
+  --panel: #14232d;
+  --text: #dce5eb;
+  --muted: #9bafbc;
+  --heading: #f2f6f9;
+  --line: #2a3c48;
+  --line-strong: #3d505d;
+  --control: #70889a;
+  --hover: #1b2e3a;
+  --selected: #182b3d;
+  --input-bg: #0f1d26;
+
+  --verified-fill: #35b88a;
+  --verified-text: #6fd6ac;
+  --verified-wash: #12372b;
+  --recovered-fill: #4ba8cc;
+  --recovered-text: #86cbe8;
+  --recovered-wash: #12333f;
+  --review-fill: #e8a02f;
+  --review-text: #f4bc5c;
+  --review-wash: #3a2b0e;
+  --reviewed-fill: #8f85f7;
+  --reviewed-text: #b7affb;
+  --reviewed-wash: #2a2760;
+  --danger: #ff9a92;
+  --danger-wash: #3d1d1b;
+  --neutral-text: #9bafbc;
+  --neutral-wash: #1f323e;
+
+  --primary-bg: #e8eef2;
+  --primary-text: #0c171e;
+  --primary-hover: #ffffff;
+  --focus: #8fb0ff;
+
+  --sidebar-bg: #08121a;
+  --sidebar-hover: rgb(255 255 255 / 6%);
+
+  color-scheme: dark;
+}
