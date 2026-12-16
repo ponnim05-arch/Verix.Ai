@@ -322,3 +322,48 @@ def test_single_field_checks_name_that_field():
               not_recoverable("invoice_number", "ABC")]
     got = failing(ensure_derived(doc(fields), TODAY))
     assert got["date"] == ["date"] and got["gstin"] == ["gstin"] and got["invoice_number"] == ["invoice_number"]
+
+
+# ----------------------------------------------------------------------------- what was tried, and what came of it
+def _event(field, attempt, method, outcome, recovered=None, diagnosis="d"):
+    from app.schema import RecoveryEvent
+    return RecoveryEvent(id=f"r0-{field}-{attempt}", run=0, at=NOW, field=field, attempt=attempt, original_value=None,
+                         detected_error="x", error_category="missing_value", diagnosis=diagnosis, method=method,
+                         recovered_value=recovered, confidence_before=None, confidence_after=None,
+                         validation_result="not_checked", outcome=outcome)
+
+
+def test_tried_says_what_came_of_each_attempt_and_never_claims_a_fill():
+    gstin = not_recoverable("gstin", recovery_history=[
+        Attempt(attempt=1, method="vision_model", result=None, confidence=None),
+        Attempt(attempt=2, method="history", result=None, confidence=None),
+    ])
+    events = [
+        _event("gstin", 1, "vision_model", "skipped", diagnosis="d Vision step skipped: no vision provider."),
+        _event("gstin", 2, "history", "unsuccessful"),
+    ]
+    v = vmap(ensure_derived(doc([gstin], recovery_events=events), TODAY))["gstin"]
+    assert v.attempted == ["vision_model", "history"]  # the first attempt is kept: this field had no OCR read
+    assert v.tried == ["vision model (skipped: no vision provider)", "history lookup (no match)"]
+
+
+def test_tried_names_a_calculation_and_a_fill_that_worked():
+    total = derived("total")
+    total.recovery_history = [Attempt(attempt=1, method="derive", result="Rs. 1,180.00", confidence=None)]
+    vendor = from_history("vendor_name")
+    vendor.recovery_history = [Attempt(attempt=1, method="history", result="Acme Traders", confidence=None)]
+    out = ensure_derived(doc([total, vendor, verified("subtotal", "Rs. 1,000.00"), verified("tax", "Rs. 180.00")],
+                             recovery_events=[_event("total", 1, "derive", "recovered", "Rs. 1,180.00")]), TODAY)
+    assert vmap(out)["totals"].tried == ["calculation (calculated)"]
+    assert out.summary.attempts == 1  # the recovery events, as before
+
+
+def test_tried_without_recovery_events_reads_the_attempt_log():
+    # a legacy row: attempts but no events. A re-read that did not settle the field was not successful.
+    record = not_recoverable("total", "Rs. 5.00", recovery_history=[
+        Attempt(attempt=1, method="ocr", result="Rs. 5.00", confidence=0.4),
+        Attempt(attempt=2, method="enhance_reocr", result="Rs. 6.00", confidence=0.5),
+    ])
+    out = ensure_derived(doc([verified("subtotal", "Rs. 1.00"), verified("tax", "Rs. 0.00"), record]), TODAY)
+    assert vmap(out)["totals"].tried == ["enhanced re-read (rejected)"]
+    assert out.summary.attempts == 1

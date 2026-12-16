@@ -731,6 +731,13 @@
         "suggestion": {
           "title": "Suggestion",
           "type": "string"
+        },
+        "tried": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tried",
+          "type": "array"
         }
       },
       "required": [

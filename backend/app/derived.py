@@ -80,14 +80,59 @@ def _outcome(result: DocumentResult) -> str:
     return "partial" if any(f.status == FieldStatus.NOT_RECOVERABLE for f in result.fields) else "complete"
 
 
-def _tried(result: DocumentResult, fields: list[str]) -> list[str]:
-    """Recovery methods tried on these fields, in order, from the attempt log and the recovery events."""
-    methods: list[str] = []
+_ATTEMPT_NAMES = {
+    "enhance_reocr": "enhanced re-read", "alt_ocr": "enlarged re-read", "preprocess_contrast": "contrast re-read",
+    "preprocess_deskew": "straightened re-read", "preprocess_binarize": "black-and-white re-read",
+    "text_layer": "PDF text layer", "vision_model": "vision model", "constrained": "constrained re-read",
+    "derive": "calculation", "history": "history lookup",
+}
+_WORKED = {"derive": "calculated", "history": "filled"}
+_FAILED_EMPTY = {"derive": "no answer", "history": "no match"}
+_SKIP_REASONS = ("no vision provider", "vision budget used up")
+
+
+def _attempts(result: DocumentResult, fields: list[str]) -> dict[str, str]:
+    """Each healing method tried on these fields (in order) -> what came of it, in plain words. From the recovery
+    events (they carry the outcome) and, for attempts with no event (rows stored by an older version), the attempt
+    log. Only the OCR read itself is not a healing attempt; a field with no OCR read keeps its first attempt."""
+    found: dict[str, list[tuple[str, bool, str]]] = {}  # method -> [(outcome, produced a value, skip reason)]
+    logged = set()
+    for e in result.recovery_events:
+        if e.field in fields:
+            logged.add((e.field, e.attempt))
+            why = next((r for r in _SKIP_REASONS if r in e.diagnosis), "")
+            found.setdefault(e.method, []).append((e.outcome, e.recovered_value is not None, why))
     for record in result.fields:
-        if record.field in fields:
-            methods += [a.method for a in record.recovery_history[1:]]  # attempt 1 is the original read
-    methods += [e.method for e in result.recovery_events if e.field in fields]
-    return list(dict.fromkeys(methods))
+        if record.field not in fields:
+            continue
+        for a in record.recovery_history:
+            if a.method == "ocr" or (record.field, a.attempt) in logged:
+                continue
+            worked = record.status != FieldStatus.NOT_RECOVERABLE and record.method == a.method and a.attempt == len(record.recovery_history)
+            found.setdefault(a.method, []).append(("recovered" if worked else "unsuccessful", a.result is not None, ""))
+    out = {}
+    for method, tries in found.items():
+        outcomes = [t[0] for t in tries]
+        if "recovered" in outcomes:
+            what = _WORKED.get(method, "succeeded")
+        elif "unsuccessful" in outcomes:
+            produced = any(t[1] for t in tries if t[0] == "unsuccessful")
+            what = "rejected" if produced else _FAILED_EMPTY.get(method, "nothing read")
+        else:
+            why = next((t[2] for t in tries if t[2]), "")
+            what = f"skipped: {why}" if why else "skipped"
+        out[method] = what
+    return out
+
+
+def _tried(result: DocumentResult, fields: list[str]) -> list[str]:
+    """Recovery methods tried on these fields, in order (`Validation.attempted`)."""
+    return list(_attempts(result, fields))
+
+
+def _tried_words(result: DocumentResult, fields: list[str]) -> list[str]:
+    """`Validation.tried`: each method with what came of it, e.g. "history lookup (no match)"."""
+    return [f"{_ATTEMPT_NAMES.get(m, m)} ({what})" for m, what in _attempts(result, fields).items()]
 
 
 def _validation(
@@ -199,7 +244,8 @@ def _validations(
             out.append(_invoice_number_validation(read, result))
         else:
             out.append(_rule_validation(rule, read, today, result))
-    return out
+    # `attempted` was taken over exactly `v.fields`: say what came of each of those attempts
+    return [v.model_copy(update={"tried": _tried_words(result, v.fields)}) if v.attempted else v for v in out]
 
 
 def ensure_derived(
@@ -220,7 +266,7 @@ def ensure_derived(
     out = result.model_copy(deep=True)
 
     out.validations = _validations(out, today, enabled, required)
-    history_attempts = sum(max(len(f.recovery_history) - 1, 0) for f in out.fields)
+    history_attempts = sum(a.method != "ocr" for f in out.fields for a in f.recovery_history)
     counts = {
         name: sum(f.status == status for f in out.fields)
         for name, status in (
