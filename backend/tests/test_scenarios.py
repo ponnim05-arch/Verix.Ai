@@ -272,7 +272,7 @@ def test_scenario_13_json_export_and_all_three_formats_agree(exported):
         assert csv_row["validation_result"] == row["validation_result"]
     # JSON == PDF: states, values, summary numbers
     for row in doc["fields"]:
-        assert row["field"] in text and row["verification_status"] in text
+        assert row["field"] in text and row["status_label"] in text
         if row["final_value"]:
             assert row["final_value"] in text
     summary = report["summary"]
@@ -347,7 +347,7 @@ def test_scenario_15_a_document_with_no_fields_read_is_reported_without_inventin
                          headers=NO_VISION)
     doc_id = upload.json()["id"]
     body = client.get(f"/api/documents/{doc_id}/export?format=json").json()
-    assert all(r["extracted_value"] is None and r["final_value"] is None for r in body["report"]["documents"][0]["fields"])
+    assert all(r["original_value"] is None and r["final_value"] is None for r in body["report"]["documents"][0]["fields"])
     assert body["report"]["summary"]["outcome"] == "partial"
     rows = csv_rows(client.get(f"/api/documents/{doc_id}/export?format=csv").text)
     assert rows and all(r["final_value"] == "" and r["status"] == "not_recoverable" for r in rows)

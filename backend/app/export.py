@@ -4,7 +4,8 @@ Rows come from app.report (the same data as the JSON and PDF exports). Column na
 report headings map as: Field Name = field, Extracted Value = original_value, Final Value = final_value,
 Confidence Score = confidence_score, Verification Status = status (raw: verified, healed, derived,
 from_history, not_recoverable), Recovery Status = recovery_status, Validation Result = validation_result,
-Source Page = source_page.
+Source Page = source_page. `method` (how the final value was obtained) and `evidence` (formula and inputs,
+earlier documents, or page region) are appended after the original columns.
 """
 
 import csv
@@ -16,6 +17,7 @@ from app.schema import DocumentResult
 CSV_COLUMNS = (
     "document_id", "filename", "field", "status", "original_value", "final_value", "verification",
     "confidence_score", "confidence_level", "recovery_status", "validation_result", "source_page",
+    "method", "evidence",
 )
 _FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
 
@@ -38,7 +40,7 @@ def to_csv(results: list[DocumentResult]) -> str:
                 doc["filename"],
                 row["field"],
                 row["status"],
-                row["extracted_value"] or "",
+                row["original_value"] or "",
                 row["final_value"] or "",
                 row["verification_note"] or "",
                 "" if score is None else f"{score:.2f}",
@@ -46,6 +48,8 @@ def to_csv(results: list[DocumentResult]) -> str:
                 row["recovery_status"],
                 row["validation_result"],
                 "" if page is None else str(page),
+                row["method"] or "",
+                row["evidence_summary"] or "",
             )
             writer.writerow([neutralise(c) for c in cells])
     return out.getvalue()

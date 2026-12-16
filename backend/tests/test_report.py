@@ -30,15 +30,15 @@ def test_report_has_metadata_summary_and_one_document():
 def test_rows_use_the_status_labels_and_only_stored_values():
     doc = build_report(make(), now=NOW)["documents"][0]
     rows = {r["field"]: r for r in doc["fields"]}
-    assert rows["subtotal"]["verification_status"] == "Verified" == STATUS_LABELS["verified"]
-    assert rows["invoice_number"]["verification_status"] == "Auto-healed"
-    assert rows["total"]["verification_status"] == "Derived (calculated)"
-    assert rows["vendor_name"]["verification_status"] == "Filled from history"
-    assert rows["date"]["verification_status"] == "Not recoverable"
-    assert rows["customer_name"]["extracted_value"] == "Acme Lt" and rows["customer_name"]["final_value"] is None
-    assert rows["invoice_number"]["final_value"] == "INV-001" and rows["invoice_number"]["extracted_value"] == "INV-0O1"
-    assert rows["total"]["extracted_value"] is None and rows["total"]["final_value"] == "25,000.00"
-    assert rows["date"]["extracted_value"] is None  # nothing invented
+    assert rows["subtotal"]["status_label"] == "Verified" == STATUS_LABELS["verified"]
+    assert rows["invoice_number"]["status_label"] == "Auto-healed"
+    assert rows["total"]["status_label"] == "Derived (calculated)"
+    assert rows["vendor_name"]["status_label"] == "Filled from history"
+    assert rows["date"]["status_label"] == "Not recoverable"
+    assert rows["customer_name"]["original_value"] == "Acme Lt" and rows["customer_name"]["final_value"] is None
+    assert rows["invoice_number"]["final_value"] == "INV-001" and rows["invoice_number"]["original_value"] == "INV-0O1"
+    assert rows["total"]["original_value"] is None and rows["total"]["final_value"] == "25,000.00"
+    assert rows["date"]["original_value"] is None  # nothing invented
     assert rows["subtotal"]["source_page"] == 1
     assert rows["total"]["status"] == "derived" and rows["total"]["method"] == "derive"
     assert rows["date"]["verification_note"] == "Awaiting healing"
@@ -46,6 +46,12 @@ def test_rows_use_the_status_labels_and_only_stored_values():
     assert rows["invoice_number"]["recovery_status"] == "healed"
     assert rows["total"]["recovery_status"] == rows["vendor_name"]["recovery_status"] == "filled"
     assert rows["date"]["recovery_status"] == "not_attempted"
+    assert rows["total"]["evidence_summary"] == "subtotal + tax (subtotal=21,186.00, tax=3,814.00)"
+    assert rows["vendor_name"]["evidence_summary"] == "verified in earlier documents: " + "b" * 32
+    assert rows["subtotal"]["evidence_summary"] == "page 1, region 10,10,20,20"
+    assert rows["date"]["evidence_summary"] == "page 1, region 10,10,20,20"
+    assert rows["invoice_number"]["attempts"] == 1 and rows["subtotal"]["attempts"] == 0
+    assert rows["subtotal"]["checks_passed"] == ["confirmed by rule"] and rows["total"]["checks_passed"] == []
     assert not any(key.startswith("human") or key in ("state", "rejected_reading") for key in rows["date"])
 
 

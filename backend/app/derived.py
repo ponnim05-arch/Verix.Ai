@@ -123,10 +123,10 @@ def _rule_validation(rule: str, read: dict[str, str | None], today: date, result
             attempted, absent,
         )
     if rule == "totals" and any(f.status == FieldStatus.DERIVED and f.field in fields for f in result.fields):
-        return _validation(rule, "not_applicable", fields, actual, expected, _CALCULATED_TOTALS, "None. This check does not run.", attempted)
+        return _validation(rule, "not_applicable", fields, actual, expected, _CALCULATED_TOTALS, "The agent skipped this check.", attempted)
     outcome = run_rule(rule, read, today)
     if outcome.passed:
-        return _validation(rule, "passed", fields, actual, expected, outcome.detail, "No action needed.", attempted)
+        return _validation(rule, "passed", fields, actual, expected, outcome.detail, "The check passed, so the agent did nothing further.", attempted)
     # The rule fails on the inputs together (an amount sum or a rate): every input is a possible cause.
     return _validation(rule, "failed", fields, actual, expected, outcome.detail, _FAILED_ADVICE[rule], attempted, fields)
 
@@ -145,7 +145,7 @@ def _required_validation(read: dict[str, str | None], required: tuple[str, ...],
         )
     return _validation(
         "required", "passed", fields, actual, expected, f"All required fields were read: {_names(fields)}.",
-        "No action needed.", attempted,
+        "The check passed, so the agent did nothing further.", attempted,
     )
 
 
@@ -173,12 +173,12 @@ def _invoice_number_validation(read: dict[str, str | None], result: DocumentResu
         )
     return _validation(
         "invoice_number", "passed", ["invoice_number"], actual, expected,
-        "The invoice number has a plausible length and contains a digit.", "No action needed.", attempted,
+        "The invoice number has a plausible length and contains a digit.", "The check passed, so the agent did nothing further.", attempted,
     )
 
 
 def _off(rule: str, why: str, fields: list[str]) -> Validation:
-    return _validation(rule, "not_applicable", fields, {}, _META[rule][2], why, "None. This check does not run.", [])
+    return _validation(rule, "not_applicable", fields, {}, _META[rule][2], why, "The agent skipped this check.", [])
 
 
 def _validations(

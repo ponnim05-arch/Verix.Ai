@@ -46,6 +46,7 @@ def test_csv_has_the_documented_columns_and_one_row_per_field():
     assert rows[0] == [
         "document_id", "filename", "field", "status", "original_value", "final_value", "verification",
         "confidence_score", "confidence_level", "recovery_status", "validation_result", "source_page",
+        "method", "evidence",
     ]
     assert list(rows[0]) == list(CSV_COLUMNS)
     assert len(rows) == 4

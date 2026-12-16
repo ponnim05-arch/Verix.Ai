@@ -56,7 +56,7 @@ def vision_client(tmp_path):
     return TestClient(create_app(data_dir=tmp_path / "data", vision=vision)), vision
 
 
-def test_e2e_clean_invoice_has_nothing_needing_review(vision_client, fixtures):
+def test_e2e_clean_invoice_has_nothing_not_recoverable(vision_client, fixtures):
     client, vision = vision_client
     body = post(client, fixtures["clean"]).json()
     assert [f["field"] for f in body["fields"] if f["status"] == "not_recoverable"] == ["vendor_name"]  # no vendor header read yet (Task 3)
@@ -72,7 +72,7 @@ def test_e2e_blurred_total_is_recovered_with_vision(vision_client, fixtures):
     assert total["recovery_history"][-1]["method"] == "vision_model"
 
 
-def test_e2e_blurred_total_without_a_key_needs_review(no_key_client, fixtures):
+def test_e2e_blurred_total_without_a_key_is_not_recoverable(no_key_client, fixtures):
     body = post(no_key_client, fixtures["blurred"]).json()
     total = field(body, "total")
     assert total["status"] == "not_recoverable" and total["final_value"] is None

@@ -29,7 +29,7 @@ def test_score_treats_unknown_rule_result_as_neutral():
 def test_decide_buckets():
     assert decide(0.90) == "accept"
     assert decide(0.70) == "retry"
-    assert decide(0.30) == "review"
+    assert decide(0.30) == "reject"
 
 
 def test_decide_boundaries():

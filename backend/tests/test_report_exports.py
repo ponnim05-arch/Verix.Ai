@@ -76,14 +76,19 @@ def test_csv_keeps_the_old_columns_in_order_and_appends_the_new_ones(env):
     client, app = env
     rows = parse_csv(client.get(f"/api/documents/{rich_doc(client, app)}/export?format=csv").text)
     assert rows[0][:7] == ["document_id", "filename", "field", "status", "original_value", "final_value", "verification"]
-    assert rows[0][7:] == ["confidence_score", "confidence_level", "recovery_status", "validation_result", "source_page"]
-    assert list(CSV_COLUMNS) == rows[0] and all(len(r) == 12 for r in rows)
+    assert rows[0][7:] == [
+        "confidence_score", "confidence_level", "recovery_status", "validation_result", "source_page", "method", "evidence",
+    ]
+    assert list(CSV_COLUMNS) == rows[0] and all(len(r) == 14 for r in rows)
     by_field = {r[2]: dict(zip(rows[0], r)) for r in rows[1:]}
     assert by_field["subtotal"]["source_page"] == "1" and by_field["subtotal"]["recovery_status"] == "not_needed"
     assert by_field["date"]["confidence_score"] == "" and by_field["date"]["source_page"] == "1"
     assert by_field["invoice_number"]["recovery_status"] == "healed"
     assert by_field["invoice_number"]["status"] == "healed" and by_field["total"]["status"] == "derived"
     assert by_field["vendor_name"]["status"] == "from_history" and by_field["date"]["status"] == "not_recoverable"
+    assert by_field["total"]["method"] == "derive" and by_field["total"]["evidence"].startswith("subtotal + tax")
+    assert by_field["vendor_name"]["method"] == "history" and "earlier documents" in by_field["vendor_name"]["evidence"]
+    assert by_field["date"]["method"] == ""
 
 
 def test_csv_neutralises_formulas_in_every_cell(env):
@@ -132,6 +137,7 @@ def test_pdf_agrees_with_json_and_csv_for_the_same_document(env):
     assert [r["field"] for r in data] == [f["field"] for f in doc["fields"]]
     for csv_row, row in zip(data, doc["fields"]):
         assert csv_row["status"] == row["status"] and csv_row["final_value"] == (row["final_value"] or "")
+        assert csv_row["method"] == (row["method"] or "") and csv_row["evidence"] == (row["evidence_summary"] or "")
         assert csv_row["recovery_status"] == row["recovery_status"] and csv_row["validation_result"] == row["validation_result"]
     assert sum(r["status"] == "verified" for r in data) == summary["verified"]
     for status, key in (("healed", "healed"), ("derived", "derived"), ("from_history", "from_history"),
@@ -149,11 +155,14 @@ def test_pdf_agrees_with_json_and_csv_for_the_same_document(env):
     assert summary["outcome_label"] in flat(text)
     flat_text = flat(text)
     for row in doc["fields"]:
-        assert row["verification_status"] in flat_text
+        assert row["status_label"] in flat_text
         assert row["field"] in flat_text
         if row["final_value"]:
             assert row["final_value"] in flat_text
     assert header[3] == "status"
+    # derived and history values are labelled as such in every format, with how they were obtained
+    assert "Derived (calculated)" in flat_text and "subtotal + tax" in flat_text
+    assert "verified in earlier documents" in flat_text
 
 
 def test_pdf_wraps_long_values_and_stays_inside_the_page(env):

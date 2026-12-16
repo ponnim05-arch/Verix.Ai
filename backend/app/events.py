@@ -1,6 +1,6 @@
 """The audit timeline of one processed document, built from its result.
 
-Messages carry field names and machine readings only. Never a filename and never a reviewer's note.
+Messages carry field names and machine readings only. Never a filename.
 """
 
 from datetime import datetime, timezone
@@ -86,11 +86,11 @@ def build_events(result: DocumentResult, now: datetime) -> list[Event]:
 
 
 MAX_EVENTS = 300
-_TRIMMABLE = ("review", "export")
+_TRIMMABLE = ("export",)
 
 
 def append_event(result: DocumentResult, event: Event) -> None:
-    """Append to the timeline, keeping it bounded: when full, the oldest review/export line goes first.
+    """Append to the timeline, keeping it bounded: when full, the oldest export line goes first.
 
     The upload, OCR, rule and recovery history is never dropped.
     """

@@ -153,8 +153,8 @@ def _confidence(row: dict) -> str:
 def _field_table(doc: dict) -> Table:
     rows = [
         [
-            para(r["field"]), para(r["extracted_value"], empty="(not read)"), para(r["final_value"], empty="(none)"),
-            para(_confidence(r)), para(r["verification_status"]), para(r["recovery_status_label"]),
+            para(r["field"]), para(r["original_value"], empty="(not read)"), para(r["final_value"], empty="(none)"),
+            para(_confidence(r)), para(r["status_label"]), para(r["recovery_status_label"]),
             para(VALIDATION_LABELS.get(r["validation_result"], r["validation_result"])),
             para("" if r["source_page"] is None else r["source_page"]),
         ]
@@ -184,7 +184,7 @@ def _section(doc: dict) -> list:
     out += _heading("Validation failures")
     if failed:
         out.append(_table(
-            ["Rule", "Severity", "What was read", "Expected", "Why it failed", "What to do"],
+            ["Rule", "Severity", "What was read", "Expected", "Why it failed", "What the agent did"],
             [[para(v["label"]), para(v["severity"]), para(_actual(v)), para(v["expected"]), para(v["reason"]),
               para(v["suggestion"])] for v in failed],
             [80, 50, 120, 150, 170, 170],

@@ -147,7 +147,10 @@ def old_row(doc_id="c" * 32):
              "suggestion": {"value": "01/01/2025", "method": "reread", "validation": "passed", "basis": "b",
                             "at": "2025-01-01T00:00:00Z"}},
         ],
-        "rule_results": [], "warnings": [], "events": [],
+        "rule_results": [], "warnings": [],
+        "events": [{"at": "2025-01-01T00:00:00Z", "kind": "ocr", "field": "total", "message": "Read total: Rs. 118.00"},
+                   {"at": "2025-01-01T00:00:00Z", "kind": "review", "field": "date", "message": "Review confirmed"}],
+        "recovery_runs": 2,
         "outcome": "needs_review",
         "summary": {"fields": 3, "verified": 1, "recovered": 1, "pending_verification": 0, "needs_review": 0,
                     "human_reviewed": 1, "rejected": 0, "not_processed": 0, "validations_failed": 0,
@@ -190,6 +193,13 @@ def test_legacy_needs_review_requeues_the_document(store):
     assert got.processing == "queued" and got.outcome == "processing"
     assert (got.summary.verified, got.summary.healed, got.summary.not_recoverable) == (1, 1, 1)
     assert [v.rule for v in got.validations] == ["totals", "gst_rate", "date", "gstin", "required", "invoice_number"]
+
+
+def test_legacy_review_events_and_manual_run_count_are_dropped(store):
+    insert_old(store.backend)
+    got = store.get(WS_A, "c" * 32)
+    assert [e.kind for e in got.events] == ["ocr"]
+    assert not hasattr(got, "recovery_runs")
 
 
 def test_legacy_recovery_events_map_to_the_new_outcomes(store):

@@ -125,9 +125,11 @@ def test_a_derived_amount_is_never_confirmed_by_the_equation_that_produced_it():
 def test_validation_wording_has_no_human_steps():
     fields = [verified("subtotal", "Rs. 1,000.00"), verified("tax", "Rs. 180.00"), not_recoverable("total", "Rs. 9.00")]
     out = ensure_derived(doc(fields, validated_on="2026-01-01"), TODAY)
-    for v in out.validations:
+    ok = ensure_derived(doc([verified("subtotal", "Rs. 1,000.00"), verified("tax", "Rs. 180.00"), verified("total", "Rs. 1,180.00")], validated_on="2026-01-01"), TODAY)
+    for v in [*out.validations, *ok.validations]:
         text = f"{v.reason} {v.suggestion}".lower()
-        assert "review" not in text and "enter the value" not in text and "a person" not in text, v.rule
+        for phrase in ("review", "enter the value", "a person", "no action needed", "action", "please", "you ", "manual", "look at", "retry"):
+            assert phrase not in text, (v.rule, phrase)
 
 
 # ----------------------------------------------------------------------------- validations on samples

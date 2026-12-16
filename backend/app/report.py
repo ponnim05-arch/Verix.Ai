@@ -72,19 +72,36 @@ def _validation_result(record: FieldRecord, result: DocumentResult) -> str:
     return "passed" if any(v.status == "passed" and _confirms(v.rule, record.field) for v in covering) else "not_checked"
 
 
+def _evidence_summary(record: FieldRecord) -> str | None:
+    """One line on what a value rests on: the formula and its inputs, the earlier documents, or the page region."""
+    evidence = record.evidence
+    if evidence is not None and evidence.formula:
+        inputs = ", ".join(f"{k}={v}" for k, v in (evidence.inputs or {}).items())
+        return f"{evidence.formula} ({inputs})" if inputs else evidence.formula
+    if evidence is not None and evidence.source_documents:
+        return "verified in earlier documents: " + ", ".join(evidence.source_documents)
+    page, bbox = (evidence.page, evidence.bbox) if evidence is not None and evidence.bbox else (None, None)
+    if bbox is None and record.source is not None:
+        page, bbox = record.source.page, record.source.bbox
+    return None if bbox is None else f"page {page}, region {','.join(str(n) for n in bbox)}"
+
+
 def _field_row(record: FieldRecord, result: DocumentResult) -> dict:
     conf = record.confidence
     recovery = _recovery_status(record, result)
     return {
         "field": record.field,
-        "extracted_value": record.original_value,
+        "original_value": record.original_value,
         "final_value": record.final_value,
         "confidence_score": conf.score if conf else None,
         "confidence_level": conf.level if conf else None,
         "confidence_estimated": conf.estimated if conf else None,
         "status": record.status.value,
-        "verification_status": STATUS_LABELS[record.status.value],
+        "status_label": STATUS_LABELS[record.status.value],
         "method": record.method,
+        "evidence_summary": _evidence_summary(record),
+        "checks_passed": list(record.checks_passed),
+        "attempts": max(len(record.recovery_history) - 1, 0),
         "verification_note": "; ".join(record.checks_passed) or record.reason,
         "recovery_status": recovery,
         "recovery_status_label": RECOVERY_LABELS[recovery],
@@ -99,12 +116,7 @@ def _recoveries(result: DocumentResult) -> list[dict]:
     for record in result.fields:
         if record.status == FieldStatus.NOT_RECOVERABLE or record.status == FieldStatus.VERIFIED:
             continue
-        evidence = record.evidence
-        basis = "; ".join(record.checks_passed)
-        if evidence is not None and evidence.formula:
-            basis = f"{evidence.formula} with {evidence.inputs or {}}"
-        elif evidence is not None and evidence.source_documents:
-            basis = "verified in earlier documents: " + ", ".join(evidence.source_documents)
+        basis = _evidence_summary(record) if record.evidence is not None else "; ".join(record.checks_passed)
         out.append({
             "field": record.field, "original_value": record.original_value, "recovered_value": record.final_value,
             "kind": record.status.value, "method": record.method, "basis": basis,

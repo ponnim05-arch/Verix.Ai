@@ -14,13 +14,7 @@ DEFAULT_MAX_DOCS_PER_WORKSPACE = 200
 DEFAULT_MAX_OCR_JOBS = 2
 MAX_OCR_JOBS = 16
 DEFAULT_RECOVERY_ATTEMPTS = 3
-DEFAULT_MANUAL_RECOVERY_ATTEMPTS = 5
 MAX_RECOVERY_ATTEMPTS = 10
-DEFAULT_MAX_RECOVERY_RUNS = 3
-MAX_RECOVERY_RUNS = 100
-DEFAULT_MANUAL_RECOVERY_SECONDS = 45
-MAX_MANUAL_RECOVERY_SECONDS = 600
-DEFAULT_RECOVERIES_PER_10MIN = 30
 WINDOW_SECONDS = 600
 
 
@@ -56,30 +50,6 @@ def max_ocr_jobs_from_env(env: Mapping[str, str]) -> int:
 def recovery_attempts_from_env(env: Mapping[str, str]) -> int:
     """VERIX_RECOVERY_ATTEMPTS: re-read attempts per failing field in the initial pipeline (1 to 10, default 3)."""
     return _int_setting(env, "VERIX_RECOVERY_ATTEMPTS", DEFAULT_RECOVERY_ATTEMPTS, MAX_RECOVERY_ATTEMPTS, minimum=1)
-
-
-def manual_recovery_attempts_from_env(env: Mapping[str, str]) -> int:
-    """VERIX_MANUAL_RECOVERY_ATTEMPTS: attempts per field in a manual recovery run (1 to 10, default 5)."""
-    return _int_setting(
-        env, "VERIX_MANUAL_RECOVERY_ATTEMPTS", DEFAULT_MANUAL_RECOVERY_ATTEMPTS, MAX_RECOVERY_ATTEMPTS, minimum=1
-    )
-
-
-def manual_recovery_seconds_from_env(env: Mapping[str, str]) -> int:
-    """VERIX_MANUAL_RECOVERY_SECONDS: time limit of one manual recovery run (1 to 600, default 45); checked between fields."""
-    return _int_setting(
-        env, "VERIX_MANUAL_RECOVERY_SECONDS", DEFAULT_MANUAL_RECOVERY_SECONDS, MAX_MANUAL_RECOVERY_SECONDS, minimum=1
-    )
-
-
-def max_recovery_runs_from_env(env: Mapping[str, str]) -> int:
-    """VERIX_MAX_RECOVERY_RUNS: manual recovery runs allowed per document (1 to 100, default 3)."""
-    return _int_setting(env, "VERIX_MAX_RECOVERY_RUNS", DEFAULT_MAX_RECOVERY_RUNS, MAX_RECOVERY_RUNS, minimum=1)
-
-
-def recoveries_limit_from_env(env: Mapping[str, str]) -> int:
-    """VERIX_RECOVERIES_PER_10MIN: manual recovery runs per workspace per 10 minutes, 0 = off (default 30)."""
-    return _int_setting(env, "VERIX_RECOVERIES_PER_10MIN", DEFAULT_RECOVERIES_PER_10MIN, MAX_UPLOADS_PER_10MIN)
 
 
 def trust_proxy_from_env(env: Mapping[str, str]) -> bool:

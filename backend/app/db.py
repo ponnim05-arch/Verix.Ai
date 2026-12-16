@@ -69,7 +69,7 @@ _LEGACY_KEYS = ("review", "suggestion", "state", "reviewed_by", "verification")
 
 
 def _upgrade_field(old: dict) -> tuple[dict, bool]:
-    """A field stored by the human-review version, in the current shape. True when it was `needs_review`."""
+    """A field stored by the human-review version, in the current shape. True when it was awaiting that review."""
     field = {k: v for k, v in old.items() if k not in _LEGACY_KEYS}
     status = old.get("status")
     note = old.get("verification")
@@ -89,8 +89,8 @@ def _upgrade_field(old: dict) -> tuple[dict, bool]:
 def _upgrade(data: dict) -> dict:
     """Map a result stored by the human-review version onto the current contract (a no-op for current rows).
 
-    needs_review -> not_recoverable ("Re-queued for automatic healing") and the document is queued again;
-    recovered_verified -> healed; review, suggestion and state are dropped. The old summary and outcome are
+    a field awaiting review -> not_recoverable ("Re-queued for automatic healing") and the document is queued again;
+    recovered_verified -> healed; review, suggestion, state, review events and the manual-run count are dropped. The old summary and outcome are
     derived values, so they are dropped and recomputed by ensure_derived.
     """
     if not isinstance(data, dict):
@@ -107,6 +107,9 @@ def _upgrade(data: dict) -> dict:
             out["fields"].append(field)
     if requeue:
         out["processing"] = "queued"
+    out.pop("recovery_runs", None)
+    if isinstance(out.get("events"), list):
+        out["events"] = [e for e in out["events"] if not (isinstance(e, dict) and e.get("kind") == "review")]
     if isinstance(out.get("summary"), dict) and "recovered" in out["summary"]:
         out["summary"] = None
     if out.get("outcome") in ("verified", "recovered", "needs_review", "not_processed"):

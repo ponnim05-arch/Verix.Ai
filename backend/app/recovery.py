@@ -30,7 +30,7 @@ class VisionProvider(Protocol):
 
 
 class NullVisionProvider:
-    """Used when no vision key is configured: always declines, so the field goes to review."""
+    """Used when no vision key is configured: always declines, so the field is left to the other strategies."""
 
     def read_region(self, image: np.ndarray, field: str) -> str | None:
         return None

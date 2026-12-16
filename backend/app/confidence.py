@@ -48,12 +48,12 @@ def score_field(
     return 0.5 * ocr_conf + 0.3 * rule_term + 0.2 * agreement
 
 
-def decide(score: float) -> Literal["accept", "retry", "review"]:
+def decide(score: float) -> Literal["accept", "retry", "reject"]:
     if score >= ACCEPT_THRESHOLD:
         return "accept"
     if score >= RETRY_THRESHOLD:
         return "retry"
-    return "review"
+    return "reject"
 
 
 def consensus(readings: list[str | None]) -> tuple[str | None, int]:

@@ -81,14 +81,14 @@ def test_blurred_total_with_vision_is_recovered_verified(blurred_png):
     assert fields["tax"].status == FieldStatus.VERIFIED
 
 
-def test_blurred_total_without_vision_needs_review(blurred_png):
+def test_blurred_total_without_vision_is_not_recoverable(blurred_png):
     result = process_document(blurred_png, vision=NullVisionProvider())
     fields = by_field(result)
     total = fields["total"]
     assert total.status == FieldStatus.NOT_RECOVERABLE
     assert total.final_value is None
     assert [a.method for a in total.recovery_history] == ["ocr", "enhance_reocr", "alt_ocr", "vision_model"]
-    # with the total unverifiable, subtotal and tax have no confirming rule: review, value kept
+    # with the total unverifiable, subtotal and tax have no confirming rule: not recoverable, value kept
     for name in ("subtotal", "tax"):
         assert fields[name].status == FieldStatus.NOT_RECOVERABLE
         assert fields[name].final_value is None and fields[name].original_value
@@ -108,7 +108,7 @@ def test_misread_total_is_recovered_and_original_is_kept(tmp_path):
     assert total.final_value == "25,000.00"
 
 
-def test_misread_total_without_vision_keeps_original_for_the_reviewer(tmp_path):
+def test_misread_total_without_vision_keeps_the_original_reading(tmp_path):
     path = tmp_path / "misread.png"
     make_invoice(path, subtotal=S, tax=T, total_text="Rs. 2,500.00")
     fields = by_field(process_document(path, vision=NullVisionProvider()))
@@ -130,12 +130,12 @@ def test_arithmetic_alone_never_becomes_final(tmp_path):
     assert total.recovery_history == []
 
 
-def test_vision_failure_still_finishes_with_needs_review(blurred_png):
+def test_vision_failure_still_finishes_not_recoverable(blurred_png):
     result = process_document(blurred_png, vision=FakeVision(RuntimeError("provider down")))
     assert by_field(result)["total"].status == FieldStatus.NOT_RECOVERABLE
 
 
-def test_blank_page_all_needs_review_no_crash(tmp_path):
+def test_blank_page_all_not_recoverable_no_crash(tmp_path):
     path = tmp_path / "blank.png"
     Image.fromarray(np.full((2339, 1654, 3), 255, dtype=np.uint8)).save(path)
     result = process_document(path, vision=FakeVision())
@@ -241,7 +241,7 @@ def test_missing_tesseract_is_an_error_not_seven_empty_fields(blank_png, monkeyp
         process_document(blank_png)
 
 
-def test_a_non_ascii_gstin_from_vision_leaves_the_field_needs_review(tmp_path):
+def test_a_non_ascii_gstin_from_vision_leaves_the_field_not_recoverable(tmp_path):
     from app.samples import render_sample
 
     path = tmp_path / "bad.png"

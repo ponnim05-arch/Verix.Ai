@@ -128,7 +128,6 @@
             "rule",
             "recovery",
             "vision",
-            "review",
             "export"
           ],
           "title": "Kind",
@@ -808,11 +807,6 @@
       },
       "title": "Recovery Events",
       "type": "array"
-    },
-    "recovery_runs": {
-      "default": 0,
-      "title": "Recovery Runs",
-      "type": "integer"
     },
     "rule_results": {
       "items": {

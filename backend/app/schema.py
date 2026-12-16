@@ -124,7 +124,7 @@ class Event(_Model):
     """One line of the document's audit timeline."""
 
     at: str
-    kind: Literal["upload", "ocr", "rule", "recovery", "vision", "review", "export"]
+    kind: Literal["upload", "ocr", "rule", "recovery", "vision", "export"]
     field: str | None = None
     message: Annotated[str, Field(max_length=500)]
 
@@ -182,7 +182,6 @@ class DocumentResult(_Model):
     events: list[Event] = Field(default_factory=list)
     validations: list[Validation] = Field(default_factory=list)  # derived
     recovery_events: list[RecoveryEvent] = Field(default_factory=list)
-    recovery_runs: int = 0
     processing: ProcessingState = "done"
     outcome: Literal["processing", "complete", "partial", "failed"] | None = None  # derived
     summary: Summary | None = None  # derived
