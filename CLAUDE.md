@@ -17,8 +17,11 @@ reads page 1, then runs the loop: DETECT (rules, format, agreement of two readin
 HEAL with the next untried strategy -> VERIFY through the gate; on failure the reason is logged and the next
 strategy is chosen. Strategies: contrast, deskew and binarize clean-ups, enhanced and enlarged re-read
 (`enhance_reocr`, `alt_ocr`), the PDF text layer (a second extractor, never merged silently), vision model,
-`constrained` (candidates that fit the visible characters and pass the gate), `derive`, `history`. A pass runs
-the re-read strategies for every open field (least confident first), then derive, then history; after any change
+`constrained` (the amount the totals equation calls for from `verified`/`healed` amounts ONLY, accepted only if it fits
+the region's visible characters (at most 2 unseen characters, at most 1 unseen digit) AND a check other than that
+equation confirms it, i.e. `rate_consistency` with the verified printed rate; otherwise `derive` labels it calculated),
+`derive`, `history`. The derive and history steps are offline and still run in the pass where the time limit hit.
+A pass runs the re-read strategies for every open field (least confident first), then derive, then history; after any change
 every open field is re-checked; at most 3 passes. An identical attempt (same method, region and input) is never
 repeated. Every attempt, successful or not, is stored (`recovery_history`, `RecoveryEvent`s) and streamed as a
 live event.
@@ -64,8 +67,10 @@ disagrees blocks a derive. Dates, text and the GSTIN are never derived.
   from >= 2 earlier documents. Same name with a different GSTIN does not match.
 - The newest two matching documents decide: they agree -> the newest value (a changed address is picked up once two
   documents show it); they disagree -> no fill.
-- The current document's clearly read value always wins; an unclear value (`?`) only restricts candidates to those
-  that `fits` its visible characters.
+- The current document's clearly read value always wins, also inside the loop: `heal.fill` passes the field's own
+  readings (a reading at >= 0.6, or the text layer, that has a letter or digit is "clearly read"; two clear readings
+  that disagree block any fill); an unclear value (`?`) only restricts candidates to those that `fits` its visible
+  characters. Two deciding documents whose own GSTINs differ never fill by the name rule.
 - Related-document auto-retry (`jobs.retry_related`): when a document finishes, up to 20 other finished documents of
   the SAME workspace that still have a fillable `not_recoverable` field are retried with derive and history only,
   and an event "Retried automatically after a related document arrived" is recorded. It never chains.
@@ -103,7 +108,14 @@ derive formulas and never verifies anything.)
   at most 200 documents per workspace (`VERIX_MAX_DOCS_PER_WORKSPACE`, 409), `VERIX_MAX_OCR_JOBS` parallel OCR
   jobs (default 2; the job holds the slot, a busy server is 429). Pages: decode cap 16 MP, long side downscaled to
   4000 px. `Store.mutate` does every read-modify-write atomically (use it, never get then update). Startup resubmits
-  `queued`/`running` rows (interrupted jobs and migrated legacy rows) from the stored page image, without a vision key.
+  `queued`/`running` rows from the stored page image, without a vision key: an interrupted job (a stub) is read
+  afresh; a migrated legacy row (it has fields) is healed IN PLACE, keeping its readings, attempts, recovery events
+  and timeline (appended to, never replaced). A queued row with no page image ends `failed`.
+- Timeline: the job streams the upload, one "Read <field>" line per field, and every healing step live in the
+  healer's words (skipped steps say "not run -> skipped (...)", a calculation "calculated ...", a lookup "no match");
+  at the end it only appends the rule lines and the counts (`events.closing_events`), never rebuilds it.
+  `Validation.tried` gives each attempted method with its outcome ("history lookup (no match)"); the UI shows
+  "Tried: ..." and names attempts "History lookup"/"Calculation", never "Filled from history" for an attempt.
 - Exports: JSON (full result plus `report`), CSV (`document_id, filename, field, status, original_value, final_value,
   verification, confidence_score, confidence_level, recovery_status, validation_result, source_page, method,
   evidence`; cells starting with `= + - @` tab or CR get a leading `'`), PDF. Derived and history values are labelled.
@@ -160,13 +172,15 @@ Keys and providers. Everything is listed in `backend/.env.example`.
 
 ## Status
 Autonomous healing is implemented on `main` (plan tasks 1-8 done; task 9 = these docs, a browser run and a
-whole-branch review). Real test counts from the last full run: backend 824 passed (about 5 minutes); frontend 242 passed in 28 files (`npx tsc -b`,
-`npm run lint`, `npm run build` clean).
+whole-branch review, then a fix wave for its C1, I1-I4 and 7 minors). Real test counts from the last full run:
+backend 840 passed (about 5 minutes); frontend 244 passed in 28 files (`npx tsc -b`, `npm run lint`,
+`npm run build` clean).
 Evaluation on SYNTHETIC data only (`docs/evaluation.md`): default run (40 invoices, seed 2026) recovery 83.3% (25/30),
 wrong-fill 0.0% (0/30), wrong-verified 0.0% (0/418), refusals 10/10; second run (200 invoices, seed 7) recovery 80.7%
-(121/150), wrong-fill 0.0% (0/143), wrong-verified 0.0% (0/2084). The first n=200 run found 6 wrong VERIFIED totals
-(a 1.00 tolerance); the tolerance rule above fixed them. This is one synthetic layout and says nothing about real
-documents.
+(121/150), wrong-fill 0.0% (0/143), wrong-verified 0.0% (0/2084) (that run predates the fix wave and was not
+re-run). The first n=200 run found 6 wrong VERIFIED totals (a 1.00 tolerance); the tolerance rule above fixed them.
+After the fix wave the default run prints exactly the same numbers. This is one synthetic layout and says nothing
+about real documents.
 
 ## Known limitations
 - NOT verified: the OpenRouter and NVIDIA calls have never run live (the build sandbox blocked both hosts), so the
@@ -200,7 +214,11 @@ tightened to 0600/0700); a chunked upload without Content-Length is only size-ch
 upload rate limit is in memory per process and resets on restart; `confidence.consensus()` is built but not wired into
 acceptance; one HTTP client per per-user vision request; the per-field time limit is soft (one field already under
 way can overrun it); a history source link may point at a document that was deleted since (the page then shows
-"not found").
+"not found"). From the final whole-branch review: inline mode (`VERIX_INLINE_JOBS=1`) still resubmits every queued
+row synchronously inside `create_app` and its 202 body says "queued" for a finished document (review M3); the
+attempt-limit reservation in `ladder` does not count the `text_layer_conflicts` attempt, so with a very small
+`VERIX_HEAL_MAX_ATTEMPTS` the history step can be crowded out (review M5, second half); an optional field that only
+the PDF text layer finds has no record and is not considered (review M6).
 
 ## Working style
 Brainstorm, then write a plan, then build test-first (watch each test fail), then a fresh independent review of the

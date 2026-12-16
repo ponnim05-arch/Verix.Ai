@@ -94,6 +94,14 @@ WRONG VALUES (filled or verified, differing from the truth)
   none
 ```
 
+Re-run after the review fix wave (2026-12-16: `constrained` takes only confirmed inputs and needs a check other than its
+own equation; the document's own reading beats history inside the loop): the printed report is line for line the one
+above. No case in this run relied on a constrained candidate built from unconfirmed readings. An intermediate run of
+the wave printed recovery 73.3% (22/30): after the history fix, a smudged GSTIN re-read as `|` at 0.96 counted as a
+clear current reading and refused 3 correct history fills (missing_gstin 2/5). A reading with no letter or digit is
+now not a reading of the field, which restored the numbers above. Wrong-fill and wrong-verified stayed 0 throughout.
+Run 2 below predates the fix wave and was not re-run.
+
 ## Run 2: a larger run with another seed (`python scripts/evaluate.py --n 200 --seed 7`)
 
 Run to look for rare failures that 5 documents per scenario cannot show.
