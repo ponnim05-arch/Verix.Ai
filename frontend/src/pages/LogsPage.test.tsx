@@ -59,7 +59,6 @@ describe('LogsPage', () => {
     }
     vi.mocked(api.getDocument).mockImplementation(async () => ({
       ...doc,
-      recovery_runs: 1,
       recovery_events: [event, { ...event, id: 'r1-total-1', run: 1, outcome: 'unsuccessful' as const }],
       fields: [
         doc.fields[0],

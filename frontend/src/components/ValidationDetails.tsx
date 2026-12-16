@@ -59,7 +59,7 @@ function Body({ validation: v, fields, forField }: { validation: Validation; fie
           </dd>
         </>
       )}
-      <dt>Suggested action</dt>
+      <dt>What the agent did</dt>
       <dd>{v.suggestion}</dd>
       <dt>Recovery</dt>
       <dd>{tried.length > 0 ? `Recovery attempted: ${tried.join(', ')}` : 'No recovery was attempted.'}</dd>

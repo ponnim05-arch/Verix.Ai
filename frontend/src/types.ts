@@ -7,7 +7,7 @@
 
 export type At = string;
 export type Field = string | null;
-export type Kind = "upload" | "ocr" | "rule" | "recovery" | "vision" | "review" | "export";
+export type Kind = "upload" | "ocr" | "rule" | "recovery" | "vision" | "export";
 export type Message = string;
 export type Events = Event[];
 export type ChecksPassed = string[];
@@ -89,7 +89,6 @@ export type RecoveredValue = string | null;
 export type Run = number;
 export type ValidationResult = "passed" | "failed" | "not_checked";
 export type RecoveryEvents = RecoveryEvent[];
-export type RecoveryRuns = number;
 export type Detail = string;
 export type Fields1 = string[];
 export type Name1 = string;
@@ -125,7 +124,6 @@ export interface DocumentResult {
   outcome?: Outcome;
   processing?: Processing;
   recovery_events?: RecoveryEvents;
-  recovery_runs?: RecoveryRuns;
   rule_results: RuleResults;
   summary?: Summary | null;
   validated_on?: ValidatedOn;

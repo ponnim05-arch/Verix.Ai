@@ -60,7 +60,7 @@ describe('ResultsPage evidence, summary and checks', () => {
     summary: { fields: 3, verified: 1, healed: 0, derived: 1, from_history: 0, not_recoverable: 1, validations_failed: 1, attempts: 2 },
     rule_results: [],
     validations: [
-      { rule: 'date', label: 'Date check', status: 'passed', severity: 'error', fields: ['date'], actual: { date: '14/03/2025' }, expected: 'a real date', reason: 'valid', suggestion: 'No action needed.', attempted: [] },
+      { rule: 'date', label: 'Date check', status: 'passed', severity: 'error', fields: ['date'], actual: { date: '14/03/2025' }, expected: 'a real date', reason: 'valid', suggestion: 'The check passed, so the agent did nothing further.', attempted: [] },
       { rule: 'totals', label: 'Totals check', status: 'failed', severity: 'error', fields: ['total'], actual: { total: null }, expected: 'subtotal + tax equals total', reason: 'Cannot be checked: total could not be read.', suggestion: 'Retry recovery.', attempted: ['enhance_reocr'] },
     ],
     recovery_events: [

@@ -10,12 +10,12 @@ const failed: Validation = {
   actual: { subtotal: 'Rs. 21,186.00', total: null },
   expected: 'subtotal + tax equals total (within 1.00)',
   reason: 'Cannot be checked: total could not be read.',
-  suggestion: 'Look at the document for total, retry recovery or retry recovery.',
+  suggestion: 'The agent could not read total and tried other strategies.',
   attempted: ['enhance_reocr', 'vision_model'],
 }
 const passed: Validation = {
   rule: 'date', label: 'Date check', status: 'passed', severity: 'error', fields: ['date'], actual: { date: '14/03/2025' },
-  expected: 'a real calendar date', reason: '2025-03-14 is a valid past date', suggestion: 'No action needed.', attempted: [],
+  expected: 'a real calendar date', reason: '2025-03-14 is a valid past date', suggestion: 'The check passed, so the agent did nothing further.', attempted: [],
 }
 const na: Validation = { ...passed, rule: 'gstin', label: 'GSTIN check', status: 'not_applicable', fields: ['gstin'], actual: { gstin: null }, reason: 'This rule is switched off.' }
 const warn: Validation = { ...failed, rule: 'gst_rate', label: 'GST rate check', severity: 'warning', attempted: [] }
@@ -23,7 +23,7 @@ const warn: Validation = { ...failed, rule: 'gst_rate', label: 'GST rate check',
 const field = (name: string, over: Partial<FieldRecord> = {}): FieldRecord => ({ field: name, original_value: null, final_value: null, status: 'not_recoverable', ...over })
 
 describe('ValidationDetails', () => {
-  it('shows the rule, its status with text, the severity, what was read, what was expected, why and what to do', () => {
+  it('shows the rule, its status with text, the severity, what was read, what was expected, why and what the agent did', () => {
     render(<ValidationDetails validation={failed} fields={[field('subtotal'), field('total')]} />)
     expect(screen.getByRole('heading', { name: 'Totals check' })).toBeInTheDocument()
     expect(screen.getByText('Failed')).toBeInTheDocument()
@@ -32,7 +32,7 @@ describe('ValidationDetails', () => {
     expect(screen.getByText('Not read')).toBeInTheDocument()
     expect(screen.getByText('subtotal + tax equals total (within 1.00)')).toBeInTheDocument()
     expect(screen.getByText('Cannot be checked: total could not be read.')).toBeInTheDocument()
-    expect(screen.getByText(/retry recovery or retry recovery/)).toBeInTheDocument()
+    expect(screen.getByText(/could not read total and tried other strategies/)).toBeInTheDocument()
   })
 
   it('names the recovery methods that were tried and the statuses of the fields it covers', () => {
@@ -60,7 +60,7 @@ describe('ValidationDetails for one field', () => {
     rule: 'required', label: 'Required fields', status: 'failed', severity: 'error',
     fields: ['invoice_number', 'date', 'total'], failing_fields: ['total'],
     actual: { invoice_number: 'INV-1', date: '14/03/2025', total: null },
-    expected: 'every required field is read', reason: 'Not read: total.', suggestion: 'Find total on the document.', attempted: [],
+    expected: 'every required field is read', reason: 'Not read: total.', suggestion: 'The agent could not read total and will try other strategies.', attempted: [],
   }
 
   it('names the fields that caused a failed check', () => {

@@ -197,7 +197,6 @@ export const KIND_LABELS: Record<Kind, string> = {
   rule: 'Rule check',
   recovery: 'Recovery',
   vision: 'Vision model',
-  review: 'Review',
   export: 'Export',
 }
 

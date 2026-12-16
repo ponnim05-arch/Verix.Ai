@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { FieldRecord, RecoveryEvent, Validation } from '../types'
 import { FieldTable } from './FieldTable'
 
-const needsReview: FieldRecord = {
+const notRecoverable: FieldRecord = {
   field: 'total',
   original_value: 'Rs. 2,500.00',
   final_value: null,
@@ -26,7 +26,7 @@ const recovered: FieldRecord = {
 
 describe('FieldTable', () => {
   it('shows an unverified field as not verified and keeps the machine reading', () => {
-    render(<FieldTable fields={[needsReview]} />)
+    render(<FieldTable fields={[notRecoverable]} />)
     expect(screen.getByText('Not verified')).toBeInTheDocument()
     expect(screen.getByText(/Read as/)).toBeInTheDocument()
     expect(screen.getByText('Rs. 2,500.00')).toBeInTheDocument()
@@ -34,7 +34,7 @@ describe('FieldTable', () => {
   })
 
   it('says Not read, and invents nothing, when there was no reading', () => {
-    render(<FieldTable fields={[{ ...needsReview, original_value: null }]} />)
+    render(<FieldTable fields={[{ ...notRecoverable, original_value: null }]} />)
     expect(screen.getByText('Not read')).toBeInTheDocument()
     expect(screen.getByText('Not verified')).toBeInTheDocument()
   })
@@ -63,7 +63,7 @@ describe('FieldTable', () => {
       { name: 'totals', passed: false, detail: 'sum does not match', fields: ['total', 'subtotal'] },
       { name: 'gstin', passed: true, detail: 'format ok', fields: ['gstin'] },
     ]
-    render(<FieldTable fields={[needsReview]} rules={rules} />)
+    render(<FieldTable fields={[notRecoverable]} rules={rules} />)
     await userEvent.click(screen.getByRole('button', { name: /why/i }))
     expect(screen.getByText(/sum does not match/)).toBeInTheDocument()
     expect(screen.queryByText(/format ok/)).not.toBeInTheDocument()
@@ -78,7 +78,7 @@ describe('FieldTable', () => {
 
   it('shows each field\'s confidence next to its status, and says so when nothing was read', () => {
     const read: FieldRecord = { ...recovered, confidence: { score: 0.86, level: 'high', estimated: true, method: 'm', signals: [] } }
-    render(<FieldTable fields={[read, { ...needsReview, field: 'gstin', original_value: null, confidence: null }]} />)
+    render(<FieldTable fields={[read, { ...notRecoverable, field: 'gstin', original_value: null, confidence: null }]} />)
     expect(screen.getByText('86%')).toBeInTheDocument()
     expect(screen.getByText('estimate')).toBeInTheDocument()
     expect(screen.getByText('No confidence (not read)')).toBeInTheDocument()
@@ -88,8 +88,8 @@ describe('FieldTable', () => {
     const conf = (level: 'high' | 'medium' | 'low', score: number) => ({ score, level, estimated: true, method: 'm', signals: [] })
     const fields: FieldRecord[] = [
       { ...recovered, field: 'date', confidence: conf('high', 0.9) },
-      { ...needsReview, field: 'tax', confidence: conf('low', 0.3) },
-      { ...needsReview, field: 'gstin', status: 'derived', original_value: null, confidence: null },
+      { ...notRecoverable, field: 'tax', confidence: conf('low', 0.3) },
+      { ...notRecoverable, field: 'gstin', status: 'derived', original_value: null, confidence: null },
     ]
 
     it('shows only low-confidence fields when asked, and says how many', async () => {
@@ -124,18 +124,18 @@ describe('FieldTable', () => {
 
   it('marks the selected row and selects with the keyboard', async () => {
     const onSelect = vi.fn()
-    const { rerender } = render(<FieldTable fields={[recovered, { ...needsReview, field: 'gstin' }]} selected="total" onSelect={onSelect} />)
+    const { rerender } = render(<FieldTable fields={[recovered, { ...notRecoverable, field: 'gstin' }]} selected="total" onSelect={onSelect} />)
     expect(screen.getByRole('button', { name: 'Total' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('button', { name: 'GSTIN' })).toHaveAttribute('aria-pressed', 'false')
     screen.getByRole('button', { name: 'GSTIN' }).focus()
     await userEvent.keyboard('{Enter}')
     expect(onSelect).toHaveBeenCalledWith('gstin')
-    rerender(<FieldTable fields={[recovered, { ...needsReview, field: 'gstin' }]} selected="gstin" onSelect={onSelect} />)
+    rerender(<FieldTable fields={[recovered, { ...notRecoverable, field: 'gstin' }]} selected="gstin" onSelect={onSelect} />)
     expect(screen.getByRole('button', { name: 'GSTIN' })).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('shows a derived value as filled, not verified', () => {
-    const derived: FieldRecord = { ...needsReview, status: 'derived', final_value: '25,000.00', method: 'derive' }
+    const derived: FieldRecord = { ...notRecoverable, status: 'derived', final_value: '25,000.00', method: 'derive' }
     render(<FieldTable fields={[derived]} />)
     expect(screen.getByText('Derived (calculated)')).toHaveClass('chip-filled')
     expect(screen.getByText('25,000.00')).toBeInTheDocument()
@@ -155,7 +155,7 @@ describe('FieldTable', () => {
     }
 
     it('explains the checks that cover the field, with what was expected and what to do', async () => {
-      render(<FieldTable fields={[needsReview]} validations={[validation, { ...validation, rule: 'date', label: 'Date check', fields: ['date'] }]} />)
+      render(<FieldTable fields={[notRecoverable]} validations={[validation, { ...validation, rule: 'date', label: 'Date check', fields: ['date'] }]} />)
       await userEvent.click(screen.getByRole('button', { name: /why/i }))
       expect(screen.getByRole('heading', { name: 'Totals check' })).toBeInTheDocument()
       expect(screen.queryByRole('heading', { name: 'Date check' })).not.toBeInTheDocument()
@@ -166,7 +166,7 @@ describe('FieldTable', () => {
     it('lists a failed check that only covers a verified field without calling that field failed', async () => {
       const date: FieldRecord = { field: 'date', original_value: '14/03/2025', final_value: '14/03/2025', status: 'verified', recovery_history: [] }
       const required: Validation = { ...validation, rule: 'required', label: 'Required fields', fields: ['date', 'total'], failing_fields: ['total'], reason: 'Not read: total.' }
-      render(<FieldTable fields={[date, needsReview]} validations={[required]} />)
+      render(<FieldTable fields={[date, notRecoverable]} validations={[required]} />)
       await userEvent.click(screen.getAllByRole('button', { name: /why/i })[0])
       expect(screen.getByRole('heading', { name: 'Required fields' })).toBeInTheDocument()
       expect(screen.getByText('Failed for another field')).toBeInTheDocument()
@@ -174,7 +174,7 @@ describe('FieldTable', () => {
     })
 
     it('shows the recovery events of that field only, as a timeline', async () => {
-      render(<FieldTable fields={[needsReview]} events={[event, { ...event, id: 'x', field: 'date', diagnosis: 'Other field.' }]} />)
+      render(<FieldTable fields={[notRecoverable]} events={[event, { ...event, id: 'x', field: 'date', diagnosis: 'Other field.' }]} />)
       await userEvent.click(screen.getByRole('button', { name: /why/i }))
       expect(screen.getByText('Initial processing')).toBeInTheDocument()
       expect(screen.getByText(/The region may be blurred/)).toBeInTheDocument()
@@ -184,7 +184,7 @@ describe('FieldTable', () => {
 
     it('shows the reason and the confidence signals', async () => {
       const f: FieldRecord = {
-        ...needsReview, reason: 'Not found on the document',
+        ...notRecoverable, reason: 'Not found on the document',
         confidence: { score: 0.5, level: 'low', estimated: true, method: 'm', signals: [{ name: 'ocr', value: 0.4, note: 'OCR word confidence 0.40' }] },
       }
       render(<FieldTable fields={[f]} />)
