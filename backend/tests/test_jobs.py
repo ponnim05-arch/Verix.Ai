@@ -182,6 +182,28 @@ def test_job_failure_marks_failed(client, monkeypatch):
     assert "/secret/path" not in json.dumps(body) and KEY not in json.dumps(body)
 
 
+def test_a_job_stopped_by_a_base_exception_is_not_left_running(client, monkeypatch):
+    class Stop(BaseException):  # not an Exception: e.g. a thread being torn down
+        pass
+
+    def stop(path, **kw):
+        raise Stop()
+
+    monkeypatch.setattr(jobs, "run_document", stop)
+    body = upload(client, render_sample("clean"))
+    assert body["processing"] == "failed" and body["warnings"] == [FAILED_WARNING]
+
+
+def test_a_queued_row_without_a_page_image_ends_failed(tmp_path, monkeypatch, sqlite_backend):
+    store = Store(sqlite_backend)
+    store.save("w" * 64, DocumentResult(id="d" * 32, filename="x.png", fields=[], rule_results=[], processing="queued"),
+               render_sample("clean"))
+    monkeypatch.setattr(Store, "image_bytes", lambda self, ws, doc_id: None)
+    make_app(tmp_path, monkeypatch, inline=True, store=store)
+    assert store.get("w" * 64, "d" * 32).processing == "failed"
+    assert store.iter_queued() == []
+
+
 def test_ocr_unavailable_marks_the_job_failed_with_its_own_message(client, monkeypatch):
     from app.pipeline import OcrUnavailable
 

@@ -171,7 +171,8 @@ class JobRunner:
                 continue
             try:
                 png = self.store.image_bytes(workspace, doc_id)
-                if png is None:
+                if png is None:  # nothing to read it from: it would stay queued for ever
+                    self._fail(workspace, doc_id, FAILED_WARNING)
                     continue
                 temp = self.uploads / f"{uuid.uuid4().hex}.png"
                 temp.write_bytes(png)
@@ -197,8 +198,12 @@ class JobRunner:
                 self._run(workspace, doc_id, path, vision, loaded)
             finally:
                 self.release(doc_id)
-        except BaseException as exc:  # nothing may escape a job thread
+        except BaseException as exc:  # nothing may escape a job thread, and the document is not left running
             log.error("job crashed: %s", type(exc).__name__)
+            try:
+                self._fail(workspace, doc_id, FAILED_WARNING, unfinished_only=True)
+            except BaseException:
+                pass
         finally:
             if holds_slot:
                 self.slots.release()
@@ -264,10 +269,13 @@ class JobRunner:
         except Exception as exc:
             log.warning("related-document retry failed: %s", type(exc).__name__)
 
-    def _fail(self, workspace: str, doc_id: str, warning: str) -> None:
-        """Mark the document failed, even when its stored result can no longer be read."""
+    def _fail(self, workspace: str, doc_id: str, warning: str, unfinished_only: bool = False) -> None:
+        """Mark the document failed, even when its stored result can no longer be read. `unfinished_only`: leave a
+        document that already finished as it is."""
 
         def mark(result: DocumentResult) -> DocumentResult:
+            if unfinished_only and result.processing not in ("queued", "running"):
+                return result
             result.processing, result.warnings = "failed", [warning]
             append_event(result, Event(at=iso_utc(self.now()), kind="rule", message=warning))
             return result
