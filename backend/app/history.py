@@ -8,7 +8,8 @@ Matching an earlier document to the current one (`docs` are newest first):
 - tax_id: the current GSTIN is clearly read and equals the document's GSTIN. One such document is enough.
 - name_address / name_phone: the normalised vendor name is equal AND the address (or phone) is equal after
   normalising; at least TWO matching documents must carry the field. A document whose GSTIN differs from a
-  clearly read current GSTIN never matches (same name, different company).
+  clearly read current GSTIN never matches (same name, different company), and two deciding documents whose own
+  GSTINs differ never fill (two companies with the same name).
 In both cases the NEWEST TWO matching documents that carry the field decide: if they agree the newest value
 is the fill (so a changed address is picked up once two documents show it), if they disagree there is no fill.
 
@@ -138,6 +139,11 @@ def lookup(docs: list[HistoryDoc], current: dict[str, str | None], field: str) -
     if decided is None:
         by_name = [(d, rule) for d in docs if (rule := name_rule(d))]
         decided = _decide(field, by_name, 2)
+        if decided is not None and field != "gstin":
+            ids = set(decided[1])
+            known = {_fold("gstin", g) for d, _ in by_name if d.doc_id in ids and _clear(g := d.fields.get("gstin"))}
+            if len(known) > 1:
+                return None  # the deciding documents are two companies with the same name: no fill
     if decided is None:
         return None
     value, sources, rule = decided

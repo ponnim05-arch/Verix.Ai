@@ -277,3 +277,14 @@ def test_disagreeing_gstin_documents_are_not_overridden_by_the_weaker_name_rule(
             doc("d2", gstin="", vendor_address="3 Other Street"), doc("d1", gstin="", vendor_address="3 Other Street")]
     current = {"gstin": GSTIN, "vendor_name": "Acme Traders", "vendor_phone": ACME["vendor_phone"]}
     assert lookup(docs, current, "vendor_address") is None
+
+
+def test_name_rule_docs_with_conflicting_gstins_do_not_fill():
+    # the current GSTIN is unknown; two earlier documents agree on name and phone but are two companies
+    docs = [doc("d2", gstin=GSTIN), doc("d1", gstin=OTHER_GSTIN)]
+    current = {"vendor_name": "Acme Traders", "vendor_phone": ACME["vendor_phone"], "gstin": None}
+    assert lookup(docs, current, "vendor_email") is None
+    same = [doc("d2", gstin=GSTIN), doc("d1", gstin=GSTIN)]
+    assert lookup(same, current, "vendor_email").value == ACME["vendor_email"]
+    one_unknown = [doc("d2", gstin=GSTIN), HistoryDoc("d1", {k: v for k, v in ACME.items() if k != "gstin"})]
+    assert lookup(one_unknown, current, "vendor_email").value == ACME["vendor_email"]
