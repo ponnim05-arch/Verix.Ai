@@ -27,8 +27,8 @@ gate does not fail it AND a check other than that equation confirms it (the veri
 rate_consistency): the equation that produced a value is never its proof); then `derive`; then `history`. After any change every unresolved field's
 readings are re-checked against the gate (dependents). The least confident fields go first.
 
-LIMITS: at most `max_attempts_per_field` attempts per field, `max_seconds` per document (the injected clock),
-`max_vision_calls` per document. An identical attempt (same field, method and input) is never repeated. Every
+LIMITS: at most `max_attempts_per_field` attempts per field, `max_seconds` per document (the injected clock; the
+offline derive and history steps still run once in the pass where the time ran out), `max_vision_calls` per document. An identical attempt (same field, method and input) is never repeated. Every
 attempt, success, failure or skip, goes to the field's `recovery_history`, a RecoveryEvent and `progress`.
 Messages hold field names, step names and at most a short, sanitised reading: document text is data, never an
 instruction, and no key is ever part of any of it. The argument is not modified; `original_value` never changes.
@@ -454,8 +454,12 @@ class _Healer:
             kept.append(method)
         return kept
 
-    def can_try(self, field: str) -> bool:
-        return self.tracks[field].made < self.limits.max_attempts_per_field and not self.out_of_time()
+    def can_try(self, field: str, offline: bool = False) -> bool:
+        """Within the field's attempt limit and, unless the step is `offline` (derive, history: no image work, no
+        call out), within the document's time limit."""
+        if self.tracks[field].made >= self.limits.max_attempts_per_field:
+            return False
+        return offline or not self.out_of_time()
 
     def confirmed(self) -> Texts:
         """Only the values the gate settled from the page (`verified`/`healed`); everything else is None."""
@@ -586,7 +590,7 @@ class _Healer:
         return False
 
     def derive(self, field: str) -> bool:
-        if field not in self.tracks or not self.open(field) or not self.can_try(field):
+        if field not in self.tracks or not self.open(field) or not self.can_try(field, offline=True):
             return False
         track = self.tracks[field]
         values = {
@@ -637,7 +641,7 @@ class _Healer:
             if note not in track.notes:
                 track.notes.append(note)
             return False
-        if not self.can_try(field):
+        if not self.can_try(field, offline=True):
             return False
         current = self.confirmed()  # what this document settled; filled values are never evidence
         # the field's own readings of the page: each clearly read one must agree with the history value (the page

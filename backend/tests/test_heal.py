@@ -258,6 +258,14 @@ def test_the_time_limit_stops_healing(tmp_path):
     assert total.status == FieldStatus.NOT_RECOVERABLE and "time limit" in total.reason
 
 
+def test_the_time_limit_stops_re_reads_but_not_the_offline_calculation(tmp_path):
+    ticks = iter(range(0, 10_000, 100))  # the limit is passed at the first look at the clock
+    limits = HealLimits(max_attempts_per_field=8, max_seconds=1.0, max_vision_calls=3)
+    result, _ = run(sample(tmp_path, "missing_total"), limits=limits, clock=lambda: float(next(ticks)))
+    assert by_field(result)["total"].status == FieldStatus.DERIVED  # derive reads nothing and costs nothing
+    assert not [e for e in result.recovery_events if e.method not in ("derive", "history")]  # no re-read ran
+
+
 def test_no_identical_attempt_repeated(tmp_path):
     result, _ = run(sample(tmp_path, "wrong_total"), vision=Vision())
     for record in result.fields:
