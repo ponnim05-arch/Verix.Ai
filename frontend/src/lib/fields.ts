@@ -62,6 +62,15 @@ export const CHECK_LABELS: Record<Validation['status'], string> = {
   not_applicable: 'Not applicable',
 }
 
+// Why an attempt that did not succeed did not: from what the attempt itself recorded, never guessed beyond that.
+export function whyNotWorked(e: Pick<RecoveryEvent, 'outcome' | 'recovered_value' | 'validation_result'>): string | null {
+  if (e.outcome === 'recovered') return null
+  if (e.outcome === 'skipped') return 'This method was not available or had already been tried.'
+  if (e.recovered_value === null) return 'Nothing readable came out of this attempt.'
+  if (e.validation_result === 'failed') return 'The new reading did not pass its check.'
+  return 'The new reading could not be confirmed by any check.'
+}
+
 export const runLabel = (run: number) => (run === 0 ? 'Initial processing' : `Retry ${run}`)
 
 export const VALIDATION_RESULT_LABELS: Record<RecoveryEvent['validation_result'], string> = {
@@ -76,12 +85,12 @@ export const VALIDATION_RESULT_LABELS: Record<RecoveryEvent['validation_result']
 // or history-filled value is shown as filled, never as verified.
 
 export type StatusName = FieldRecord['status']
-export type Tone = 'verified' | 'healed' | 'filled' | 'failed' | 'neutral'
+export type Tone = 'verified' | 'healed' | 'derived' | 'history' | 'unrecovered' | 'filled' | 'failed' | 'neutral'
 
 export const STATUS_LABELS: Record<StatusName, string> = {
   verified: 'Verified',
   healed: 'Auto-healed',
-  derived: 'Derived (calculated)',
+  derived: 'Derived',
   from_history: 'Filled from history',
   not_recoverable: 'Not recoverable',
 }
@@ -89,9 +98,9 @@ export const STATUS_LABELS: Record<StatusName, string> = {
 const STATUS_TONES: Record<StatusName, Tone> = {
   verified: 'verified',
   healed: 'healed',
-  derived: 'filled',
-  from_history: 'filled',
-  not_recoverable: 'failed',
+  derived: 'derived',
+  from_history: 'history',
+  not_recoverable: 'unrecovered',
 }
 
 export const statusLabel = (f: Pick<FieldRecord, 'status'>): string => STATUS_LABELS[f.status]
@@ -147,7 +156,7 @@ export type Outcome = NonNullable<DocumentResult['outcome']>
 const OUTCOMES: Record<Outcome, { label: string; tone: Tone }> = {
   processing: { label: 'Processing', tone: 'neutral' },
   complete: { label: 'Complete', tone: 'healed' },
-  partial: { label: 'Partial', tone: 'filled' },
+  partial: { label: 'Partial', tone: 'unrecovered' },
   failed: { label: 'Failed', tone: 'failed' },
 }
 

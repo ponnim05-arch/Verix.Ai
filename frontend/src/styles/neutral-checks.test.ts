@@ -6,7 +6,7 @@ const read = (name: string): string => readFileSync(`${process.cwd()}/src/styles
 const components = read('components.css')
 const pages = read('pages.css')
 
-// Only the server's verified/recovered_verified status is ever green. A rule check that passed, a suggestion's check,
+// Only the server's verified status is ever green. A rule check that passed, a suggestion's check,
 // a hint or a presence check is a result, not a verification, so it uses the ink tone.
 const rule = (css: string, selector: string): string => {
   const start = css.indexOf(`${selector} {`)

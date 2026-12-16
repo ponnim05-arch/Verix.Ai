@@ -18,12 +18,12 @@ describe('SummaryStrip', () => {
     expect(value('Fields')).toBe('9')
     expect(value('Verified')).toBe('4')
     expect(value('Auto-healed')).toBe('1')
-    expect(value('Derived (calculated)')).toBe('2')
+    expect(value('Derived')).toBe('2')
     expect(value('Filled from history')).toBe('1')
     expect(value('Not recoverable')).toBe('1')
     expect(value('Checks failed')).toBe('2')
     expect(value('Recovery attempts')).toBe('5')
-    expect(within(strip).getByText('Partial', { selector: '.chip' })).toHaveClass('chip-filled')
+    expect(within(strip).getByText('Partial', { selector: '.chip' })).toHaveClass('chip-unrecovered')
   })
 
   it('never colours the overall outcome with the verified green', () => {

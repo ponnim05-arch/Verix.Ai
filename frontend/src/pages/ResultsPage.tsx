@@ -130,9 +130,6 @@ function DocumentView({ doc }: { doc: DocumentResult }) {
 
       <div className="split">
         <div className="doc-side">
-          <div ref={evidence} className="evidence-wrap">
-            <EvidencePanel field={focus} imageUrl={imageUrl(doc.id)} docName={doc.filename} />
-          </div>
           <section className="panel page-panel" aria-label="Page image">
             <SourceOverlay
               imageUrl={imageUrl(doc.id)}
@@ -143,9 +140,12 @@ function DocumentView({ doc }: { doc: DocumentResult }) {
               onSelect={select}
             />
           </section>
+          <div ref={evidence} className="evidence-wrap">
+            <EvidencePanel field={focus} imageUrl={imageUrl(doc.id)} docName={doc.filename} events={doc.recovery_events ?? []} />
+          </div>
         </div>
         <section className="panel fields-panel" aria-labelledby="fields-title">
-          <h2 id="fields-title">Fields</h2>
+          <h2 id="fields-title">Completed data</h2>
           <FieldTable
             fields={doc.fields}
             rules={doc.rule_results}

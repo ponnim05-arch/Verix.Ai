@@ -28,12 +28,15 @@ export function OverviewPage() {
         {loaded && stats && total > 0 && (
           <>
             <TrustRibbon size="lg" {...summaryCounts(stats)} />
+            <dl className="figures figures-4" role="group" aria-label="Field totals">
+              <div className="figure figure-verified"><dt>Verified</dt><dd className="mono">{stats.verified}</dd></div>
+              <div className="figure figure-healed"><dt>Auto-healed</dt><dd className="mono">{stats.healed}</dd></div>
+              <div className="figure figure-filled"><dt>Filled</dt><dd className="mono">{stats.filled}</dd></div>
+              <div className="figure figure-unrecovered"><dt>Not recoverable</dt><dd className="mono">{stats.not_recoverable}</dd></div>
+            </dl>
             <p className="hero-sentence">
               <span className="mono">{total}</span> {total === 1 ? 'document' : 'documents'} checked,{' '}
-              <span className="mono">{stats.verified}</span> fields verified,{' '}
-              <span className="mono">{stats.healed}</span> auto-healed,{' '}
-              <span className="mono">{stats.filled}</span> filled,{' '}
-              <span className="mono">{stats.not_recoverable}</span> not recoverable.
+              <span className="mono">{stats.verified + stats.healed + stats.filled + stats.not_recoverable}</span> fields read.
             </p>
             <div className="hero-actions">
               <Link to={{ name: 'upload' }} className="btn btn-primary">Check an invoice</Link>
@@ -67,7 +70,7 @@ export function OverviewPage() {
           <h2 id="how-title">How VERIX decides</h2>
           <ol className="how-list">
             <li>It reads each field from the page and checks it against the rules that apply, such as totals adding up and a valid GSTIN.</li>
-            <li>If a field fails, it tries to recover it from the source and only keeps a new reading that a rule confirms.</li>
+            <li>If a field fails, it heals it on its own: it re-reads the source, calculates what the verified numbers imply, or fills vendor details from your earlier documents. Every filled value is labelled.</li>
             <li>Anything it cannot prove is marked not recoverable, with the reason. VERIX never guesses a value.</li>
           </ol>
         </section>

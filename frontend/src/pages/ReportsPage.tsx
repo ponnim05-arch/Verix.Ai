@@ -16,7 +16,7 @@ function VerificationSummary({ summary, stats }: { summary: ReturnType<typeof li
   const read = stats.verified + stats.healed + stats.filled + stats.not_recoverable
   const open: [string, number, string][] = [
     ['Filled (calculated or from history)', fields.filled, 'filled'],
-    ['Not recoverable', fields.notRecoverable, 'failed'],
+    ['Not recoverable', fields.notRecoverable, 'unrecovered'],
   ]
   return (
     <section className="panel verification-summary" aria-labelledby="summary-title">
@@ -63,7 +63,7 @@ export function ReportsPage() {
     ['Verified', stats?.verified ?? 0, 'figure-verified'],
     ['Auto-healed', stats?.healed ?? 0, 'figure-healed'],
     ['Filled', stats?.filled ?? 0, 'figure-filled'],
-    ['Not recoverable', stats?.not_recoverable ?? 0, 'figure-failed'],
+    ['Not recoverable', stats?.not_recoverable ?? 0, 'figure-unrecovered'],
   ]
 
   return (
@@ -81,7 +81,11 @@ export function ReportsPage() {
           </div>
         )}
       </header>
-      {summaries.length > 0 && <p className="muted-text export-note">PDF reports are generated when you ask for them, so a large library can take a few seconds. CSV and JSON carry the same figures.</p>}
+      <p className="muted-text export-note">
+        JSON, CSV and PDF reports contain the completed data. Every value the agent calculated is labelled derived, every value taken from your
+        earlier documents is labelled filled from history, and fields it could not recover are listed with the reason.
+        {summaries.length > 0 && ' PDF reports are generated when you ask for them, so a large library can take a few seconds.'}
+      </p>
 
       <dl className="figures">
         {totals.map(([label, value, tone]) => (
@@ -121,7 +125,7 @@ export function ReportsPage() {
           <span><i className="swatch seg-verified" /> Verified</span>
           <span><i className="swatch seg-healed" /> Auto-healed</span>
           <span><i className="swatch seg-filled" /> Filled</span>
-          <span><i className="swatch seg-failed" /> Not recoverable</span>
+          <span><i className="swatch seg-unrecovered" /> Not recoverable</span>
           <span className="muted-text">Counts read verified / auto-healed / filled / not recoverable.</span>
         </p>
       </section>

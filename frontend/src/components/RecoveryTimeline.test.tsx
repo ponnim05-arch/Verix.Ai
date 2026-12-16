@@ -58,6 +58,26 @@ describe('RecoveryTimeline', () => {
     expect(screen.getAllByText(/the reader is not sure of it/)).toHaveLength(1)
   })
 
+  it('says why an attempt did not work', () => {
+    render(
+      <RecoveryTimeline
+        events={[
+          ev({ id: 'a', outcome: 'unsuccessful', recovered_value: null, validation_result: 'not_checked' }),
+          ev({ id: 'b', attempt: 2, outcome: 'unsuccessful', recovered_value: '25,00', validation_result: 'failed' }),
+          ev({ id: 'c', attempt: 3, outcome: 'unsuccessful', recovered_value: '25,000', validation_result: 'not_checked' }),
+          ev({ id: 'd', attempt: 4, outcome: 'skipped', recovered_value: null, validation_result: 'not_checked' }),
+          ev({ id: 'e', attempt: 5, outcome: 'recovered', validation_result: 'passed' }),
+        ]}
+      />,
+    )
+    const why = screen.getAllByText(/^Why it did not work/).map((el) => el.parentElement!)
+    expect(why).toHaveLength(4)
+    expect(why[0]).toHaveTextContent('Nothing readable came out of this attempt.')
+    expect(why[1]).toHaveTextContent('The new reading did not pass its check.')
+    expect(why[2]).toHaveTextContent('The new reading could not be confirmed by any check.')
+    expect(why[3]).toHaveTextContent('This method was not available or had already been tried.')
+  })
+
   it('names the field when asked to', () => {
     render(<RecoveryTimeline events={[ev({})]} showField />)
     expect(screen.getByText('GSTIN')).toBeInTheDocument()

@@ -32,7 +32,7 @@ export function FieldValue({ field }: { field: FieldRecord }) {
   }
   return (
     <>
-      <span className="value-missing">Not verified</span>
+      <span className="value-missing">No value</span>
       <span className="value-sub">
         {original !== null ? <>Read as <code className="mono">{original}</code></> : 'Not read'}
       </span>
@@ -76,7 +76,6 @@ function Row({ field, allFields, rules, validations, events, selected, onSelect 
       {open && (
         <div className="why" id={panel}>
           {(field.checks_passed ?? []).length > 0 && <p className="why-note">Verification: {(field.checks_passed ?? []).join('; ')}</p>}
-          {field.reason && <p className="why-note">{field.reason}</p>}
           {field.evidence?.note && <p className="why-note">{field.evidence.note}</p>}
           {confidence && <ConfidenceSignals confidence={confidence} />}
           {checks.length > 0 ? (

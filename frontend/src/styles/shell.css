@@ -25,7 +25,6 @@
 .nav-link:hover { background: var(--sidebar-hover); color: #fff; }
 .nav-link[aria-current='page'] { background: var(--sidebar-active); color: #fff; }
 .nav-link[aria-current='page']::before { content: ''; position: absolute; left: -12px; top: 9px; bottom: 9px; width: 3px; border-radius: 0 3px 3px 0; background: var(--accent-bar); }
-.nav-badge { margin-left: auto; min-width: 24px; padding: 1px 8px; border-radius: 999px; background: var(--badge-bg); color: var(--badge-text); font-size: var(--t-13); font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
 .sidebar-foot { display: grid; gap: 12px; padding: 14px 8px 0; border-top: 1px solid rgb(255 255 255 / 12%); }
 .theme-toggle { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 4px; border: 0; background: transparent; color: var(--sidebar-text); cursor: pointer; border-radius: 8px; text-align: left; }
 .theme-toggle:hover { color: #fff; }

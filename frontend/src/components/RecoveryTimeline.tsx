@@ -1,5 +1,5 @@
 import { percent } from '../lib/confidence'
-import { categoryLabel, fieldLabel, formatWhen, methodLabel, OUTCOME_LABELS, runLabel, VALIDATION_RESULT_LABELS } from '../lib/fields'
+import { categoryLabel, fieldLabel, formatWhen, methodLabel, OUTCOME_LABELS, runLabel, VALIDATION_RESULT_LABELS, whyNotWorked } from '../lib/fields'
 import type { RecoveryEvent } from '../types'
 import { CheckIcon, CrossIcon, MinusIcon } from './Icons'
 
@@ -42,6 +42,7 @@ export function RecoveryTimeline({ events, showField = false }: { events: Recove
               const previous = list[i - 1]
               const sameDiagnosis = previous && previous.field === e.field && previous.diagnosis === e.diagnosis
               const Result = RESULT_ICON[e.validation_result]
+              const why = whyNotWorked(e)
               return (
                 <li key={e.id} className="rt-event" aria-label={`Attempt ${e.attempt}, ${methodLabel(e.method)}${showField ? `, ${fieldLabel(e.field)}` : ''}`}>
                   <div className="rt-head">
@@ -70,6 +71,7 @@ export function RecoveryTimeline({ events, showField = false }: { events: Recove
                       <dd className={`rt-result rt-result-${e.validation_result}`}><Result />{VALIDATION_RESULT_LABELS[e.validation_result]}</dd>
                     </div>
                   </dl>
+                  {why && <p className="rt-why"><strong>Why it did not work:</strong> {why}</p>}
                 </li>
               )
             })}

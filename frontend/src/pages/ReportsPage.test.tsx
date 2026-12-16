@@ -59,6 +59,16 @@ describe('ReportsPage', () => {
     expect(item('Not recoverable')).toHaveTextContent('3')
   })
 
+  it('says what the reports contain: completed data, with derived and history values labelled', async () => {
+    show()
+    const note = await screen.findByText(/completed data/i)
+    expect(note).toHaveTextContent(/JSON/)
+    expect(note).toHaveTextContent(/PDF/)
+    expect(note).toHaveTextContent(/derived/i)
+    expect(note).toHaveTextContent(/filled from history/i)
+    expect(screen.queryByText(/review/i)).not.toBeInTheDocument()
+  })
+
   it('states the encryption and workspace scoping plainly', async () => {
     show()
     expect(await screen.findByText(/AES-256-GCM/)).toBeInTheDocument()

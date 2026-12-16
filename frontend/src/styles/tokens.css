@@ -8,8 +8,6 @@
   --tide: #1c6e8c;
   --saffron: #c97a00;
   --saffron-wash: #fff3dc;
-  --indigo: #5b4bdb;
-  --indigo-wash: #eceafd;
   --focus: #2f5bea;
 
   /* roles */
@@ -27,15 +25,15 @@
   --verified-fill: var(--pine);
   --verified-text: #176048;
   --verified-wash: #e3f2eb;
-  --recovered-fill: var(--tide);
-  --recovered-text: #175670;
-  --recovered-wash: #e1eff5;
-  --review-fill: var(--saffron);
-  --review-text: #7a4600;
-  --review-wash: var(--saffron-wash);
-  --reviewed-fill: var(--indigo);
-  --reviewed-text: #4637c2;
-  --reviewed-wash: var(--indigo-wash);
+  --healed-fill: var(--tide);
+  --healed-text: #175670;
+  --healed-wash: #e1eff5;
+  --attention-fill: var(--saffron);
+  --attention-text: #7a4600;
+  --attention-wash: var(--saffron-wash);
+  --history-fill: #5d7288;
+  --history-text: #3f566b;
+  --history-wash: #e6ecf2;
   --danger: #b3261e;
   --danger-wash: #fdecea;
   --neutral-text: #4f616d;
@@ -87,15 +85,15 @@
   --verified-fill: #35b88a;
   --verified-text: #6fd6ac;
   --verified-wash: #12372b;
-  --recovered-fill: #4ba8cc;
-  --recovered-text: #86cbe8;
-  --recovered-wash: #12333f;
-  --review-fill: #e8a02f;
-  --review-text: #f4bc5c;
-  --review-wash: #3a2b0e;
-  --reviewed-fill: #8f85f7;
-  --reviewed-text: #b7affb;
-  --reviewed-wash: #2a2760;
+  --healed-fill: #4ba8cc;
+  --healed-text: #86cbe8;
+  --healed-wash: #12333f;
+  --attention-fill: #e8a02f;
+  --attention-text: #f4bc5c;
+  --attention-wash: #3a2b0e;
+  --history-fill: #8ea6bd;
+  --history-text: #b4c6d6;
+  --history-wash: #1f2f3d;
   --danger: #ff9a92;
   --danger-wash: #3d1d1b;
   --neutral-text: #9bafbc;

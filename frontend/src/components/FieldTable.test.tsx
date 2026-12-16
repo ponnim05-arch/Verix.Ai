@@ -27,16 +27,16 @@ const recovered: FieldRecord = {
 describe('FieldTable', () => {
   it('shows an unverified field as not verified and keeps the machine reading', () => {
     render(<FieldTable fields={[notRecoverable]} />)
-    expect(screen.getByText('Not verified')).toBeInTheDocument()
+    expect(screen.getByText('No value')).toBeInTheDocument()
     expect(screen.getByText(/Read as/)).toBeInTheDocument()
     expect(screen.getByText('Rs. 2,500.00')).toBeInTheDocument()
-    expect(screen.getByText('Not recoverable')).toHaveClass('chip-failed')
+    expect(screen.getByText('Not recoverable')).toHaveClass('chip-unrecovered')
   })
 
   it('says Not read, and invents nothing, when there was no reading', () => {
     render(<FieldTable fields={[{ ...notRecoverable, original_value: null }]} />)
     expect(screen.getByText('Not read')).toBeInTheDocument()
-    expect(screen.getByText('Not verified')).toBeInTheDocument()
+    expect(screen.getByText('No value')).toBeInTheDocument()
   })
 
   it('shows the final value of a recovered field', () => {
@@ -114,7 +114,7 @@ describe('FieldTable', () => {
       render(<FieldTable fields={fields} />)
       const select = screen.getByRole('combobox', { name: 'Status' })
       expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual([
-        'All statuses', 'Auto-healed', 'Derived (calculated)', 'Not recoverable',
+        'All statuses', 'Auto-healed', 'Derived', 'Not recoverable',
       ])
       await userEvent.selectOptions(select, 'derived')
       expect(screen.getByRole('button', { name: 'GSTIN' })).toBeInTheDocument()
@@ -134,11 +134,26 @@ describe('FieldTable', () => {
     expect(screen.getByRole('button', { name: 'GSTIN' })).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('shows a derived value as filled, not verified', () => {
+  it('shows a derived value as calculated, not verified', () => {
     const derived: FieldRecord = { ...notRecoverable, status: 'derived', final_value: '25,000.00', method: 'derive' }
     render(<FieldTable fields={[derived]} />)
-    expect(screen.getByText('Derived (calculated)')).toHaveClass('chip-filled')
+    expect(screen.getByText('Derived')).toHaveClass('chip-derived')
+    expect(screen.getByText('calculated')).toBeInTheDocument()
     expect(screen.getByText('25,000.00')).toBeInTheDocument()
+  })
+
+  it('shows the reason a field is not recoverable and a link for a value filled from history', () => {
+    const history: FieldRecord = { field: 'vendor_name', original_value: null, final_value: 'Asha Traders', status: 'from_history', method: 'history', evidence: { kind: 'history', source_documents: ['d9'] } }
+    render(<FieldTable fields={[{ ...notRecoverable, reason: 'Smudged beyond reading' }, history]} />)
+    expect(screen.getByText('Smudged beyond reading')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Source document' })).toHaveAttribute('href', '#/doc/d9')
+  })
+
+  it('offers no way to type, accept, correct or reject a value', async () => {
+    render(<FieldTable fields={[notRecoverable, recovered]} />)
+    await userEvent.click(screen.getAllByRole('button', { name: /why/i })[0])
+    expect(screen.queryAllByRole('textbox')).toHaveLength(0)
+    expect(screen.queryByRole('button', { name: /accept|correct|reject|confirm|save/i })).not.toBeInTheDocument()
   })
 
   describe('the Why panel', () => {

@@ -13,8 +13,11 @@ import { useWorkspace } from '../workspace-context'
 
 const FILTERS: { id: Filter; label: string }[] = [
   { id: 'all', label: 'All' },
-  { id: 'open', label: 'Has fields not recovered' },
   { id: 'complete', label: 'Complete' },
+  { id: 'healed', label: 'Has auto-healed' },
+  { id: 'filled', label: 'Has filled' },
+  { id: 'not_recoverable', label: 'Has not recoverable' },
+  { id: 'processing', label: 'Processing' },
 ]
 
 export function LibraryPage() {

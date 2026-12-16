@@ -46,9 +46,9 @@ describe('status labels', () => {
   const cases: [FieldRecord['status'], string, string][] = [
     ['verified', 'Verified', 'verified'],
     ['healed', 'Auto-healed', 'healed'],
-    ['derived', 'Derived (calculated)', 'filled'],
-    ['from_history', 'Filled from history', 'filled'],
-    ['not_recoverable', 'Not recoverable', 'failed'],
+    ['derived', 'Derived', 'derived'],
+    ['from_history', 'Filled from history', 'history'],
+    ['not_recoverable', 'Not recoverable', 'unrecovered'],
   ]
   it.each(cases)('maps %s to %s', (status, label, tone) => {
     expect(statusLabel(f({ status }))).toBe(label)
@@ -78,7 +78,7 @@ describe('document summary and outcome', () => {
     const summary = { fields: 7, verified: 4, healed: 1, derived: 1, from_history: 0, not_recoverable: 1, validations_failed: 2, attempts: 3 }
     const doc = { ...base, fields: [], summary, outcome: 'partial' } as DocumentResult
     expect(documentSummary(doc)).toEqual(summary)
-    expect(documentOutcome(doc)).toEqual({ outcome: 'partial', label: 'Partial', tone: 'filled' })
+    expect(documentOutcome(doc)).toEqual({ outcome: 'partial', label: 'Partial', tone: 'unrecovered' })
   })
   it('derives both from the fields when the server sent none', () => {
     const doc = { ...base, fields: [f({ status: 'verified' }), f({ field: 'b', status: 'healed' })] } as DocumentResult

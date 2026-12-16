@@ -86,7 +86,7 @@ describe('ResultsPage evidence, summary and checks', () => {
     const strip = await screen.findByRole('region', { name: 'Document summary' })
     expect(within(strip).getByText('Partial', { selector: '.chip' })).toBeInTheDocument()
     expect(within(strip).getByText('Fields', { selector: 'dt' }).nextElementSibling).toHaveTextContent('3')
-    expect(within(strip).getByText('Derived (calculated)', { selector: 'dt' }).nextElementSibling).toHaveTextContent('1')
+    expect(within(strip).getByText('Derived', { selector: 'dt' }).nextElementSibling).toHaveTextContent('1')
     expect(within(strip).getByText('Checks failed', { selector: 'dt' }).nextElementSibling).toHaveTextContent('1')
     expect(within(strip).getByText('Recovery attempts', { selector: 'dt' }).nextElementSibling).toHaveTextContent('2')
   })
@@ -207,5 +207,91 @@ describe('ResultsPage while the agent is still working', () => {
     const calls = vi.mocked(api.getDocument).mock.calls.length
     await act(() => vi.advanceTimersByTimeAsync(10_000))
     expect(api.getDocument).toHaveBeenCalledTimes(calls)
+  })
+})
+
+describe('ResultsPage is read-only and shows completed data', () => {
+  const completed: DocumentResult = {
+    id: 'c1',
+    filename: 'healed.png',
+    processing: 'done',
+    outcome: 'partial',
+    rule_results: [],
+    events: [],
+    recovery_events: [
+      { id: 'r0-total-1', run: 0, at: '2026-12-15T14:28:10Z', field: 'total', attempt: 1, original_value: 'Rs. 2,5O0', detected_error: 'Amounts do not add up',
+        error_category: 'arithmetic_mismatch', diagnosis: 'The total may be misread.', method: 'enhance_reocr', recovered_value: null,
+        confidence_before: null, confidence_after: null, validation_result: 'not_checked', outcome: 'unsuccessful' },
+      { id: 'r0-total-2', run: 0, at: '2026-12-15T14:28:11Z', field: 'total', attempt: 2, original_value: 'Rs. 2,5O0', detected_error: 'Amounts do not add up',
+        error_category: 'arithmetic_mismatch', diagnosis: 'The total may be misread.', method: 'alt_ocr', recovered_value: '25,000.00',
+        confidence_before: null, confidence_after: 0.9, validation_result: 'passed', outcome: 'recovered' },
+    ],
+    fields: [
+      { field: 'invoice_number', original_value: 'INV-1', final_value: 'INV-1', status: 'verified', source: { page: 1, bbox: [1, 2, 30, 40] } },
+      { field: 'total', original_value: 'Rs. 2,5O0', final_value: '25,000.00', status: 'healed', method: 'alt_ocr', source: { page: 1, bbox: [1, 2, 30, 40] },
+        evidence: { kind: 'document', page: 1, bbox: [1, 2, 30, 40] }, recovery_history: [{ attempt: 1, method: 'enhance_reocr', result: null, confidence: null }, { attempt: 2, method: 'alt_ocr', result: '25,000.00', confidence: 0.9 }] },
+      { field: 'tax', original_value: null, final_value: '3,814.00', status: 'derived', method: 'derive',
+        evidence: { kind: 'formula', formula: 'subtotal * rate / 100', inputs: { subtotal: '21,186.00', tax_rate: '18' } } },
+      { field: 'vendor_name', original_value: null, final_value: 'Asha Traders', status: 'from_history', method: 'history',
+        evidence: { kind: 'history', source_documents: ['old1'], note: 'Same GSTIN as the earlier invoice' } },
+      { field: 'vendor_phone', original_value: null, final_value: null, status: 'not_recoverable', reason: 'No phone number was found anywhere' },
+    ],
+  }
+  beforeEach(() => vi.mocked(api.getDocument).mockResolvedValue(completed))
+
+  it('has no text box, and no button or link to review, accept, correct, reject or enter a value', async () => {
+    render(<ResultsPage docId="c1" />)
+    await screen.findByRole('heading', { name: 'healed.png' })
+    expect(screen.queryAllByRole('textbox')).toHaveLength(0)
+    expect(screen.queryAllByRole('button', { name: /review|accept|correct|reject|confirm|enter|edit/i })).toHaveLength(0)
+    expect(screen.queryAllByRole('link', { name: /review/i })).toHaveLength(0)
+    await userEvent.click(screen.getAllByRole('button', { name: /why/i })[0])
+    expect(screen.queryAllByRole('textbox')).toHaveLength(0)
+  })
+
+  it('puts the original page on the left and the completed data on the right', async () => {
+    render(<ResultsPage docId="c1" />)
+    const page = await screen.findByRole('region', { name: 'Page image' })
+    const data = screen.getByRole('heading', { name: 'Completed data' })
+    expect(page.compareDocumentPosition(data) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByAltText('Document page')).toBeInTheDocument()
+  })
+
+  it('opens the before and after, and every attempt, when a healed value is clicked', async () => {
+    render(<ResultsPage docId="c1" />)
+    await screen.findByRole('heading', { name: 'healed.png' })
+    await userEvent.click(screen.getByRole('button', { name: 'Total' }))
+    const evidence = screen.getByRole('heading', { name: 'Evidence for Total' }).closest('section')!
+    const ba = within(evidence).getByRole('group', { name: 'Before and after' })
+    expect(within(ba).getByText('Rs. 2,5O0')).toBeInTheDocument()
+    expect(within(ba).getByText('25,000.00')).toBeInTheDocument()
+    expect(within(evidence).getAllByRole('listitem', { name: /Attempt/ })).toHaveLength(2)
+    expect(within(evidence).getByText('Nothing readable came out of this attempt.')).toBeInTheDocument()
+  })
+
+  it('opens the formula and its inputs for a derived value', async () => {
+    render(<ResultsPage docId="c1" />)
+    await screen.findByRole('heading', { name: 'healed.png' })
+    await userEvent.click(screen.getByRole('button', { name: 'GST' }))
+    const evidence = screen.getByRole('heading', { name: 'Evidence for GST' }).closest('section')!
+    expect(within(evidence).getByText('Calculated as subtotal * rate / 100')).toBeInTheDocument()
+    expect(within(within(evidence).getByRole('list', { name: 'Inputs' })).getByText('21,186.00')).toBeInTheDocument()
+  })
+
+  it('opens the source document link for a value filled from history', async () => {
+    render(<ResultsPage docId="c1" />)
+    await screen.findByRole('heading', { name: 'healed.png' })
+    await userEvent.click(screen.getByRole('button', { name: 'Vendor' }))
+    const evidence = screen.getByRole('heading', { name: 'Evidence for Vendor' }).closest('section')!
+    expect(within(evidence).getByRole('link', { name: 'Source document' })).toHaveAttribute('href', '#/doc/old1')
+    expect(within(evidence).getByText('Same GSTIN as the earlier invoice')).toBeInTheDocument()
+  })
+
+  it('shows why a field could not be recovered', async () => {
+    render(<ResultsPage docId="c1" />)
+    await screen.findByRole('heading', { name: 'healed.png' })
+    await userEvent.click(screen.getByRole('button', { name: 'Vendor phone' }))
+    const evidence = screen.getByRole('heading', { name: 'Evidence for Vendor phone' }).closest('section')!
+    expect(within(evidence).getByText('No phone number was found anywhere')).toBeInTheDocument()
   })
 })

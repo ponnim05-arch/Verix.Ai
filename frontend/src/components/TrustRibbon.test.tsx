@@ -13,14 +13,14 @@ describe('TrustRibbon', () => {
     const { container } = render(<TrustRibbon verified={4} healed={1} filled={2} notRecoverable={3} />)
     const grow = (kind: string) =>
       Number(container.querySelector<HTMLElement>(`[data-segment="${kind}"]`)!.style.flexGrow)
-    expect([grow('verified'), grow('healed'), grow('filled'), grow('failed')]).toEqual([4, 1, 2, 3])
+    expect([grow('verified'), grow('healed'), grow('filled'), grow('unrecovered')]).toEqual([4, 1, 2, 3])
   })
 
   it('draws no segment for a zero count', () => {
     const { container } = render(<TrustRibbon verified={3} />)
     expect(container.querySelector('[data-segment="healed"]')).toBeNull()
     expect(container.querySelector('[data-segment="filled"]')).toBeNull()
-    expect(container.querySelector('[data-segment="failed"]')).toBeNull()
+    expect(container.querySelector('[data-segment="unrecovered"]')).toBeNull()
   })
 
   it('says so when there are no fields', () => {

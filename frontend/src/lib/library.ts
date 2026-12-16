@@ -1,10 +1,13 @@
 import type { DocumentSummary } from '../apitypes'
 
-export type Filter = 'all' | 'open' | 'complete'
+export type Filter = 'all' | 'complete' | 'healed' | 'filled' | 'not_recoverable' | 'processing'
 
-// "Complete" means every field has a value; "open" means at least one field could not be recovered.
+// "Complete" means every field has a value; the others pick documents that have at least one field of that status.
 export function matchesFilter(summary: DocumentSummary, filter: Filter): boolean {
-  if (filter === 'open') return summary.not_recoverable > 0
+  if (filter === 'healed') return summary.healed > 0
+  if (filter === 'filled') return summary.filled > 0
+  if (filter === 'not_recoverable') return summary.not_recoverable > 0
+  if (filter === 'processing') return summary.processing === 'queued' || summary.processing === 'running'
   if (filter === 'complete') return summary.processing === 'done' && summary.not_recoverable === 0 && summary.verified + summary.healed + summary.filled > 0
   return true
 }

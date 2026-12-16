@@ -14,6 +14,10 @@ describe('parseHash', () => {
     ['#/doc/abc123', { name: 'doc', id: 'abc123' }],
   ])('%s', (hash, route) => expect(parseHash(hash)).toEqual(route))
 
+  it('has no review route: it falls back to the overview like any unknown hash', () => {
+    for (const hash of ['#/review', '#/review/abc', '#/doc/abc/review', '#/queue']) expect(parseHash(hash)).toEqual({ name: 'overview' })
+  })
+
   it('sends anything unknown to the overview', () => {
     expect(parseHash('#/nope')).toEqual({ name: 'overview' })
     expect(parseHash('#/doc/')).toEqual({ name: 'overview' })

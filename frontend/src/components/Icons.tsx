@@ -24,7 +24,6 @@ export const DocIcon = () => <Svg size={18}><path d="M7 3.5h7l4 4V20a.5.5 0 0 1-
 export const CheckIcon = () => <Svg size={16}><path d="m5 12.5 4.5 4.5L19 7.5" /></Svg>
 export const CrossIcon = () => <Svg size={16}><path d="m6.5 6.5 11 11M17.5 6.5l-11 11" /></Svg>
 export const MinusIcon = () => <Svg size={16}><path d="M6 12h12" /></Svg>
-export const RetryIcon = () => <Svg size={16}><path d="M4.5 12a7.5 7.5 0 0 1 13-5.1L19.5 9M19.5 4.5V9H15M19.5 12a7.5 7.5 0 0 1-13 5.1L4.5 15M4.5 19.5V15H9" /></Svg>
 
 const KINDS: Record<string, ReactNode> = {
   upload: <path d="M12 16V5m-4.5 4.5L12 5l4.5 4.5M5 19h14" />,
@@ -32,7 +31,6 @@ const KINDS: Record<string, ReactNode> = {
   rule: <path d="m5 12.5 4.5 4.5L19 7.5" />,
   recovery: <path d="M4.5 12a7.5 7.5 0 0 1 13-5.1L19.5 9M19.5 4.5V9H15M19.5 12a7.5 7.5 0 0 1-13 5.1L4.5 15M4.5 19.5V15H9" />,
   vision: <><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" /><circle cx="12" cy="12" r="2.8" /></>,
-  review: <><circle cx="12" cy="8.5" r="3.5" /><path d="M5 20c.8-3.6 3.5-5.5 7-5.5s6.2 1.9 7 5.5" /></>,
   export: <path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19h14" />,
 }
 

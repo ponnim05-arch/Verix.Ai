@@ -25,7 +25,16 @@ describe('filterDocuments', () => {
     expect(filterDocuments(LIST, 'ZETA', 'all', true).map((s) => s.id)).toEqual(['c'])
   })
   it('filters to documents with fields that could not be recovered', () => {
-    expect(filterDocuments(LIST, '', 'open', true).map((s) => s.id)).toEqual(['b'])
+    expect(filterDocuments(LIST, '', 'not_recoverable', true).map((s) => s.id)).toEqual(['b'])
+  })
+  it('filters to documents with auto-healed fields and to documents with filled fields', () => {
+    const list = [{ ...LIST[0], healed: 1 }, { ...LIST[1], filled: 2 }, LIST[2]]
+    expect(filterDocuments(list, '', 'healed', true).map((s) => s.id)).toEqual(['a'])
+    expect(filterDocuments(list, '', 'filled', true).map((s) => s.id)).toEqual(['b'])
+  })
+  it('filters to documents the agent is still working on', () => {
+    const list = [{ ...LIST[0], processing: 'running' as const }, LIST[1]]
+    expect(filterDocuments(list, '', 'processing', true).map((s) => s.id)).toEqual(['a'])
   })
   it('filters to complete documents', () => {
     expect(filterDocuments(LIST, '', 'complete', true).map((s) => s.id)).toEqual(['c', 'a'])
@@ -61,6 +70,17 @@ describe('LibraryPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Complete' }))
     expect(names()).toEqual(['Zeta.pdf', 'acme-invoice.png'])
     expect(screen.getByRole('button', { name: 'Complete' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('offers filters by the new statuses and none for review', async () => {
+    show()
+    await screen.findByRole('link', { name: 'Zeta.pdf' })
+    const group = screen.getByRole('group', { name: 'Filter documents' })
+    expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'All', 'Complete', 'Has auto-healed', 'Has filled', 'Has not recoverable', 'Processing',
+    ])
+    await userEvent.click(within(group).getByRole('button', { name: 'Has not recoverable' }))
+    expect(names()).toEqual(['blurred-total.png'])
   })
 
   it('says so when nothing matches', async () => {

@@ -10,9 +10,9 @@ export function SummaryStrip({ doc }: { doc: DocumentResult }) {
     ['Fields', s.fields, 'all'],
     [STATUS_LABELS.verified, s.verified, 'verified'],
     [STATUS_LABELS.healed, s.healed, 'healed'],
-    [STATUS_LABELS.derived, s.derived, 'filled'],
-    [STATUS_LABELS.from_history, s.from_history, 'filled'],
-    [STATUS_LABELS.not_recoverable, s.not_recoverable, s.not_recoverable > 0 ? 'failed' : 'all'],
+    [STATUS_LABELS.derived, s.derived, 'derived'],
+    [STATUS_LABELS.from_history, s.from_history, 'history'],
+    [STATUS_LABELS.not_recoverable, s.not_recoverable, s.not_recoverable > 0 ? 'unrecovered' : 'all'],
     ['Checks failed', s.validations_failed, s.validations_failed > 0 ? 'failed' : 'all'],
     ['Recovery attempts', s.attempts, 'all'],
   ]
