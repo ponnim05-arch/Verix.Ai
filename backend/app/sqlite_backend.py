@@ -1,8 +1,8 @@
 """Encrypted SQLite storage, one row per document, scoped by workspace.
 
 filename, result and image are AES-256-GCM encrypted with the place (column and id) as associated data.
-Plaintext columns: id, workspace (a hash), created_at and the three counts, which the library needs.
-All SQL is parameterised.
+Plaintext columns: id, workspace (a hash), created_at, the four counts and the job state (`processing`),
+which the library and the startup queue need. All SQL is parameterised.
 """
 
 import json
@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TypeVar
 
 from app.crypto import DecryptionError, Vault
-from app.db import StorageUnavailable
+from app.db import LEGACY_COLUMN_RENAMES, LEGACY_REQUEUE_COLUMN, StorageUnavailable
 
 log = logging.getLogger("verix.storage")
 T = TypeVar("T")
@@ -29,12 +29,20 @@ CREATE TABLE IF NOT EXISTS documents (
     result BLOB NOT NULL,
     image BLOB NOT NULL,
     verified INT NOT NULL,
-    recovered INT NOT NULL,
-    needs_review INT NOT NULL
+    healed INT NOT NULL DEFAULT 0,
+    filled INT NOT NULL DEFAULT 0,
+    not_recoverable INT NOT NULL DEFAULT 0,
+    processing TEXT NOT NULL DEFAULT 'done'
 );
 CREATE INDEX IF NOT EXISTS documents_workspace_created
     ON documents (workspace, created_at DESC);
 """
+
+
+_UPDATE = (
+    "UPDATE documents SET result = ?, verified = ?, healed = ?, filled = ?, not_recoverable = ?, processing = ?"
+    " WHERE workspace = ? AND id = ?"
+)
 
 
 def _aad(column: str, doc_id: str) -> bytes:
@@ -58,9 +66,35 @@ class SqliteBackend:
             self._conn.execute("PRAGMA foreign_keys=ON")
             self._conn.execute("PRAGMA secure_delete=ON")
             self._conn.executescript(_SCHEMA)
+            self._migrate()
             self._conn.commit()
         except sqlite3.Error:
             self._conn.close()
+            raise
+
+    def _migrate(self) -> None:
+        """Bring a table made by the previous version up to date in place. Idempotent, keeps every row.
+
+        The old count columns are renamed (see LEGACY_COLUMN_RENAMES), `filled` and `processing` are added, and
+        a row that had fields needing a person's attention is queued again so the agent heals it on startup.
+        """
+        columns = {row[1] for row in self._conn.execute("PRAGMA table_info(documents)")}
+        old = [(was, now) for was, now in LEGACY_COLUMN_RENAMES if was in columns]
+        if not old and {"filled", "processing"} <= columns:
+            return
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            for was, now in old:
+                self._conn.execute(f"ALTER TABLE documents RENAME COLUMN {was} TO {now}")  # fixed names, no input
+            if "filled" not in columns:
+                self._conn.execute("ALTER TABLE documents ADD COLUMN filled INT NOT NULL DEFAULT 0")
+            if "processing" not in columns:
+                self._conn.execute("ALTER TABLE documents ADD COLUMN processing TEXT NOT NULL DEFAULT 'done'")
+            if LEGACY_REQUEUE_COLUMN in columns:
+                self._conn.execute("UPDATE documents SET processing = 'queued' WHERE not_recoverable > 0")
+            self._conn.commit()
+        except sqlite3.Error:
+            self._conn.rollback()
             raise
 
     def close(self) -> None:
@@ -86,8 +120,9 @@ class SqliteBackend:
         def work() -> None:
             doc_id = row["id"]
             self._conn.execute(
-                "INSERT INTO documents (id, workspace, filename, result, image, verified, recovered, needs_review)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO documents"
+                " (id, workspace, filename, result, image, verified, healed, filled, not_recoverable, processing)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     doc_id,
                     workspace,
@@ -95,8 +130,10 @@ class SqliteBackend:
                     self._enc("result", doc_id, json.dumps(row["result"]).encode()),
                     self._enc("image", doc_id, row["image"]),
                     int(row["verified"]),
-                    int(row["recovered"]),
-                    int(row["needs_review"]),
+                    int(row["healed"]),
+                    int(row["filled"]),
+                    int(row["not_recoverable"]),
+                    row.get("processing", "done"),
                 ),
             )
             self._conn.commit()
@@ -139,7 +176,7 @@ class SqliteBackend:
     def list_documents(self, workspace: str) -> list[dict]:
         def work() -> list[dict]:
             rows = self._conn.execute(
-                "SELECT id, filename, created_at, verified, recovered, needs_review FROM documents"
+                "SELECT id, filename, created_at, verified, healed, filled, not_recoverable, processing FROM documents"
                 " WHERE workspace = ? ORDER BY created_at DESC, id DESC",
                 (workspace,),
             ).fetchall()
@@ -157,8 +194,10 @@ class SqliteBackend:
                         "filename": filename,
                         "created_at": r[2],
                         "verified": r[3],
-                        "recovered": r[4],
-                        "needs_review": r[5],
+                        "healed": r[4],
+                        "filled": r[5],
+                        "not_recoverable": r[6],
+                        "processing": r[7],
                     }
                 )
             return listed
@@ -166,28 +205,21 @@ class SqliteBackend:
         return self._run("list_documents", work)
 
     def update_result(
-        self, workspace: str, doc_id: str, result: dict, verified: int, recovered: int, needs_review: int
+        self, workspace: str, doc_id: str, result: dict,
+        verified: int, healed: int, filled: int, not_recoverable: int, processing: str,
     ) -> bool:
         def work() -> bool:
-            cur = self._conn.execute(
-                "UPDATE documents SET result = ?, verified = ?, recovered = ?, needs_review = ?"
-                " WHERE workspace = ? AND id = ?",
-                (
-                    self._enc("result", doc_id, json.dumps(result).encode()),
-                    int(verified),
-                    int(recovered),
-                    int(needs_review),
-                    workspace,
-                    doc_id,
-                ),
-            )
+            cur = self._conn.execute(_UPDATE, (
+                self._enc("result", doc_id, json.dumps(result).encode()),
+                int(verified), int(healed), int(filled), int(not_recoverable), processing, workspace, doc_id,
+            ))
             self._conn.commit()
             return cur.rowcount > 0
 
         return self._run_write("update_result", work)
 
     def mutate_result(
-        self, workspace: str, doc_id: str, change: Callable[[dict], tuple[dict, int, int, int]]
+        self, workspace: str, doc_id: str, change: Callable[[dict], tuple[dict, int, int, int, int, str]]
     ) -> bool:
         """Read, change and write one row while holding the lock and a write transaction."""
 
@@ -199,19 +231,13 @@ class SqliteBackend:
             if found is None:
                 self._conn.rollback()
                 return False
-            result, verified, recovered, needs_review = change(json.loads(self._dec("result", doc_id, found[0])))
-            self._conn.execute(
-                "UPDATE documents SET result = ?, verified = ?, recovered = ?, needs_review = ?"
-                " WHERE workspace = ? AND id = ?",
-                (
-                    self._enc("result", doc_id, json.dumps(result).encode()),
-                    int(verified),
-                    int(recovered),
-                    int(needs_review),
-                    workspace,
-                    doc_id,
-                ),
+            result, verified, healed, filled, not_recoverable, processing = change(
+                json.loads(self._dec("result", doc_id, found[0]))
             )
+            self._conn.execute(_UPDATE, (
+                self._enc("result", doc_id, json.dumps(result).encode()),
+                int(verified), int(healed), int(filled), int(not_recoverable), processing, workspace, doc_id,
+            ))
             self._conn.commit()
             return True
 
@@ -238,10 +264,22 @@ class SqliteBackend:
     def stats(self, workspace: str) -> dict:
         def work() -> dict:
             r = self._conn.execute(
-                "SELECT COUNT(*), COALESCE(SUM(verified), 0), COALESCE(SUM(recovered), 0),"
-                " COALESCE(SUM(needs_review), 0) FROM documents WHERE workspace = ?",
+                "SELECT COUNT(*), COALESCE(SUM(verified), 0), COALESCE(SUM(healed), 0),"
+                " COALESCE(SUM(filled), 0), COALESCE(SUM(not_recoverable), 0) FROM documents WHERE workspace = ?",
                 (workspace,),
             ).fetchone()
-            return {"documents": r[0], "verified": r[1], "recovered": r[2], "needs_review": r[3]}
+            return {"documents": r[0], "verified": r[1], "healed": r[2], "filled": r[3], "not_recoverable": r[4]}
 
         return self._run("stats", work)
+
+    def iter_queued(self) -> list[tuple[str, str]]:
+        """(workspace, document id) of every row whose job is queued or running, oldest first."""
+
+        def work() -> list[tuple[str, str]]:
+            rows = self._conn.execute(
+                "SELECT workspace, id FROM documents WHERE processing IN ('queued', 'running')"
+                " ORDER BY created_at, id"
+            ).fetchall()
+            return [(r[0], r[1]) for r in rows]
+
+        return self._run("iter_queued", work)

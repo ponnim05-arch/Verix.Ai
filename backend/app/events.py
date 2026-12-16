@@ -22,6 +22,10 @@ _STEP_LABELS = {
     "preprocess_contrast": "Contrast-enhanced re-read of",
     "preprocess_deskew": "Deskewed re-read of",
     "preprocess_binarize": "Binarized re-read of",
+    "text_layer": "Text-layer read of",
+    "constrained": "Constrained re-read of",
+    "derive": "Calculation of",
+    "history": "History lookup for",
 }
 
 
@@ -63,8 +67,8 @@ def build_events(result: DocumentResult, now: datetime) -> list[Event]:
                 Event(at=at, kind=kind, field=record.field, message=f"{step} {record.field}: {outcome}")
             )
 
-    def count(status: FieldStatus) -> int:
-        return sum(f.status == status for f in result.fields)
+    def count(*statuses: FieldStatus) -> int:
+        return sum(f.status in statuses for f in result.fields)
 
     events.append(
         Event(
@@ -72,8 +76,9 @@ def build_events(result: DocumentResult, now: datetime) -> list[Event]:
             kind="rule",
             message=(
                 f"Verification finished: {count(FieldStatus.VERIFIED)} verified, "
-                f"{count(FieldStatus.RECOVERED_VERIFIED)} recovered, "
-                f"{count(FieldStatus.NEEDS_REVIEW)} needs review"
+                f"{count(FieldStatus.HEALED)} auto-healed, "
+                f"{count(FieldStatus.DERIVED, FieldStatus.FROM_HISTORY)} filled, "
+                f"{count(FieldStatus.NOT_RECOVERABLE)} not recoverable"
             ),
         )
     )

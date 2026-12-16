@@ -1,4 +1,4 @@
-"""ensure_derived: per-field state, summary, outcome and validations."""
+"""ensure_derived: summary, outcome and validations."""
 
 from datetime import date
 
@@ -8,7 +8,7 @@ from app.derived import ensure_derived
 from app.pipeline import process_document
 from app.samples import render_sample
 from app.schema import (
-    Attempt, DocumentResult, FieldRecord, FieldStatus, Review, RuleResult, Suggestion,
+    Attempt, DocumentResult, Evidence, FieldRecord, FieldStatus, RuleResult,
 )
 
 TODAY = date(2026, 1, 1)
@@ -17,130 +17,117 @@ NOW = "2026-01-01T00:00:00Z"
 
 def verified(field, value="X1"):
     return FieldRecord(field=field, original_value=value, final_value=value,
-                       status=FieldStatus.VERIFIED, verification="rule passed")
+                       status=FieldStatus.VERIFIED, method="ocr", checks_passed=["rule passed"])
 
 
-def needs_review(field, value=None, **kw):
+def not_recoverable(field, value=None, reason="Not found on the document", **kw):
     return FieldRecord(field=field, original_value=value, final_value=None,
-                       status=FieldStatus.NEEDS_REVIEW, **kw)
+                       status=FieldStatus.NOT_RECOVERABLE, reason=reason, **kw)
+
+
+def healed(field, original="3,B14", final="3,814", attempts=2):
+    history = [Attempt(attempt=1, method="ocr", result=original, confidence=0.4)]
+    history += [Attempt(attempt=i + 1, method="enhance_reocr", result=original, confidence=0.5) for i in range(1, attempts - 1)]
+    history.append(Attempt(attempt=attempts, method="alt_ocr", result=final, confidence=0.9))
+    return FieldRecord(field=field, original_value=original, final_value=final, status=FieldStatus.HEALED,
+                       method="alt_ocr", recovery_history=history)
+
+
+def derived(field, value="Rs. 1,180.00"):
+    return FieldRecord(
+        field=field, original_value=None, final_value=value, status=FieldStatus.DERIVED, method="derive",
+        evidence=Evidence(kind="formula", formula="subtotal + tax", inputs={"subtotal": "1,000.00", "tax": "180.00"}))
+
+
+def from_history(field, value="Acme Traders"):
+    return FieldRecord(
+        field=field, original_value=None, final_value=value, status=FieldStatus.FROM_HISTORY, method="history",
+        evidence=Evidence(kind="history", source_documents=["b" * 32]))
 
 
 def doc(fields, **kw):
     return DocumentResult(id="a" * 32, filename="f.png", fields=fields, rule_results=[], **kw)
 
 
-def states(result):
-    return {f.field: f.state for f in result.fields}
-
-
-def suggestion(value="1"):
-    return Suggestion(value=value, method="format_correction", validation="not_checked",
-                      basis="O replaced by 0", at=NOW)
-
-
-# ----------------------------------------------------------------------------- state mapping
-def test_every_state_is_mapped():
-    recovered = FieldRecord(
-        field="tax", original_value="3,B14", final_value="3,814", status=FieldStatus.RECOVERED_VERIFIED,
-        verification="totals ok",
-        recovery_history=[Attempt(attempt=1, method="ocr", result="3,B14", confidence=0.4),
-                          Attempt(attempt=2, method="enhance_reocr", result="3,814", confidence=0.9)],
-    )
+# ----------------------------------------------------------------------------- summary and outcome
+def test_summary_counts_every_status():
     result = doc([
-        verified("total"),
-        recovered,
-        needs_review("gstin", "27AAPFU0939F1ZO", suggestion=suggestion("27AAPFU0939F1Z0")),
-        needs_review("subtotal", "21,1?6"),
-        needs_review("date", "01/01/2025", review=Review(decision="confirmed", value="01/01/2025", at=NOW)),
-        needs_review("customer_name", "Acme",
-                     review=Review(decision="corrected", value="Acme Ltd", at=NOW)),
-        needs_review("invoice_number", "INV-1",
-                     review=Review(decision="accepted_suggestion", value="INV-12", at=NOW,
-                                   previous_value="INV-1")),
+        verified("total"), verified("date"), healed("tax", attempts=3), derived("subtotal"),
+        from_history("vendor_name"), not_recoverable("gstin", "x"), not_recoverable("customer_name"),
     ])
     out = ensure_derived(result, TODAY)
-    assert states(out) == {
-        "total": "verified", "tax": "recovered", "gstin": "pending_verification",
-        "subtotal": "needs_review", "date": "human_reviewed", "customer_name": "human_reviewed",
-        "invoice_number": "human_reviewed",
-    }
+    s = out.summary
+    assert (s.fields, s.verified, s.healed, s.derived, s.from_history, s.not_recoverable) == (7, 2, 1, 1, 1, 2)
+    assert s.attempts == 2  # attempts after the original read
+    assert s.validations_failed == sum(v.status == "failed" for v in out.validations)
 
 
-def test_a_rejected_review_is_state_rejected_and_wins_over_a_suggestion():
-    f = needs_review("gstin", "27AAPFU0939F1ZO", suggestion=suggestion("27AAPFU0939F1Z0"),
-                     review=Review(decision="rejected", value="27AAPFU0939F1ZO", at=NOW))
-    out = ensure_derived(doc([verified("total"), f]), TODAY)
-    assert states(out)["gstin"] == "rejected"
-
-
-def test_not_processed_when_nothing_at_all_was_read():
-    out = ensure_derived(doc([needs_review("total"), needs_review("date")]), TODAY)
-    assert set(states(out).values()) == {"not_processed"}
-    assert out.outcome == "not_processed"
-    assert out.summary.not_processed == 2
-
-
-def test_one_missing_field_among_read_ones_is_needs_review_not_not_processed():
-    out = ensure_derived(doc([verified("total"), needs_review("date")]), TODAY)
-    assert states(out)["date"] == "needs_review"
-
-
-def test_a_reviewed_field_in_an_unreadable_page_is_human_reviewed():
-    f = needs_review("total", review=Review(decision="corrected", value="10.00", at=NOW))
-    out = ensure_derived(doc([f, needs_review("date")]), TODAY)
-    assert states(out) == {"total": "human_reviewed", "date": "not_processed"}
-
-
-# ----------------------------------------------------------------------------- summary and outcome
-def test_summary_counts():
-    recovered = FieldRecord(
-        field="tax", original_value="3,B14", final_value="3,814", status=FieldStatus.RECOVERED_VERIFIED,
-        verification="ok",
-        recovery_history=[Attempt(attempt=1, method="ocr", result="3,B14", confidence=0.4),
-                          Attempt(attempt=2, method="enhance_reocr", result="3,B14", confidence=0.5),
-                          Attempt(attempt=3, method="alt_ocr", result="3,814", confidence=0.9)],
-    )
-    result = doc([
-        verified("total"), recovered, needs_review("subtotal", "1"),
-        needs_review("gstin", "x", suggestion=suggestion("y")),
-        needs_review("date", "d", review=Review(decision="confirmed", value="d", at=NOW)),
-        needs_review("customer_name", "c", review=Review(decision="rejected", value="c", at=NOW)),
-    ])
-    s = ensure_derived(result, TODAY).summary
-    assert (s.fields, s.verified, s.recovered, s.pending_verification, s.needs_review,
-            s.human_reviewed, s.rejected, s.not_processed) == (6, 1, 1, 1, 1, 1, 1, 0)
-    assert s.recovery_attempts == 2  # attempts after the original read
-    assert s.validations_failed == sum(v.status == "failed" for v in ensure_derived(result, TODAY).validations)
+def test_attempts_prefer_the_recovery_events():
+    from app.schema import RecoveryEvent
+    ev = RecoveryEvent(id="e1", run=1, at=NOW, field="total", attempt=1, original_value="1",
+                       detected_error="x", error_category="arithmetic_mismatch", diagnosis="d",
+                       method="preprocess_contrast", recovered_value=None, confidence_before=None,
+                       confidence_after=None, validation_result="failed", outcome="unsuccessful")
+    r = ensure_derived(doc([verified("subtotal", "Rs. 1.00"), verified("tax", "Rs. 0.00"),
+                            not_recoverable("total", "Rs. 5.00")], recovery_events=[ev]), TODAY)
+    assert vmap(r)["totals"].attempted == ["preprocess_contrast"]
+    assert r.summary.attempts == 1
 
 
 @pytest.mark.parametrize("fields,expected", [
-    ([verified("total"), verified("date")], "verified"),
-    ([needs_review("total", "1")], "needs_review"),
-    ([verified("total"), needs_review("date", "d", suggestion=suggestion())], "needs_review"),
-    ([verified("total"), needs_review("date", "d", review=Review(decision="corrected", value="e", at=NOW))],
-     "needs_review"),
-    ([verified("total"), needs_review("date", "d", review=Review(decision="rejected", value="d", at=NOW))],
-     "needs_review"),
+    ([verified("total"), verified("date")], "complete"),
+    ([verified("total"), healed("tax"), derived("subtotal"), from_history("vendor_name")], "complete"),
+    ([not_recoverable("total", "1")], "partial"),
+    ([verified("total"), not_recoverable("date")], "partial"),
+    ([], "complete"),
 ])
-def test_outcome(fields, expected):
+def test_outcome_complete_means_no_not_recoverable_field(fields, expected):
     assert ensure_derived(doc(fields), TODAY).outcome == expected
 
 
-def test_outcome_recovered_when_only_recovered_and_verified():
-    rec = FieldRecord(
-        field="tax", original_value="a", final_value="b", status=FieldStatus.RECOVERED_VERIFIED,
-        verification="ok", recovery_history=[Attempt(attempt=1, method="ocr", result="a", confidence=0.3)],
-    )
-    assert ensure_derived(doc([verified("total"), rec]), TODAY).outcome == "recovered"
+@pytest.mark.parametrize("processing,expected", [
+    ("queued", "processing"), ("running", "processing"), ("failed", "failed"), ("done", "complete"),
+])
+def test_outcome_follows_the_processing_state(processing, expected):
+    out = ensure_derived(doc([verified("total")], processing=processing), TODAY)
+    assert out.outcome == expected
+
+
+def test_a_failed_document_is_failed_even_with_unrecoverable_fields():
+    assert ensure_derived(doc([not_recoverable("total")], processing="failed"), TODAY).outcome == "failed"
 
 
 # ----------------------------------------------------------------------------- purity
 def test_ensure_derived_returns_a_copy_and_is_idempotent():
     original = doc([verified("total")])
     out = ensure_derived(original, TODAY)
-    assert original.fields[0].state is None and original.summary is None
-    assert out is not original and out.fields[0].state == "verified"
+    assert original.summary is None and original.outcome is None and original.validations == []
+    assert out is not original and out.summary.verified == 1 and out.outcome == "complete"
     assert ensure_derived(out, TODAY) == out
+
+
+def test_ensure_derived_never_changes_a_field():
+    fields = [verified("total"), healed("tax"), derived("subtotal"), not_recoverable("date", "d")]
+    out = ensure_derived(doc(fields), TODAY)
+    assert out.fields == fields
+
+
+def test_a_derived_amount_is_never_confirmed_by_the_equation_that_produced_it():
+    fields = [verified("subtotal", "Rs. 1,000.00"), verified("tax", "Rs. 180.00"), derived("total", "Rs. 1,180.00")]
+    totals = vmap(ensure_derived(doc(fields), TODAY))["totals"]
+    assert totals.status == "not_applicable"
+    assert "calculated" in totals.reason
+    # the same numbers, all read directly, do pass
+    fields[2] = verified("total", "Rs. 1,180.00")
+    assert vmap(ensure_derived(doc(fields), TODAY))["totals"].status == "passed"
+
+
+def test_validation_wording_has_no_human_steps():
+    fields = [verified("subtotal", "Rs. 1,000.00"), verified("tax", "Rs. 180.00"), not_recoverable("total", "Rs. 9.00")]
+    out = ensure_derived(doc(fields, validated_on="2026-01-01"), TODAY)
+    for v in out.validations:
+        text = f"{v.reason} {v.suggestion}".lower()
+        assert "review" not in text and "enter the value" not in text and "a person" not in text, v.rule
 
 
 # ----------------------------------------------------------------------------- validations on samples
@@ -166,7 +153,9 @@ def test_clean_invoice_passes_every_validation(sample_results):
     v = vmap(r)
     assert list(v) == RULES
     assert {x.status for x in v.values()} == {"passed"}
-    assert r.outcome in ("verified", "recovered")
+    # The extractor does not read vendor headers yet (Task 3), so vendor_name is the one field not found.
+    assert [f.field for f in r.fields if f.status == FieldStatus.NOT_RECOVERABLE] == ["vendor_name"]
+    assert r.outcome == "partial"
     assert v["totals"].actual == {"subtotal": "Rs. 21,186.00", "tax": "Rs. 3,814.00", "total": "Rs. 25,000.00"}
     assert v["totals"].expected and v["totals"].reason and v["totals"].suggestion
     assert v["gst_rate"].severity == "warning"
@@ -182,7 +171,7 @@ def test_wrong_total_explains_what_was_expected_and_read(sample_results):
     assert t.actual["total"] == "Rs. 26,000.00"
     assert "25000" in t.reason and "26000" in t.reason
     assert t.suggestion
-    assert r.outcome == "needs_review"
+    assert r.outcome == "partial"
     assert r.summary.validations_failed >= 1
     assert all(f.final_value is None for f in r.fields if f.field in ("subtotal", "tax", "total"))
 
@@ -201,9 +190,8 @@ def test_missing_total_fails_totals_and_required_without_inventing_a_value(sampl
     assert "total" in v["totals"].reason
     assert v["required"].status == "failed" and v["required"].actual["total"] is None
     total = next(f for f in r.fields if f.field == "total")
-    assert total.final_value is None and total.status == FieldStatus.NEEDS_REVIEW
+    assert total.final_value is None and total.status == FieldStatus.NOT_RECOVERABLE
     assert total.confidence is None
-    assert total.state == "needs_review"
 
 
 def test_attempted_lists_the_recovery_methods_tried(sample_results):
@@ -213,18 +201,6 @@ def test_attempted_lists_the_recovery_methods_tried(sample_results):
     assert methods, "the wrong-total sample must have attempted a recovery"
     assert set(t.attempted) == methods
     assert vmap(sample_results["clean"])["totals"].attempted == []
-
-
-def test_attempted_also_reads_recovery_events():
-    from app.schema import RecoveryEvent
-    ev = RecoveryEvent(id="e1", run=1, at=NOW, field="total", attempt=1, original_value="1",
-                       detected_error="x", error_category="arithmetic_mismatch", diagnosis="d",
-                       method="preprocess_contrast", recovered_value=None, confidence_before=None,
-                       confidence_after=None, validation_result="failed", outcome="unsuccessful")
-    r = ensure_derived(doc([verified("subtotal", "Rs. 1.00"), verified("tax", "Rs. 0.00"),
-                            needs_review("total", "Rs. 5.00")], recovery_events=[ev]), TODAY)
-    assert vmap(r)["totals"].attempted == ["preprocess_contrast"]
-    assert r.summary.recovery_attempts == 1
 
 
 # ----------------------------------------------------------------------------- configuration
@@ -251,7 +227,7 @@ def test_rules_enabled_defaults_to_the_environment(monkeypatch):
 
 
 def test_required_fields_are_configurable(monkeypatch):
-    r = doc([verified("total", "Rs. 1.00"), needs_review("gstin")])
+    r = doc([verified("total", "Rs. 1.00"), not_recoverable("gstin")])
     assert vmap(ensure_derived(r, TODAY))["required"].status == "failed"  # date, invoice_number missing
     monkeypatch.setenv("VERIX_REQUIRED_FIELDS", "total")
     required = vmap(ensure_derived(r, TODAY))["required"]
@@ -274,10 +250,10 @@ def test_invoice_number_validation(value, ok):
 
 
 def test_required_and_invoice_number_never_verify_a_field():
-    # a field that only has a reading and passes "required" / "invoice_number" stays needs_review
-    r = doc([needs_review("invoice_number", "INV-0042"), needs_review("date", "01/01/2025")])
+    # a field that only has a reading and passes "required" / "invoice_number" stays not_recoverable
+    r = doc([not_recoverable("invoice_number", "INV-0042"), not_recoverable("date", "01/01/2025")])
     out = ensure_derived(r, TODAY, rules_enabled={"required", "invoice_number"})
-    assert all(f.status == FieldStatus.NEEDS_REVIEW and f.final_value is None for f in out.fields)
+    assert all(f.status == FieldStatus.NOT_RECOVERABLE and f.final_value is None for f in out.fields)
     assert vmap(out)["invoice_number"].status == "passed"
 
 
@@ -287,7 +263,7 @@ def test_gst_rate_failure_is_a_warning_hint_and_changes_no_field():
     g = vmap(out)["gst_rate"]
     assert g.status == "failed" and g.severity == "warning"
     assert all(f.status == FieldStatus.VERIFIED for f in out.fields)
-    assert out.outcome == "verified"
+    assert out.outcome == "complete"
 
 
 def test_existing_rule_results_are_not_touched():
@@ -318,26 +294,26 @@ def test_passed_checks_have_no_failing_fields():
 
 
 def test_required_names_only_the_missing_fields():
-    fields = [verified("invoice_number", "INV-001"), verified("date", "01/01/2025"), needs_review("total")]
+    fields = [verified("invoice_number", "INV-001"), verified("date", "01/01/2025"), not_recoverable("total")]
     out = ensure_derived(doc(fields), TODAY, required_fields=("invoice_number", "date", "total"))
     assert failing(out)["required"] == ["total"]
 
 
 def test_arithmetic_failure_names_all_three_amounts():
-    fields = [verified("subtotal", "1,000.00"), verified("tax", "180.00"), needs_review("total", "1,500.00")]
+    fields = [verified("subtotal", "1,000.00"), verified("tax", "180.00"), not_recoverable("total", "1,500.00")]
     out = ensure_derived(doc(fields), TODAY)
     assert failing(out)["totals"] == ["subtotal", "tax", "total"]
 
 
 def test_uncheckable_arithmetic_names_the_fields_that_could_not_be_read():
-    fields = [verified("subtotal", "1,000.00"), verified("tax", "180.00"), needs_review("total")]
+    fields = [verified("subtotal", "1,000.00"), verified("tax", "180.00"), not_recoverable("total")]
     out = ensure_derived(doc(fields), TODAY)
     assert failing(out)["totals"] == ["total"]
     assert failing(out)["gst_rate"] == []  # the rate check only needs subtotal and tax, which were read
 
 
 def test_single_field_checks_name_that_field():
-    fields = [needs_review("date", "31/02/2025"), needs_review("gstin", "27AAPFU0939F1ZO"),
-              needs_review("invoice_number", "ABC")]
+    fields = [not_recoverable("date", "31/02/2025"), not_recoverable("gstin", "27AAPFU0939F1ZO"),
+              not_recoverable("invoice_number", "ABC")]
     got = failing(ensure_derived(doc(fields), TODAY))
     assert got["date"] == ["date"] and got["gstin"] == ["gstin"] and got["invoice_number"] == ["invoice_number"]

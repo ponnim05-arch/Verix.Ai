@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.main import create_app, workspace_key
 from app.recovery import NullVisionProvider
-from app.schema import Attempt, DocumentResult, FieldRecord, FieldStatus, Source, Suggestion
+from app.schema import Attempt, DocumentResult, Evidence, FieldRecord, FieldStatus, Source
 
 SRC = Source(page=1, bbox=[10, 10, 20, 20])
 AT = "2026-12-15T09:30:05Z"
@@ -15,21 +15,21 @@ AT = "2026-12-15T09:30:05Z"
 def verified(name, value):
     return FieldRecord(
         field=name, original_value=value, final_value=value, status=FieldStatus.VERIFIED,
-        verification="confirmed by rule", source=SRC,
+        method="ocr", checks_passed=["confirmed by rule"], source=SRC,
     )
 
 
-def needs_review(name, original=None, suggestion=None, history=()):
+def not_recoverable(name, original=None, history=(), reason="Awaiting healing"):
     return FieldRecord(
-        field=name, original_value=original, final_value=None, status=FieldStatus.NEEDS_REVIEW,
-        source=SRC, suggestion=suggestion, recovery_history=list(history),
+        field=name, original_value=original, final_value=None, status=FieldStatus.NOT_RECOVERABLE,
+        reason=reason, source=SRC, recovery_history=list(history),
     )
 
 
-def recovered(name, original, final):
+def healed(name, original, final):
     return FieldRecord(
-        field=name, original_value=original, final_value=final, status=FieldStatus.RECOVERED_VERIFIED,
-        verification="re-read and confirmed by rule", source=SRC,
+        field=name, original_value=original, final_value=final, status=FieldStatus.HEALED,
+        method="enhance_reocr", checks_passed=["re-read and confirmed by rule"], source=SRC,
         recovery_history=[
             Attempt(attempt=1, method="ocr", result=original, confidence=0.5),
             Attempt(attempt=2, method="enhance_reocr", result=final, confidence=0.9),
@@ -37,8 +37,18 @@ def recovered(name, original, final):
     )
 
 
-def suggestion(value, method="arithmetic"):
-    return Suggestion(value=value, method=method, validation="not_checked", basis="derived from verified amounts", at=AT)
+def derived(name, final, formula="subtotal + tax", inputs=None):
+    return FieldRecord(
+        field=name, original_value=None, final_value=final, status=FieldStatus.DERIVED, method="derive",
+        evidence=Evidence(kind="formula", formula=formula, inputs=inputs or {"subtotal": "21,186.00", "tax": "3,814.00"}),
+    )
+
+
+def from_history(name, final, sources=("b" * 32,)):
+    return FieldRecord(
+        field=name, original_value=None, final_value=final, status=FieldStatus.FROM_HISTORY, method="history",
+        evidence=Evidence(kind="history", source_documents=list(sources)),
+    )
 
 
 def make_client(tmp_path):
@@ -56,12 +66,12 @@ def store_doc(client, app, fields, filename="invoice.png", doc_id=None, **extra)
 
 
 def standard_fields():
-    """subtotal/tax verified, total needs review (misread), date needs review (unread)."""
+    """subtotal/tax verified, total not recoverable (misread), date not recoverable (unread)."""
     return [
         verified("subtotal", "21,186.00"),
         verified("tax", "3,814.00"),
-        needs_review("total", "25,0O0.00", suggestion=suggestion("25,000.00")),
-        needs_review("date", None),
+        not_recoverable("total", "25,0O0.00"),
+        not_recoverable("date", None),
     ]
 
 
@@ -81,12 +91,13 @@ def recovery_event(field_name, n=1, run=1, outcome="unsuccessful", recovered_val
 
 
 def rich_fields():
-    """One of every state: verified, recovered, pending (suggestion), human_reviewed-ready, plain needs_review."""
+    """One of every status: verified, healed, derived, from_history and not_recoverable."""
     return [
         verified("subtotal", "21,186.00"),
         verified("tax", "3,814.00"),
-        needs_review("total", "25,0O0.00", suggestion=suggestion("25,000.00")),
-        recovered("invoice_number", "INV-0O1", "INV-001"),
-        needs_review("date", None),
-        needs_review("customer_name", "Acme Lt"),
+        derived("total", "25,000.00"),
+        healed("invoice_number", "INV-0O1", "INV-001"),
+        from_history("vendor_name", "Acme Traders Pvt Ltd"),
+        not_recoverable("date", None),
+        not_recoverable("customer_name", "Acme Lt"),
     ]

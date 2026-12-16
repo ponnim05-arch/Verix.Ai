@@ -88,7 +88,7 @@ def _canvas_class(generated: str):
             self.line(MARGIN_X, 28, width - MARGIN_X, 28)
             self.setFillColor(MUTED)
             self.setFont("Helvetica", 8)
-            self.drawString(MARGIN_X, 16, "VERIX: a person's review is never machine verification.")
+            self.drawString(MARGIN_X, 16, "VERIX: only verified values are read directly; filled values are labelled.")
             self.drawRightString(width - MARGIN_X, 16, f"Page {self._pageNumber} of {total}")
 
     return NumberedCanvas
@@ -133,14 +133,14 @@ def _heading(text: str, need: float = 80) -> list:
 
 def _summary_rows(summary: dict) -> list[tuple[str, object]]:
     return [
-        ("Total fields", summary["fields"]), ("Verified", summary["verified"]), ("Recovered", summary["recovered"]),
-        ("Pending verification", summary["pending_verification"]), ("Needs human review", summary["needs_review"]),
-        ("Reviewed by a person", summary["human_reviewed"]), ("Rejected", summary["rejected"]),
-        ("Not processed", summary["not_processed"]), ("Validations failed", summary["validations_failed"]),
-        ("Recovery attempts", summary["recovery_attempts"]), ("Overall outcome", summary.get("outcome_label", "")),
+        ("Total fields", summary["fields"]), ("Verified", summary["verified"]), ("Auto-healed", summary["healed"]),
+        ("Derived", summary["derived"]), ("Filled from history", summary["from_history"]),
+        ("Not recoverable", summary["not_recoverable"]), ("Validations failed", summary["validations_failed"]),
+        ("Recovery attempts", summary["attempts"]), ("Overall outcome", summary.get("outcome_label", "")),
     ]
 
 
+KIND_LABELS = {"healed": "Auto-healed", "derived": "Derived", "from_history": "Filled from history"}
 VALIDATION_LABELS = {"passed": "passed", "failed": "failed", "not_checked": "—"}
 
 
@@ -204,37 +204,23 @@ def _section(doc: dict) -> list:
     else:
         out.append(para("No recovery attempts were recorded.", NOTE))
 
-    out += _heading("Original and recovered values")
+    out += _heading("Original and filled values")
     if doc["recoveries"]:
         out.append(_table(
-            ["Field", "Original", "Recovered or suggested", "Kind", "Method", "Basis"],
+            ["Field", "Original", "Final value", "Kind", "Method", "Basis"],
             [[para(r["field"]), para(r["original_value"], empty="(not read)"), para(r["recovered_value"]),
-              para("Verified by rule" if r["kind"] == "verified" else "Suggestion, not verified"),
-              para(r["method"]), para(r["basis"])] for r in doc["recoveries"]],
+              para(KIND_LABELS.get(r["kind"], r["kind"])), para(r["method"]), para(r["basis"])]
+             for r in doc["recoveries"]],
             [70, 110, 110, 100, 80, 220],
         ))
     else:
-        out.append(para("No value was recovered or suggested.", NOTE))
-
-    out += _heading("Human corrections")
-    if doc["human_corrections"]:
-        out.append(_table(
-            ["Field", "Original", "Updated", "Decision", "Validation", "Time", "Note"],
-            [[para(c["field"]), para(c["original_value"], empty="(not read)"), para("Rejected" if c["decision"] == "rejected" else c["updated_value"]),
-              para(c["decision"]), para(c["validation"]), para(c["at"]), para(c["note"])]
-             for c in doc["human_corrections"]],
-            [70, 100, 100, 70, 60, 90, 200],
-        ))
-    else:
-        out.append(para("No human review was recorded.", NOTE))
+        out.append(para("No value was healed, derived or filled from history.", NOTE))
 
     s = doc["summary"]
     out += [
         *_heading("Final outcome", 60),
-        para(f"{doc['outcome_label']}. {s['verified']} verified, {s['recovered']} recovered and verified by rule, "
-             f"{s['pending_verification']} awaiting verification, {s['needs_review']} needing human review, "
-             f"{s['human_reviewed']} reviewed by a person (not machine-verified), {s['rejected']} rejected, "
-             f"{s['not_processed']} not processed.", BODY),
+        para(f"{doc['outcome_label']}. {s['verified']} verified, {s['healed']} auto-healed, {s['derived']} derived, "
+             f"{s['from_history']} filled from history, {s['not_recoverable']} not recoverable.", BODY),
     ]
     return out
 
@@ -249,12 +235,12 @@ def _library_page(report: dict) -> list:
     if n:
         out += _heading("Documents")
         out.append(_table(
-            ["Filename", "Document ID", "Outcome", "Fields", "Verified", "Recovered", "Not machine-verified"],
+            ["Filename", "Document ID", "Outcome", "Fields", "Verified", "Auto-healed", "Filled", "Not recoverable"],
             [[para(d["filename"]), para(d["id"]), para(d["outcome_label"]), para(d["summary"]["fields"]),
-              para(d["summary"]["verified"]), para(d["summary"]["recovered"]),
-              para(d["summary"]["needs_review"] + d["summary"]["pending_verification"] + d["summary"]["human_reviewed"]
-                   + d["summary"]["rejected"] + d["summary"]["not_processed"])] for d in report["documents"]],
-            [150, 190, 100, 40, 50, 55, 90],
+              para(d["summary"]["verified"]), para(d["summary"]["healed"]),
+              para(d["summary"]["derived"] + d["summary"]["from_history"]),
+              para(d["summary"]["not_recoverable"])] for d in report["documents"]],
+            [150, 190, 90, 40, 50, 60, 45, 70],
         ))
     return out
 

@@ -1,4 +1,4 @@
-"""RecoveryEvents: one record per recovery attempt (and per suggestion) on a failing field.
+"""RecoveryEvents: one record per recovery attempt on a failing field.
 
 Ids are deterministic (`r<run>-<field>-<attempt>`), so applying the same recovery twice never duplicates an
 event (`merge_events` drops ids already present). `attempt` counts the steps of that field in that run from 1.
@@ -9,7 +9,7 @@ re-read (None when the original is empty or the step, such as a vision model, re
 """
 
 from app.diagnose import Diagnosis
-from app.schema import Attempt, RecoveryEvent, Suggestion, ValidationState
+from app.schema import Attempt, RecoveryEvent, ValidationState
 
 
 def event_id(run: int, field: str, attempt: int) -> str:
@@ -26,19 +26,13 @@ def field_events(
     attempts: list[Attempt],
     validations: list[ValidationState],
     recovered: bool,
-    suggestion: Suggestion | None,
     at: str,
 ) -> list[RecoveryEvent]:
     """The events of one field in one run. `attempts` are numbered 1..n; a recovered field's last one was accepted."""
     events: list[RecoveryEvent] = []
     last = len(attempts) - 1
     for index, attempt in enumerate(attempts):
-        if recovered and index == last:
-            outcome = "recovered"
-        elif index == last and suggestion is None and not recovered:
-            outcome = "human_review_required"  # budget used, still failing, nothing to offer
-        else:
-            outcome = "unsuccessful"
+        outcome = "recovered" if recovered and index == last else "unsuccessful"
         events.append(RecoveryEvent(
             id=event_id(run, field, attempt.attempt), run=run, at=at, field=field, attempt=attempt.attempt,
             original_value=original_value, detected_error=diagnosis.detected_error,
@@ -46,16 +40,6 @@ def field_events(
             recovered_value=attempt.result, confidence_before=original_conf, confidence_after=attempt.confidence,
             validation_result=validations[index] if index < len(validations) else "not_checked",
             outcome=outcome,
-        ))
-    if suggestion is not None and not recovered:
-        number = (attempts[-1].attempt if attempts else 0) + 1
-        events.append(RecoveryEvent(
-            id=event_id(run, field, number), run=run, at=at, field=field, attempt=number,
-            original_value=original_value, detected_error=diagnosis.detected_error,
-            error_category=diagnosis.category, diagnosis=diagnosis.diagnosis,
-            method="arithmetic" if suggestion.method == "arithmetic" else "format_correction",
-            recovered_value=suggestion.value, confidence_before=original_conf, confidence_after=None,
-            validation_result=suggestion.validation, outcome="awaiting_verification",
         ))
     return events
 

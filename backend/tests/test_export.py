@@ -4,7 +4,7 @@ import io
 import pytest
 
 from app.export import CSV_COLUMNS, neutralise, to_csv
-from app.schema import DocumentResult, FieldRecord, FieldStatus, Review
+from app.schema import DocumentResult, FieldRecord, FieldStatus
 
 
 @pytest.mark.parametrize("cell", ["=1+1", "+91 99", "-5", "@SUM(A1)", "\tx", "\rx", '=HYPERLINK("x")'])
@@ -24,14 +24,14 @@ def make_doc():
         fields=[
             FieldRecord(
                 field="subtotal", original_value="1,000", final_value="1,000",
-                status=FieldStatus.VERIFIED, verification="totals match; ok",
+                status=FieldStatus.VERIFIED, method="ocr", checks_passed=["totals match", "ok"],
             ),
             FieldRecord(
-                field="total", original_value="1,18O", final_value=None,
-                status=FieldStatus.NEEDS_REVIEW,
-                review=Review(decision="corrected", value="+1,180", note="SECRET NOTE", at="2026-12-15T09:30:05Z"),
+                field="total", original_value="=1,18O", final_value=None,
+                status=FieldStatus.NOT_RECOVERABLE, reason="+Awaiting healing",
             ),
-            FieldRecord(field="tax", original_value=None, final_value=None, status=FieldStatus.NEEDS_REVIEW),
+            FieldRecord(field="tax", original_value=None, final_value=None,
+                        status=FieldStatus.NOT_RECOVERABLE, reason="Not found on the document"),
         ],
         rule_results=[],
     )
@@ -44,22 +44,19 @@ def parse(text):
 def test_csv_has_the_documented_columns_and_one_row_per_field():
     rows = parse(to_csv([make_doc()]))
     assert rows[0] == [
-        "document_id", "filename", "field", "status", "original_value", "final_value",
-        "human_decision", "human_value", "verification",
+        "document_id", "filename", "field", "status", "original_value", "final_value", "verification",
         "confidence_score", "confidence_level", "recovery_status", "validation_result", "source_page",
     ]
     assert list(rows[0]) == list(CSV_COLUMNS)
     assert len(rows) == 4
-    assert rows[1][2:9] == ["subtotal", "verified", "1,000", "1,000", "", "", "totals match; ok"]
-    assert rows[3][2:9] == ["tax", "needs_review", "", "", "", "", ""]
+    assert rows[1][2:7] == ["subtotal", "verified", "1,000", "1,000", "totals match; ok"]
+    assert rows[3][2:7] == ["tax", "not_recoverable", "", "", "Not found on the document"]
 
 
-def test_csv_neutralises_formulas_in_every_cell_and_leaves_review_notes_out():
-    text = to_csv([make_doc()])
-    rows = parse(text)
+def test_csv_neutralises_formulas_in_every_cell():
+    rows = parse(to_csv([make_doc()]))
     assert rows[1][1] == "'=HYPERLINK(\"x\").png"
-    assert rows[2][6:8] == ["corrected", "'+1,180"]
-    assert "SECRET NOTE" not in text
+    assert rows[2][4:7] == ["'=1,18O", "", "'+Awaiting healing"]
     assert all(not cell.startswith(("=", "+", "-", "@", "\t", "\r")) for row in rows for cell in row)
 
 

@@ -10,10 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.export import CSV_COLUMNS
-from app.schema import Review
-from docfactory import AT, field, make_client, needs_review, recovery_event, rich_fields, store_doc, verified
-
-NOTE = "checked against the paper copy, ref ZEBRA-4417"
+from docfactory import make_client, not_recoverable as needs_review, recovery_event, rich_fields, store_doc, verified
 
 
 @pytest.fixture
@@ -22,14 +19,10 @@ def env(tmp_path):
 
 
 def rich_doc(client, app, **kw):
-    fields = rich_fields()
-    fields[5].review = Review(
-        decision="corrected", value="Acme Ltd", note=NOTE, at=AT, previous_value="Acme Lt", validation="not_checked"
-    )
     return store_doc(
-        client, app, fields,
-        recovery_events=[recovery_event("total", 1), recovery_event("total", 2, recovered_value="25,000.00", outcome="awaiting_verification")],
-        recovery_runs=1, **kw,
+        client, app, rich_fields(),
+        recovery_events=[recovery_event("total", 1), recovery_event("total", 2, recovered_value="25,000.00", outcome="recovered")],
+        **kw,
     )
 
 
@@ -63,8 +56,9 @@ def test_single_json_keeps_the_document_result_and_adds_the_report(env):
     assert body["id"] == doc_id and body["fields"] == stored["fields"] and body["events"] == stored["events"]
     report = body["report"]
     assert report["app"] == "VERIX" and report["scope"] == "document" and report["documents"][0]["id"] == doc_id
-    assert report["summary"]["fields"] == 6
-    assert report["documents"][0]["human_corrections"][0]["updated_value"] == "Acme Ltd"
+    assert report["summary"]["fields"] == 7
+    assert {r["field"]: r["kind"] for r in report["documents"][0]["recoveries"]} == {
+        "invoice_number": "healed", "total": "derived", "vendor_name": "from_history"}
 
 
 def test_library_json_is_still_a_list_of_documents_each_with_a_report(env):
@@ -81,17 +75,15 @@ def test_library_json_is_still_a_list_of_documents_each_with_a_report(env):
 def test_csv_keeps_the_old_columns_in_order_and_appends_the_new_ones(env):
     client, app = env
     rows = parse_csv(client.get(f"/api/documents/{rich_doc(client, app)}/export?format=csv").text)
-    assert rows[0][:9] == [
-        "document_id", "filename", "field", "status", "original_value", "final_value",
-        "human_decision", "human_value", "verification",
-    ]
-    assert rows[0][9:] == ["confidence_score", "confidence_level", "recovery_status", "validation_result", "source_page"]
-    assert list(CSV_COLUMNS) == rows[0] and all(len(r) == 14 for r in rows)
+    assert rows[0][:7] == ["document_id", "filename", "field", "status", "original_value", "final_value", "verification"]
+    assert rows[0][7:] == ["confidence_score", "confidence_level", "recovery_status", "validation_result", "source_page"]
+    assert list(CSV_COLUMNS) == rows[0] and all(len(r) == 12 for r in rows)
     by_field = {r[2]: dict(zip(rows[0], r)) for r in rows[1:]}
     assert by_field["subtotal"]["source_page"] == "1" and by_field["subtotal"]["recovery_status"] == "not_needed"
     assert by_field["date"]["confidence_score"] == "" and by_field["date"]["source_page"] == "1"
-    assert by_field["invoice_number"]["recovery_status"] == "recovered"
-    assert NOTE not in client.get(f"/api/documents/{rich_doc(client, app)}/export?format=csv").text
+    assert by_field["invoice_number"]["recovery_status"] == "healed"
+    assert by_field["invoice_number"]["status"] == "healed" and by_field["total"]["status"] == "derived"
+    assert by_field["vendor_name"]["status"] == "from_history" and by_field["date"]["status"] == "not_recoverable"
 
 
 def test_csv_neutralises_formulas_in_every_cell(env):
@@ -100,7 +92,6 @@ def test_csv_neutralises_formulas_in_every_cell(env):
         verified("subtotal", "=1+1"), needs_review("customer_name", "@SUM(A1)"),
         needs_review("tax", "-5"),
     ]
-    fields[1].review = Review(decision="corrected", value="+1,180", at=AT, previous_value="@SUM(A1)")
     doc_id = store_doc(client, app, fields, filename='=HYPERLINK("x").png')
     text = client.get(f"/api/documents/{doc_id}/export?format=csv").text
     rows = parse_csv(text)
@@ -121,10 +112,12 @@ def test_single_pdf_is_valid_with_safe_headers(env):
     text = flat(pdf_text(pdf))
     assert "VERIX — Verification Report" in text and "Page 1 of" in text
     assert re.search(r"Generated \d{4}-\d\d-\d\dT", text)
-    for heading in ("Summary", "Fields", "Validation failures", "Recovery history", "Original and recovered values",
-                    "Human corrections", "Final outcome"):
+    for heading in ("Summary", "Fields", "Validation failures", "Recovery history", "Original and filled values",
+                    "Final outcome"):
         assert heading in text, heading
-    assert "Acme Ltd" in text and NOTE in text and "Needs Human Review" in text
+    assert "Human corrections" not in text
+    for label in ("Verified", "Auto-healed", "Derived (calculated)", "Filled from history", "Not recoverable"):
+        assert label in text, label
 
 
 def test_pdf_agrees_with_json_and_csv_for_the_same_document(env):
@@ -141,19 +134,16 @@ def test_pdf_agrees_with_json_and_csv_for_the_same_document(env):
         assert csv_row["status"] == row["status"] and csv_row["final_value"] == (row["final_value"] or "")
         assert csv_row["recovery_status"] == row["recovery_status"] and csv_row["validation_result"] == row["validation_result"]
     assert sum(r["status"] == "verified" for r in data) == summary["verified"]
-    assert sum(r["status"] == "recovered_verified" for r in data) == summary["recovered"]
-    assert sum(r["status"] == "needs_review" for r in data) == (
-        summary["needs_review"] + summary["pending_verification"] + summary["human_reviewed"]
-        + summary["rejected"] + summary["not_processed"]
-    )
+    for status, key in (("healed", "healed"), ("derived", "derived"), ("from_history", "from_history"),
+                        ("not_recoverable", "not_recoverable")):
+        assert sum(r["status"] == status for r in data) == summary[key], status
     # PDF vs JSON: summary numbers, and per field the status label and final value
     text = pdf_text(pdf_doc(client.get(f"/api/documents/{doc_id}/export?format=pdf")))
     lines = [l.strip() for l in text.splitlines()]
     for label, key in (
-        ("Total fields", "fields"), ("Verified", "verified"), ("Recovered", "recovered"),
-        ("Pending verification", "pending_verification"), ("Needs human review", "needs_review"),
-        ("Reviewed by a person", "human_reviewed"), ("Rejected", "rejected"), ("Not processed", "not_processed"),
-        ("Validations failed", "validations_failed"), ("Recovery attempts", "recovery_attempts"),
+        ("Total fields", "fields"), ("Verified", "verified"), ("Auto-healed", "healed"),
+        ("Derived", "derived"), ("Filled from history", "from_history"), ("Not recoverable", "not_recoverable"),
+        ("Validations failed", "validations_failed"), ("Recovery attempts", "attempts"),
     ):
         assert lines[lines.index(label) + 1] == str(summary[key]), label
     assert summary["outcome_label"] in flat(text)
@@ -171,7 +161,6 @@ def test_pdf_wraps_long_values_and_stays_inside_the_page(env):
     long = "A" * 200
     spaced = " ".join(["word"] * 40)
     fields = [needs_review(f"field_{i}", long if i % 2 else spaced) for i in range(60)]
-    fields[0].review = Review(decision="corrected", value=long, note="n" * 500, at=AT, previous_value=long)
     doc_id = store_doc(client, app, fields, filename="f" * 120 + ".png")
     pdf = pdf_doc(client.get(f"/api/documents/{doc_id}/export?format=pdf"))
     assert pdf.page_count > 2  # many fields: the table runs over several pages
@@ -187,9 +176,7 @@ def test_library_pdf_has_a_summary_page_then_a_section_per_document_over_many_pa
     client, app = env
     ids = []
     for n in range(6):
-        fields = rich_fields()
-        fields[5].review = Review(decision="corrected", value="Acme Ltd", note=("long note %d " % n) * 40, at=AT, previous_value="Acme Lt")
-        ids.append(store_doc(client, app, fields, filename=f"inv-{n}.png"))
+        ids.append(store_doc(client, app, rich_fields(), filename=f"inv-{n}.png"))
     response = client.get("/api/export?format=pdf")
     pdf = pdf_doc(response)
     assert response.headers["content-disposition"] == 'attachment; filename="verix-report.pdf"'
@@ -305,13 +292,3 @@ def test_single_pdf_page_one_is_not_left_mostly_empty_and_validation_is_consiste
     head = csv_rows[0]
     by_field = {r[head.index("field")]: r[head.index("validation_result")] for r in csv_rows[1:]}
     assert by_field["invoice_number"] == "passed" and by_field["total"] == "failed"
-
-
-def test_the_pdf_says_rejected_instead_of_showing_the_rejected_reading_as_updated(env):
-    client, app = env
-    fields = rich_fields()
-    fields[2].review = Review(decision="rejected", value="REJECTED-READING-9", at=AT, previous_value="25,0O0.00")
-    doc_id = store_doc(client, app, fields)
-    text = flat(pdf_text(pdf_doc(client.get(f"/api/documents/{doc_id}/export?format=pdf"))))
-    section = text[text.index("Human corrections"):]
-    assert "Rejected" in section and "REJECTED-READING-9" not in section

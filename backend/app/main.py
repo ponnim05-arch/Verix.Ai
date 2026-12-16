@@ -15,13 +15,10 @@ from typing import Annotated
 
 import cv2
 import httpx
-import numpy as np
 from fastapi.exceptions import RequestValidationError
 from fastapi import FastAPI, Header, HTTPException, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
 
-from app.config import FIELDS
 from app.events import build_events
 from app.db import DocumentSummary, StorageUnavailable, Store
 from app.export import to_csv
@@ -33,20 +30,14 @@ from app.limits import (
     ip_limit_from_env,
     limit_from_env,
     max_docs_from_env,
-    manual_recovery_attempts_from_env,
-    manual_recovery_seconds_from_env,
     max_ocr_jobs_from_env,
-    max_recovery_runs_from_env,
-    recoveries_limit_from_env,
     trust_proxy_from_env,
 )
 from app.loader import SUPPORTED_SUFFIXES, UnsupportedDocument, load_first_page
 from app.pipeline import OcrUnavailable, process_document
-from app.recovery import RecoveryBudget, VisionProvider
-from app.recovery_run import RecoveryConflict, apply_run, recover_document, recovery_targets
-from app.review import ReviewBody, ReviewRejected, apply_review, remove_review
+from app.recovery import VisionProvider
 from app.samples import SAMPLE_NAMES, SAMPLES, render_sample
-from app.schema import DocumentResult, FieldStatus
+from app.schema import DocumentResult
 from app.storage import make_store
 from app.vision import ErrorCollector, InvalidVisionSettings, make_provider, provider_from_request
 
@@ -58,32 +49,10 @@ BUSY_MESSAGE = "The server is busy. Try again in a moment."
 OCR_UNAVAILABLE_MESSAGE = "Text recognition is unavailable on the server."
 RATE_MESSAGE = "Too many uploads. Wait a few minutes and try again."
 FULL_MESSAGE = "This workspace holds the maximum number of documents. Delete some documents and try again."
-RECOVERY_RATE_MESSAGE = "Too many recovery requests. Wait a few minutes and try again."
-RECOVERY_LIMIT_MESSAGE = "This document has reached its recovery limit."
-RECOVERY_RUNNING_MESSAGE = "A recovery is already running for this document."
-RECOVERY_CHANGED_MESSAGE = "The document changed while recovery was running. Reload it and try again."
-RECOVERY_FAILED_MESSAGE = "Recovery failed. The document was not changed."
-UNKNOWN_FIELD_MESSAGE = "Unknown field name."
 WORKSPACE_COOKIE = "verix_ws"
 COOKIE_MAX_AGE = 31536000
 _TOKEN = re.compile(r"^[A-Za-z0-9_-]{32,64}$")
 _IMAGE_PATH = re.compile(r"^/api/documents/[^/]+/image$")
-
-
-class RecoverBody(BaseModel):
-    """Which fields to retry; omitted or empty means every field that needs review."""
-
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    fields: Annotated[list[str], Field(max_length=len(FIELDS))] | None = None
-
-
-class RecoverResponse(BaseModel):
-    """The updated document plus what this run verified and what still needs a person."""
-
-    result: DocumentResult
-    recovered: list[str]
-    still_needs_review: list[str]
 
 
 def _configure_logging() -> None:
@@ -122,12 +91,6 @@ def create_app(
     upload_limiter = SlidingWindowLimiter(limit_from_env(os.environ))
     ip_limiter = SlidingWindowLimiter(ip_limit_from_env(os.environ))
     trust_proxy = trust_proxy_from_env(os.environ)
-    recover_limiter = SlidingWindowLimiter(recoveries_limit_from_env(os.environ))
-    max_recovery_runs = max_recovery_runs_from_env(os.environ)
-    manual_attempts = manual_recovery_attempts_from_env(os.environ)
-    manual_seconds = manual_recovery_seconds_from_env(os.environ)
-    recovering: set[tuple[str, str]] = set()  # (workspace, document) with a recovery in flight
-    recovering_lock = threading.Lock()
 
     @app.middleware("http")
     async def workspace_and_headers(request: Request, call_next):
@@ -298,108 +261,6 @@ def create_app(
         if not store.delete(request.state.workspace, doc_id):
             raise HTTPException(404, "Document not found.")
         return Response(status_code=204)
-
-    def edit_review(request: Request, doc_id: str, change) -> DocumentResult:
-        def apply(result: DocumentResult) -> DocumentResult:
-            try:
-                change(result)
-            except ReviewRejected as exc:
-                raise HTTPException(exc.status, exc.message) from exc
-            if result.validated_on is None:  # an old row: pin the date its checks are judged on from now on
-                result.validated_on = datetime.now(timezone.utc).date().isoformat()
-            return result
-
-        result = store.mutate(request.state.workspace, doc_id, apply)
-        if result is None:
-            raise HTTPException(404, "Document not found.")
-        return result
-
-    @app.put("/api/documents/{doc_id}/fields/{field_name}/review")
-    def put_review(request: Request, doc_id: str, field_name: str, body: ReviewBody) -> DocumentResult:
-        now = datetime.now(timezone.utc)
-        return edit_review(request, doc_id, lambda r: apply_review(r, field_name, body, now))
-
-    @app.delete("/api/documents/{doc_id}/fields/{field_name}/review")
-    def delete_review(request: Request, doc_id: str, field_name: str) -> DocumentResult:
-        now = datetime.now(timezone.utc)
-        return edit_review(request, doc_id, lambda r: remove_review(r, field_name, now))
-
-    def recover_response(result: DocumentResult, recovered: list[str]) -> RecoverResponse:
-        still = [f.field for f in result.fields if f.status == FieldStatus.NEEDS_REVIEW]
-        return RecoverResponse(result=result, recovered=recovered, still_needs_review=still)
-
-    @app.post("/api/documents/{doc_id}/recover")
-    def recover(
-        request: Request,
-        doc_id: str,
-        body: RecoverBody | None = None,
-        x_vision_provider: Annotated[str | None, Header()] = None,
-        x_vision_key: Annotated[str | None, Header()] = None,
-        x_vision_model: Annotated[str | None, Header()] = None,
-    ) -> RecoverResponse:
-        """Retry the fields that still need review. The heavy work runs outside the database; the result is applied atomically."""
-        provider, label = choose_vision(x_vision_provider, x_vision_key, x_vision_model)
-        names = list(dict.fromkeys(body.fields)) if body and body.fields else None
-        if names is not None and not set(names) <= set(FIELDS):
-            raise HTTPException(422, UNKNOWN_FIELD_MESSAGE)
-        workspace = request.state.workspace
-        current = store.get(workspace, doc_id)
-        if current is None:
-            raise HTTPException(404, "Document not found.")
-        if not recovery_targets(current, names):  # nothing a re-read could settle: no run is used
-            return recover_response(current, [])
-        if current.recovery_runs >= max_recovery_runs:
-            raise HTTPException(409, RECOVERY_LIMIT_MESSAGE)
-        key = (workspace, doc_id)
-        with recovering_lock:
-            if key in recovering:
-                raise HTTPException(409, RECOVERY_RUNNING_MESSAGE)
-            recovering.add(key)
-        try:
-            slots: threading.BoundedSemaphore = app.state.ocr_slots
-            if not slots.acquire(blocking=False):
-                raise HTTPException(429, BUSY_MESSAGE, headers={"Retry-After": "5"})
-            try:
-                wait = recover_limiter.hit(workspace)
-                if wait is not None:
-                    raise HTTPException(429, RECOVERY_RATE_MESSAGE, headers={"Retry-After": str(wait)})
-                png = store.image_bytes(workspace, doc_id)
-                page = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR) if png else None
-                if page is None:
-                    log.error("recovery: the stored page image could not be read")
-                    raise HTTPException(500, RECOVERY_FAILED_MESSAGE)
-                collector = ErrorCollector(provider, label)
-                try:
-                    outcome = recover_document(
-                        current, page, collector, fields=names, budget=RecoveryBudget(max_attempts=manual_attempts),
-                        max_seconds=manual_seconds,
-                    )
-                except OcrUnavailable as exc:
-                    log.error("OCR unavailable: %s", exc)
-                    raise HTTPException(503, OCR_UNAVAILABLE_MESSAGE) from exc
-                except Exception as exc:  # the stored result stays as it was; say so without details
-                    log.error("recovery failed: %s", type(exc).__name__)
-                    raise HTTPException(500, RECOVERY_FAILED_MESSAGE) from exc
-                if not outcome.ran:
-                    return recover_response(current, [])
-
-                def apply(result: DocumentResult) -> DocumentResult:
-                    try:
-                        apply_run(result, outcome)
-                    except RecoveryConflict as exc:
-                        raise HTTPException(409, RECOVERY_CHANGED_MESSAGE) from exc
-                    result.warnings.extend(w for w in collector.errors if w not in result.warnings)
-                    return result
-
-                updated = store.mutate(workspace, doc_id, apply)
-                if updated is None:
-                    raise HTTPException(404, "Document not found.")
-                return recover_response(updated, outcome.recovered)
-            finally:
-                slots.release()
-        finally:
-            with recovering_lock:
-                recovering.discard(key)
 
     def export_response(results: list[DocumentResult] | DocumentResult, fmt: str) -> Response:
         """The same report feeds JSON, CSV and PDF. The filename is ours; a document's name never reaches a header."""

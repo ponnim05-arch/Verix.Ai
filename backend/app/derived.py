@@ -1,4 +1,4 @@
-"""Derived, never stored-as-truth fields: per-field state, summary, outcome and validations.
+"""Derived, never stored-as-truth fields: summary, outcome and validations.
 
 `ensure_derived(result, today=None, *, rules_enabled=None, required_fields=None)` is PURE: it
 returns an updated deep copy and leaves its argument untouched, so call it as
@@ -8,8 +8,8 @@ new ones are. It never changes a field's status or final_value: `required` and `
 are validations only, and the GST-rate check is a hint only. Nothing here verifies a field.
 
 Validations read the value a rule would see: the final value when there is one, else the machine
-reading (`original_value`), so a failed rule can say what was read. A person's review value is
-never fed to a rule here (that is a separate, informational check on the review itself).
+reading (`original_value`), so a failed rule can say what was read. A derived amount is never
+confirmed by the equation that produced it: the totals check says so instead of passing.
 """
 
 from collections.abc import Collection
@@ -23,6 +23,8 @@ from app.schema import DocumentResult, FieldRecord, FieldStatus, Summary, Valida
 _FIELD_LABELS = {
     "invoice_number": "invoice number", "date": "date", "customer_name": "customer name",
     "subtotal": "subtotal", "tax": "tax", "total": "total", "gstin": "GSTIN",
+    "vendor_name": "vendor name", "vendor_address": "vendor address", "vendor_phone": "vendor phone",
+    "vendor_email": "vendor email", "discount": "discount", "shipping": "shipping", "tax_rate": "tax rate",
 }
 _META: dict[str, tuple[str, Literal["error", "warning"], str]] = {
     "totals": ("Totals check", "error", "subtotal + tax equals total (within 1.00)"),
@@ -42,16 +44,17 @@ _META: dict[str, tuple[str, Literal["error", "warning"], str]] = {
     "required": ("Required fields", "error", "every required field has been read"),
     "invoice_number": ("Invoice number format", "warning", "3 to 40 characters with at least one digit"),
 }
+_HEAL_NOTE = "The agent re-reads the region and tries its other strategies on its own; a value is only filled when it passes the verification gate."
 _FAILED_ADVICE = {
-    "totals": "Compare subtotal, tax and total with the document and review the one that looks misread. "
-              "VERIX does not change a value on its own.",
-    "gst_rate": "Hint only: confirm the tax amount on the document. This check never verifies or rejects a value by itself.",
-    "date": "Check the date printed on the document: it must be a real date that is not in the future.",
-    "gstin": "Check the GSTIN character by character on the document (O/0, I/1 and B/8 are easy to confuse).",
-    "invoice_number": "Check the invoice number on the document.",
+    "totals": f"Subtotal, tax and total do not agree, so one of them is a suspect misread. {_HEAL_NOTE}",
+    "gst_rate": "Hint only: the tax amount looks unusual for a standard GST slab. This check never verifies or rejects a value by itself.",
+    "date": "The date must be a real date that is not in the future. " + _HEAL_NOTE,
+    "gstin": "The GSTIN must have the right layout and check character (O/0, I/1 and B/8 are easy to confuse). " + _HEAL_NOTE,
+    "invoice_number": "The invoice number looks wrong. " + _HEAL_NOTE,
 }
-_STATE_FIELDS = (
-    "verified", "recovered", "pending_verification", "needs_review", "human_reviewed", "rejected", "not_processed",
+_CALCULATED_TOTALS = (
+    "An amount was calculated from the other amounts, so this check cannot independently confirm it "
+    "(the same equation produced it)."
 )
 
 
@@ -68,33 +71,13 @@ def _read(record: FieldRecord) -> str | None:
     return record.final_value if record.final_value is not None else (record.original_value or None)
 
 
-def _unreadable_page(result: DocumentResult) -> bool:
-    """Nothing at all was read: no field has a reading, a region, a recovery attempt or a suggestion."""
-    return bool(result.fields) and all(
-        f.original_value is None and f.final_value is None and f.source is None
-        and not f.recovery_history and f.suggestion is None
-        for f in result.fields
-    )
-
-
-def _state(record: FieldRecord, unreadable: bool) -> str:
-    if record.status == FieldStatus.VERIFIED:
-        return "verified"
-    if record.status == FieldStatus.RECOVERED_VERIFIED:
-        return "recovered"
-    if record.review is not None:
-        return "rejected" if record.review.decision == "rejected" else "human_reviewed"
-    if record.suggestion is not None:
-        return "pending_verification"
-    return "not_processed" if unreadable else "needs_review"
-
-
-def _outcome(states: list[str]) -> str:
-    if not states or all(s == "not_processed" for s in states):
-        return "not_processed"
-    if any(s in ("needs_review", "pending_verification", "rejected", "human_reviewed", "not_processed") for s in states):
-        return "needs_review"
-    return "recovered" if "recovered" in states else "verified"
+def _outcome(result: DocumentResult) -> str:
+    """processing while a job is queued or running; failed if it failed; else complete only if every field has a value."""
+    if result.processing in ("queued", "running"):
+        return "processing"
+    if result.processing == "failed":
+        return "failed"
+    return "partial" if any(f.status == FieldStatus.NOT_RECOVERABLE for f in result.fields) else "complete"
 
 
 def _tried(result: DocumentResult, fields: list[str]) -> list[str]:
@@ -136,9 +119,11 @@ def _rule_validation(rule: str, read: dict[str, str | None], today: date, result
         return _validation(
             rule, "failed", fields, actual, expected,
             f"Cannot be checked: {' and '.join(parts)}.",
-            f"Look at the document for {_names(absent)}, retry recovery or enter the value in review.",
+            f"The agent could not read {_names(absent)} and never invents a value. {_HEAL_NOTE}",
             attempted, absent,
         )
+    if rule == "totals" and any(f.status == FieldStatus.DERIVED and f.field in fields for f in result.fields):
+        return _validation(rule, "not_applicable", fields, actual, expected, _CALCULATED_TOTALS, "None. This check does not run.", attempted)
     outcome = run_rule(rule, read, today)
     if outcome.passed:
         return _validation(rule, "passed", fields, actual, expected, outcome.detail, "No action needed.", attempted)
@@ -155,8 +140,7 @@ def _required_validation(read: dict[str, str | None], required: tuple[str, ...],
     if missing:
         return _validation(
             "required", "failed", fields, actual, expected, f"Not read: {_names(missing)}.",
-            f"Find {_names(missing)} on the document and enter it in review (a person's entry is not "
-            "counted as read by the machine), or retry recovery.",
+            f"The agent could not read {_names(missing)} and never invents a value. {_HEAL_NOTE}",
             attempted, missing,
         )
     return _validation(
@@ -225,7 +209,7 @@ def ensure_derived(
     rules_enabled: Collection[str] | None = None,
     required_fields: tuple[str, ...] | None = None,
 ) -> DocumentResult:
-    """Return a copy of `result` with state, validations, summary and outcome (re)computed.
+    """Return a copy of `result` with validations, summary and outcome (re)computed.
 
     The rules are judged "as of" `today`, else the date recorded in `result.validated_on` (set when it was
     processed or recovered, so a stored result does not change with the clock), else the current date (old rows).
@@ -235,19 +219,20 @@ def ensure_derived(
     required = required_fields_from_env() if required_fields is None else required_fields
     out = result.model_copy(deep=True)
 
-    unreadable = _unreadable_page(out)
-    for record in out.fields:
-        record.state = _state(record, unreadable)
-    states = [f.state for f in out.fields]
-
     out.validations = _validations(out, today, enabled, required)
     history_attempts = sum(max(len(f.recovery_history) - 1, 0) for f in out.fields)
-    counts = {name: states.count(name) for name in _STATE_FIELDS}
+    counts = {
+        name: sum(f.status == status for f in out.fields)
+        for name, status in (
+            ("verified", FieldStatus.VERIFIED), ("healed", FieldStatus.HEALED), ("derived", FieldStatus.DERIVED),
+            ("from_history", FieldStatus.FROM_HISTORY), ("not_recoverable", FieldStatus.NOT_RECOVERABLE),
+        )
+    }
     out.summary = Summary(
         fields=len(out.fields),
         validations_failed=sum(v.status == "failed" for v in out.validations),
-        recovery_attempts=len(out.recovery_events) or history_attempts,
+        attempts=len(out.recovery_events) or history_attempts,
         **counts,
     )
-    out.outcome = _outcome(states)
+    out.outcome = _outcome(out)
     return out

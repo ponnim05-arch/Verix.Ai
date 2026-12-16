@@ -113,7 +113,7 @@ SAMPLES = [
     Sample(
         "blurred_total",
         "Blurred total",
-        "The total is smudged. VERIX cannot read it, so it flags the total (and the fields that depended on it) for review.",
+        "The total is smudged. VERIX cannot read it, so it re-reads the region and never invents a value.",
     ),
     Sample(
         "wrong_total",
@@ -123,7 +123,7 @@ SAMPLES = [
     Sample(
         "missing_total",
         "Missing total",
-        "The Total line is absent. VERIX does not invent a value: the field is flagged for review.",
+        "The Total line is absent. VERIX does not invent a value: the field is reported as not found.",
     ),
     Sample(
         "bad_gstin",

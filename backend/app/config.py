@@ -10,7 +10,12 @@ silently switch every check off.
 import os
 from collections.abc import Mapping
 
-FIELDS = ["invoice_number", "date", "customer_name", "subtotal", "tax", "total", "gstin"]
+FIELDS = [
+    "invoice_number", "date", "vendor_name", "vendor_address", "vendor_phone", "vendor_email", "gstin",
+    "customer_name", "subtotal", "discount", "shipping", "tax_rate", "tax", "total",
+]
+# A record exists for these only when their label was found on the page; absence is not a failure.
+OPTIONAL_FIELDS = ("discount", "shipping", "vendor_address", "vendor_phone", "vendor_email", "tax_rate")
 RULE_NAMES = ("totals", "gst_rate", "date", "gstin", "required", "invoice_number")
 DEFAULT_REQUIRED = ("invoice_number", "date", "total")
 

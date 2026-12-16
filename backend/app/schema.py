@@ -15,9 +15,11 @@ class _Model(BaseModel):
 
 
 class FieldStatus(str, Enum):
-    VERIFIED = "verified"
-    RECOVERED_VERIFIED = "recovered_verified"
-    NEEDS_REVIEW = "needs_review"
+    VERIFIED = "verified"  # read directly and confirmed by the verification gate
+    HEALED = "healed"  # first read failed; another strategy re-read the source region and the gate passed
+    DERIVED = "derived"  # calculated from verified or healed inputs of this document (formula stored)
+    FROM_HISTORY = "from_history"  # filled from earlier verified documents of the same workspace
+    NOT_RECOVERABLE = "not_recoverable"  # no value stored; `reason` says why
 
 
 class Source(_Model):
@@ -28,12 +30,10 @@ class Source(_Model):
 AttemptMethod = Literal[
     "ocr", "enhance_reocr", "alt_ocr", "vision_model",
     "preprocess_contrast", "preprocess_deskew", "preprocess_binarize",
+    "text_layer", "constrained", "derive", "history",
 ]
 ValidationState = Literal["passed", "failed", "not_checked"]
-FieldState = Literal[
-    "verified", "recovered", "pending_verification", "needs_review",
-    "human_reviewed", "rejected", "not_processed",
-]
+ProcessingState = Literal["queued", "running", "done", "failed"]
 
 
 class Attempt(_Model):
@@ -48,20 +48,6 @@ class RuleResult(_Model):
     passed: bool
     detail: str
     fields: list[str]
-
-
-class Review(_Model):
-    """A person's decision on a field the machine could not verify.
-
-    It never changes the field's status or final_value: the field stays needs_review.
-    """
-
-    decision: Literal["confirmed", "corrected", "accepted_suggestion", "rejected"]
-    value: Annotated[str, Field(min_length=1, max_length=200)]
-    note: Annotated[str, Field(max_length=500)] | None = None
-    at: str
-    previous_value: str | None = None  # the machine reading when the review was saved
-    validation: ValidationState = "not_checked"  # the person's value tested against the rules (informational)
 
 
 class Signal(_Model):
@@ -80,16 +66,6 @@ class Confidence(_Model):
     signals: list[Signal]
     estimated: bool = True
     method: str
-
-
-class Suggestion(_Model):
-    """A candidate value. It is never a final value: only a person can accept it, and only a rule can verify it."""
-
-    value: Annotated[str, Field(min_length=1, max_length=200)]
-    method: Literal["format_correction", "arithmetic", "reread"]
-    validation: ValidationState
-    basis: Annotated[str, Field(max_length=300)]
-    at: str
 
 
 class Validation(_Model):
@@ -125,25 +101,23 @@ class RecoveryEvent(_Model):
         "low_confidence", "unreadable_region",
     ]
     diagnosis: str
-    method: AttemptMethod | Literal["format_correction", "arithmetic"]
+    method: AttemptMethod
     recovered_value: str | None
     confidence_before: float | None
     confidence_after: float | None
     validation_result: ValidationState
-    outcome: Literal["recovered", "unsuccessful", "awaiting_verification", "human_review_required"]
+    outcome: Literal["recovered", "unsuccessful", "skipped"]
 
 
 class Summary(_Model):
     fields: int
     verified: int
-    recovered: int
-    pending_verification: int
-    needs_review: int
-    human_reviewed: int
-    rejected: int
-    not_processed: int
+    healed: int
+    derived: int
+    from_history: int
+    not_recoverable: int
     validations_failed: int
-    recovery_attempts: int
+    attempts: int
 
 
 class Event(_Model):
@@ -155,34 +129,47 @@ class Event(_Model):
     message: Annotated[str, Field(max_length=500)]
 
 
+class Evidence(_Model):
+    """What a filled value rests on: a region of the document, a formula over inputs, or earlier documents."""
+
+    kind: Literal["document", "formula", "history"]
+    page: int | None = None
+    bbox: Annotated[list[int], Field(min_length=4, max_length=4)] | None = None
+    formula: str | None = None
+    inputs: dict[str, str] | None = None
+    source_documents: list[str] | None = None
+    note: str | None = None
+
+
 class FieldRecord(_Model):
     field: str
-    original_value: str | None
-    final_value: str | None
+    original_value: str | None  # what the first read produced; never overwritten
+    final_value: str | None  # set only when the value passed the verification gate
     status: FieldStatus
+    method: str | None = None  # how the final value was obtained
+    evidence: Evidence | None = None
+    checks_passed: list[str] = Field(default_factory=list)
+    reason: str | None = None  # why a not_recoverable field has no value
     source: Source | None = None
     recovery_history: list[Attempt] = Field(default_factory=list)
-    verification: str | None = None
-    reviewed_by: str | None = None
-    review: Review | None = None
     confidence: Confidence | None = None  # None = no real signal exists (e.g. nothing was read)
-    suggestion: Suggestion | None = None
-    state: FieldState | None = None  # derived by derived.ensure_derived
 
     @model_validator(mode="after")
     def _enforce_status_rules(self) -> "FieldRecord":
-        if self.status == FieldStatus.NEEDS_REVIEW:
+        if self.status == FieldStatus.NOT_RECOVERABLE:
             if self.final_value is not None:
-                raise ValueError("needs_review requires final_value to be None")
-        else:
-            if not self.verification:
-                raise ValueError(f"{self.status.value} requires a verification note")
-            if self.final_value is None:
-                raise ValueError(f"{self.status.value} requires a final_value")
-        if self.review is not None and self.status != FieldStatus.NEEDS_REVIEW:
-            raise ValueError("only a needs_review field can carry a human review")
-        if self.status == FieldStatus.RECOVERED_VERIFIED and not self.recovery_history:
-            raise ValueError("recovered_verified requires a recovery_history")
+                raise ValueError("not_recoverable requires final_value to be None")
+            if not self.reason:
+                raise ValueError("not_recoverable requires a reason")
+            return self
+        if self.final_value is None:
+            raise ValueError(f"{self.status.value} requires a final_value")
+        if not self.method:
+            raise ValueError(f"{self.status.value} requires a method")
+        if self.status in (FieldStatus.DERIVED, FieldStatus.FROM_HISTORY) and self.evidence is None:
+            raise ValueError(f"{self.status.value} requires evidence")
+        if self.status == FieldStatus.HEALED and not self.recovery_history:
+            raise ValueError("healed requires a recovery_history")
         return self
 
 
@@ -196,7 +183,8 @@ class DocumentResult(_Model):
     validations: list[Validation] = Field(default_factory=list)  # derived
     recovery_events: list[RecoveryEvent] = Field(default_factory=list)
     recovery_runs: int = 0
-    outcome: Literal["verified", "recovered", "needs_review", "not_processed"] | None = None  # derived
+    processing: ProcessingState = "done"
+    outcome: Literal["processing", "complete", "partial", "failed"] | None = None  # derived
     summary: Summary | None = None  # derived
     validated_on: str | None = None  # ISO date the rules were last evaluated on; None for rows stored before it existed
 

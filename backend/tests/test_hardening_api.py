@@ -268,7 +268,7 @@ def test_a_non_ascii_vision_gstin_is_not_a_500(tmp_path):
     response = client.post("/api/samples/bad_gstin")
     assert response.status_code == 201
     gstin = next(f for f in response.json()["fields"] if f["field"] == "gstin")
-    assert gstin["status"] == "needs_review" and gstin["final_value"] is None
+    assert gstin["status"] == "not_recoverable" and gstin["final_value"] is None
 
 
 

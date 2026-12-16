@@ -26,7 +26,11 @@
             "vision_model",
             "preprocess_contrast",
             "preprocess_deskew",
-            "preprocess_binarize"
+            "preprocess_binarize",
+            "text_layer",
+            "constrained",
+            "derive",
+            "history"
           ],
           "title": "Method",
           "type": "string"
@@ -144,13 +148,134 @@
       "title": "Event",
       "type": "object"
     },
+    "Evidence": {
+      "additionalProperties": false,
+      "description": "What a filled value rests on: a region of the document, a formula over inputs, or earlier documents.",
+      "properties": {
+        "bbox": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 4,
+              "minItems": 4,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bbox"
+        },
+        "formula": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Formula"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Inputs"
+        },
+        "kind": {
+          "enum": [
+            "document",
+            "formula",
+            "history"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Note"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page"
+        },
+        "source_documents": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Documents"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "Evidence",
+      "type": "object"
+    },
     "FieldRecord": {
       "additionalProperties": false,
       "properties": {
+        "checks_passed": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Checks Passed",
+          "type": "array"
+        },
         "confidence": {
           "anyOf": [
             {
               "$ref": "#/$defs/Confidence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "evidence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Evidence"
             },
             {
               "type": "null"
@@ -173,6 +298,18 @@
           ],
           "title": "Final Value"
         },
+        "method": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Method"
+        },
         "original_value": {
           "anyOf": [
             {
@@ -184,25 +321,7 @@
           ],
           "title": "Original Value"
         },
-        "recovery_history": {
-          "items": {
-            "$ref": "#/$defs/Attempt"
-          },
-          "title": "Recovery History",
-          "type": "array"
-        },
-        "review": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Review"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "reviewed_by": {
+        "reason": {
           "anyOf": [
             {
               "type": "string"
@@ -212,7 +331,14 @@
             }
           ],
           "default": null,
-          "title": "Reviewed By"
+          "title": "Reason"
+        },
+        "recovery_history": {
+          "items": {
+            "$ref": "#/$defs/Attempt"
+          },
+          "title": "Recovery History",
+          "type": "array"
         },
         "source": {
           "anyOf": [
@@ -225,52 +351,8 @@
           ],
           "default": null
         },
-        "state": {
-          "anyOf": [
-            {
-              "enum": [
-                "verified",
-                "recovered",
-                "pending_verification",
-                "needs_review",
-                "human_reviewed",
-                "rejected",
-                "not_processed"
-              ],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "State"
-        },
         "status": {
           "$ref": "#/$defs/FieldStatus"
-        },
-        "suggestion": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Suggestion"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "verification": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Verification"
         }
       },
       "required": [
@@ -285,8 +367,10 @@
     "FieldStatus": {
       "enum": [
         "verified",
-        "recovered_verified",
-        "needs_review"
+        "healed",
+        "derived",
+        "from_history",
+        "not_recoverable"
       ],
       "title": "FieldStatus",
       "type": "string"
@@ -354,28 +438,21 @@
           "type": "string"
         },
         "method": {
-          "anyOf": [
-            {
-              "enum": [
-                "ocr",
-                "enhance_reocr",
-                "alt_ocr",
-                "vision_model",
-                "preprocess_contrast",
-                "preprocess_deskew",
-                "preprocess_binarize"
-              ],
-              "type": "string"
-            },
-            {
-              "enum": [
-                "format_correction",
-                "arithmetic"
-              ],
-              "type": "string"
-            }
+          "enum": [
+            "ocr",
+            "enhance_reocr",
+            "alt_ocr",
+            "vision_model",
+            "preprocess_contrast",
+            "preprocess_deskew",
+            "preprocess_binarize",
+            "text_layer",
+            "constrained",
+            "derive",
+            "history"
           ],
-          "title": "Method"
+          "title": "Method",
+          "type": "string"
         },
         "original_value": {
           "anyOf": [
@@ -392,8 +469,7 @@
           "enum": [
             "recovered",
             "unsuccessful",
-            "awaiting_verification",
-            "human_review_required"
+            "skipped"
           ],
           "title": "Outcome",
           "type": "string"
@@ -441,74 +517,6 @@
         "outcome"
       ],
       "title": "RecoveryEvent",
-      "type": "object"
-    },
-    "Review": {
-      "additionalProperties": false,
-      "description": "A person's decision on a field the machine could not verify.\n\nIt never changes the field's status or final_value: the field stays needs_review.",
-      "properties": {
-        "at": {
-          "title": "At",
-          "type": "string"
-        },
-        "decision": {
-          "enum": [
-            "confirmed",
-            "corrected",
-            "accepted_suggestion",
-            "rejected"
-          ],
-          "title": "Decision",
-          "type": "string"
-        },
-        "note": {
-          "anyOf": [
-            {
-              "maxLength": 500,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Note"
-        },
-        "previous_value": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Previous Value"
-        },
-        "validation": {
-          "default": "not_checked",
-          "enum": [
-            "passed",
-            "failed",
-            "not_checked"
-          ],
-          "title": "Validation",
-          "type": "string"
-        },
-        "value": {
-          "maxLength": 200,
-          "minLength": 1,
-          "title": "Value",
-          "type": "string"
-        }
-      },
-      "required": [
-        "decision",
-        "value",
-        "at"
-      ],
-      "title": "Review",
       "type": "object"
     },
     "RuleResult": {
@@ -599,87 +607,31 @@
       "title": "Source",
       "type": "object"
     },
-    "Suggestion": {
-      "additionalProperties": false,
-      "description": "A candidate value. It is never a final value: only a person can accept it, and only a rule can verify it.",
-      "properties": {
-        "at": {
-          "title": "At",
-          "type": "string"
-        },
-        "basis": {
-          "maxLength": 300,
-          "title": "Basis",
-          "type": "string"
-        },
-        "method": {
-          "enum": [
-            "format_correction",
-            "arithmetic",
-            "reread"
-          ],
-          "title": "Method",
-          "type": "string"
-        },
-        "validation": {
-          "enum": [
-            "passed",
-            "failed",
-            "not_checked"
-          ],
-          "title": "Validation",
-          "type": "string"
-        },
-        "value": {
-          "maxLength": 200,
-          "minLength": 1,
-          "title": "Value",
-          "type": "string"
-        }
-      },
-      "required": [
-        "value",
-        "method",
-        "validation",
-        "basis",
-        "at"
-      ],
-      "title": "Suggestion",
-      "type": "object"
-    },
     "Summary": {
       "additionalProperties": false,
       "properties": {
+        "attempts": {
+          "title": "Attempts",
+          "type": "integer"
+        },
+        "derived": {
+          "title": "Derived",
+          "type": "integer"
+        },
         "fields": {
           "title": "Fields",
           "type": "integer"
         },
-        "human_reviewed": {
-          "title": "Human Reviewed",
+        "from_history": {
+          "title": "From History",
           "type": "integer"
         },
-        "needs_review": {
-          "title": "Needs Review",
+        "healed": {
+          "title": "Healed",
           "type": "integer"
         },
-        "not_processed": {
-          "title": "Not Processed",
-          "type": "integer"
-        },
-        "pending_verification": {
-          "title": "Pending Verification",
-          "type": "integer"
-        },
-        "recovered": {
-          "title": "Recovered",
-          "type": "integer"
-        },
-        "recovery_attempts": {
-          "title": "Recovery Attempts",
-          "type": "integer"
-        },
-        "rejected": {
-          "title": "Rejected",
+        "not_recoverable": {
+          "title": "Not Recoverable",
           "type": "integer"
         },
         "validations_failed": {
@@ -694,14 +646,12 @@
       "required": [
         "fields",
         "verified",
-        "recovered",
-        "pending_verification",
-        "needs_review",
-        "human_reviewed",
-        "rejected",
-        "not_processed",
+        "healed",
+        "derived",
+        "from_history",
+        "not_recoverable",
         "validations_failed",
-        "recovery_attempts"
+        "attempts"
       ],
       "title": "Summary",
       "type": "object"
@@ -827,10 +777,10 @@
       "anyOf": [
         {
           "enum": [
-            "verified",
-            "recovered",
-            "needs_review",
-            "not_processed"
+            "processing",
+            "complete",
+            "partial",
+            "failed"
           ],
           "type": "string"
         },
@@ -840,6 +790,17 @@
       ],
       "default": null,
       "title": "Outcome"
+    },
+    "processing": {
+      "default": "done",
+      "enum": [
+        "queued",
+        "running",
+        "done",
+        "failed"
+      ],
+      "title": "Processing",
+      "type": "string"
     },
     "recovery_events": {
       "items": {

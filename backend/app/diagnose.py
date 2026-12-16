@@ -23,6 +23,8 @@ UNREADABLE_CONF = 0.30  # an OCR word confidence below this means the region its
 _LABELS = {
     "invoice_number": "invoice number", "date": "date", "customer_name": "customer name",
     "subtotal": "subtotal", "tax": "tax", "total": "total", "gstin": "GSTIN",
+    "vendor_name": "vendor name", "vendor_address": "vendor address", "vendor_phone": "vendor phone",
+    "vendor_email": "vendor email", "discount": "discount", "shipping": "shipping", "tax_rate": "tax rate",
 }
 
 # Ordered ladders. Each is tried front to back; vision_model is always last (it is the slowest and the only
@@ -100,7 +102,7 @@ def diagnose(
             "missing_value",
             f"The {label} was not found on the page",
             f"No {label} label or value could be located, so there is no region to re-read. VERIX does not invent a "
-            "value: enter it in review if it is on the document.",
+            "value, and it is reported as not recoverable unless another strategy finds it.",
         )
     if ocr_conf is not None and ocr_conf < UNREADABLE_CONF:
         return Diagnosis(

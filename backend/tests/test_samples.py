@@ -59,7 +59,7 @@ def test_the_list_endpoint(client):
 def test_clean_sample_has_nothing_to_review(client):
     doc = create(client, "clean")
     assert doc["filename"] == "sample-clean.png"
-    assert all(f["status"] != "needs_review" for f in doc["fields"])
+    assert [f["field"] for f in doc["fields"] if f["status"] == "not_recoverable"] == ["vendor_name"]  # no vendor header read yet (Task 3)
     assert doc["events"][0]["kind"] == "upload"
     assert client.get(f"/api/documents/{doc['id']}").json() == doc
 
@@ -67,15 +67,15 @@ def test_clean_sample_has_nothing_to_review(client):
 def test_blurred_total_is_unreadable_and_nothing_is_invented(client):
     doc = create(client, "blurred_total")
     total = status_of(doc, "total")
-    assert total["status"] == "needs_review" and total["final_value"] is None
-    assert status_of(doc, "subtotal")["status"] == "needs_review"
-    assert status_of(doc, "tax")["status"] == "needs_review"
+    assert total["status"] == "not_recoverable" and total["final_value"] is None
+    assert status_of(doc, "subtotal")["status"] == "not_recoverable"
+    assert status_of(doc, "tax")["status"] == "not_recoverable"
 
 
 def test_wrong_total_is_never_accepted(client):
     doc = create(client, "wrong_total")
     total = status_of(doc, "total")
-    assert total["status"] == "needs_review" and total["final_value"] is None
+    assert total["status"] == "not_recoverable" and total["final_value"] is None
     assert total["original_value"] is not None  # it was read, and it disagrees
     totals_rule = next(r for r in doc["rule_results"] if r["name"] == "totals")
     assert totals_rule["passed"] is False
@@ -84,14 +84,14 @@ def test_wrong_total_is_never_accepted(client):
 def test_missing_total_has_no_reading_and_no_value(client):
     doc = create(client, "missing_total")
     total = status_of(doc, "total")
-    assert total["status"] == "needs_review"
+    assert total["status"] == "not_recoverable"
     assert total["original_value"] is None and total["final_value"] is None
 
 
 def test_bad_gstin_fails_its_check_and_is_not_verified(client):
     doc = create(client, "bad_gstin")
     gstin = status_of(doc, "gstin")
-    assert gstin["status"] == "needs_review" and gstin["final_value"] is None
+    assert gstin["status"] == "not_recoverable" and gstin["final_value"] is None
     rule = next(r for r in doc["rule_results"] if r["name"] == "gstin")
     assert rule["passed"] is False
 

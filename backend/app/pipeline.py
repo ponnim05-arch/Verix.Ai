@@ -1,9 +1,11 @@
 """Pipeline: load -> OCR -> extract -> validate -> recover -> verified result.
 
 A field is VERIFIED only when a confirming rule passes on it. Only fields that have no rule at
-all (invoice number, customer name) fall back to high OCR confidence and no conflict; a field
-with a rule whose inputs are missing goes to human review. A recovered value must come from a re-read of the
-source region AND pass the rules. A value is never derived from arithmetic alone.
+all (invoice number, vendor and customer text) fall back to high OCR confidence and no conflict; a field
+with a rule whose inputs are missing stays NOT_RECOVERABLE (reason "Awaiting healing": the healing loop
+picks it up). A healed value must come from a re-read of the source region AND pass the rules. A value is
+never derived from arithmetic alone. A field whose label is not on the page has no record when it is optional
+and is NOT_RECOVERABLE ("Not found on the document") when it is not.
 """
 
 import os
@@ -15,7 +17,7 @@ from pathlib import Path
 import numpy as np
 import pytesseract
 
-from app.config import FIELDS
+from app.config import FIELDS, OPTIONAL_FIELDS
 from app.confidence import ACCEPT_THRESHOLD, decide, level_for, score_field, score_signals
 from app.derived import ensure_derived
 from app.diagnose import diagnose, strategy_for
@@ -31,9 +33,10 @@ from app.schema import (
     Attempt, Confidence, DocumentResult, FieldRecord, FieldStatus, RecoveryEvent, RuleResult, Signal, Source,
     ValidationState,
 )
-from app.suggest import make_suggestion
 
 # FIELDS lives in app.config; RULE_INPUTS, present and run_rule live in app.rules.
+AWAITING_HEALING = "Awaiting healing"
+NOT_FOUND = "Not found on the document"
 
 # gst_rate is a plausibility check: it can fail a field and hint at which reading is the suspect,
 # but its tolerance lets a wrong low digit pass, so it never verifies a field or accepts a re-read.
@@ -214,10 +217,10 @@ def process_document(
     trails: dict[str, tuple] = {}  # field -> (diagnosis, outcome, OCR confidence of the original reading)
 
     for field in FIELDS:
-        if field not in candidates:
+        if field not in candidates and field not in OPTIONAL_FIELDS:
             records[field] = FieldRecord(
                 field=field, original_value=None, final_value=None,
-                status=FieldStatus.NEEDS_REVIEW,
+                status=FieldStatus.NOT_RECOVERABLE, reason=NOT_FOUND,
             )
 
     def source(field: str) -> Source:
@@ -227,8 +230,8 @@ def process_document(
         cand = candidates[field]
         records[field] = FieldRecord(
             field=field, original_value=cand.text, final_value=cand.text,
-            status=FieldStatus.VERIFIED, source=source(field),
-            verification="; ".join(r.detail for r in rules),
+            status=FieldStatus.VERIFIED, method="ocr", source=source(field),
+            checks_passed=[f"{r.name}: {r.detail}" for r in rules],
         )
 
     pending = [f for f in FIELDS if f in candidates]
@@ -255,16 +258,15 @@ def process_document(
                 if weak_ok and field not in conflicted and cand.text and cand.conf >= ACCEPT_THRESHOLD:
                     records[field] = FieldRecord(
                         field=field, original_value=cand.text, final_value=cand.text,
-                        status=FieldStatus.VERIFIED, source=source(field),
-                        verification=(
-                            f"read from source region, confidence {cand.conf:.2f} "
-                            "(no cross-check rule applicable)"
-                        ),
+                        status=FieldStatus.VERIFIED, method="ocr", source=source(field),
+                        checks_passed=[
+                            f"ocr_confidence: {cand.conf:.2f} >= {ACCEPT_THRESHOLD:.2f}, no conflict (no cross-check rule applicable)"
+                        ],
                     )
                 else:
                     records[field] = FieldRecord(
                         field=field, original_value=cand.text or None, final_value=None,
-                        status=FieldStatus.NEEDS_REVIEW, source=source(field),
+                        status=FieldStatus.NOT_RECOVERABLE, reason=AWAITING_HEALING, source=source(field),
                     )
             break
 
@@ -288,42 +290,32 @@ def process_document(
             texts[suspect] = outcome.value
             records[suspect] = FieldRecord(
                 field=suspect, original_value=cand.text or None, final_value=outcome.value,
-                status=FieldStatus.RECOVERED_VERIFIED, source=source(suspect),
-                recovery_history=_history(cand, outcome.attempts), verification=outcome.verification,
+                status=FieldStatus.HEALED, method=outcome.attempts[-1].method, source=source(suspect),
+                recovery_history=_history(cand, outcome.attempts), checks_passed=[outcome.verification],
             )
         else:
             texts[suspect] = None  # an unverified reading must not vouch for other fields
             records[suspect] = FieldRecord(
                 field=suspect, original_value=cand.text or None, final_value=None,
-                status=FieldStatus.NEEDS_REVIEW, source=source(suspect),
+                status=FieldStatus.NOT_RECOVERABLE, reason=AWAITING_HEALING, source=source(suspect),
                 recovery_history=_history(cand, outcome.attempts),
             )
         pending.remove(suspect)
 
-    ordered = [records[f] for f in FIELDS]
+    ordered = [records[f] for f in FIELDS if f in records]
     read_texts: Texts = {
         r.field: r.final_value if r.final_value is not None else r.original_value for r in ordered
     }
-    # Suggestions (never values): a field a person must still review may carry one candidate.
     stamp = iso_utc(clock_now())
-    by_name = {r.field: r for r in ordered}
-    suggestions = {r.field: make_suggestion(r, by_name, today, stamp) for r in ordered}
-    ordered = [r.model_copy(update={"suggestion": suggestions[r.field]}) for r in ordered]
     recovery_events: list[RecoveryEvent] = []
     for r in ordered:
         trail = trails.get(r.field)
-        if trail is None and r.suggestion is None:
-            continue
         if trail is None:
-            conf = candidates[r.field].conf if r.field in candidates and candidates[r.field].text else None
-            diag = diagnose(r.field, r.original_value, conf, read_texts, today, has_region=r.field in candidates)
-            attempts, validations, recovered = [], [], False
-        else:
-            diag, outcome, conf = trail
-            attempts, validations, recovered = outcome.attempts, outcome.validations, outcome.value is not None
+            continue
+        diag, outcome, conf = trail
         recovery_events += field_events(
             run=0, field=r.field, original_value=r.original_value, original_conf=conf, diagnosis=diag,
-            attempts=attempts, validations=validations, recovered=recovered, suggestion=r.suggestion, at=stamp,
+            attempts=outcome.attempts, validations=outcome.validations, recovered=outcome.value is not None, at=stamp,
         )
     ordered = [
         r.model_copy(update={

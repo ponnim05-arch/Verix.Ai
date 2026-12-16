@@ -2,9 +2,9 @@
 
 from datetime import datetime, timezone
 
-from app.report import STATE_LABELS, build_report
-from app.schema import DocumentResult, Review
-from docfactory import AT, recovery_event, rich_fields
+from app.report import STATUS_LABELS, build_report
+from app.schema import DocumentResult
+from docfactory import recovery_event, rich_fields
 
 NOW = datetime(2026, 12, 15, 10, 0, 0, tzinfo=timezone.utc)
 
@@ -21,29 +21,32 @@ def test_report_has_metadata_summary_and_one_document():
     doc = report["documents"][0]
     assert doc["id"] == "a" * 32 and doc["filename"] == "invoice.png"
     summary = report["summary"]
-    assert summary["fields"] == 6 and summary["verified"] == 2 and summary["recovered"] == 1
-    assert summary["pending_verification"] == 1 and summary["needs_review"] == 2
-    assert summary["human_reviewed"] == 0 and summary["rejected"] == 0 and summary["not_processed"] == 0
-    assert summary["outcome"] == "needs_review" and summary["outcome_label"] == "Needs Human Review"
-    assert doc["summary"]["fields"] == 6 and doc["outcome"] == "needs_review"
+    assert summary["fields"] == 7 and summary["verified"] == 2 and summary["healed"] == 1
+    assert summary["derived"] == 1 and summary["from_history"] == 1 and summary["not_recoverable"] == 2
+    assert summary["outcome"] == "partial" and summary["outcome_label"] == "Partial"
+    assert doc["summary"]["fields"] == 7 and doc["outcome"] == "partial"
 
 
-def test_rows_use_the_spec_labels_and_only_stored_values():
+def test_rows_use_the_status_labels_and_only_stored_values():
     doc = build_report(make(), now=NOW)["documents"][0]
     rows = {r["field"]: r for r in doc["fields"]}
-    assert rows["subtotal"]["verification_status"] == "Verified" == STATE_LABELS["verified"]
-    assert rows["invoice_number"]["verification_status"] == "Recovered — verified by rule"
-    assert rows["total"]["verification_status"] == "Recovered — Pending Verification"
-    assert rows["date"]["verification_status"] == "Needs Human Review"
-    assert rows["total"]["extracted_value"] == "25,0O0.00" and rows["total"]["final_value"] is None
+    assert rows["subtotal"]["verification_status"] == "Verified" == STATUS_LABELS["verified"]
+    assert rows["invoice_number"]["verification_status"] == "Auto-healed"
+    assert rows["total"]["verification_status"] == "Derived (calculated)"
+    assert rows["vendor_name"]["verification_status"] == "Filled from history"
+    assert rows["date"]["verification_status"] == "Not recoverable"
+    assert rows["customer_name"]["extracted_value"] == "Acme Lt" and rows["customer_name"]["final_value"] is None
     assert rows["invoice_number"]["final_value"] == "INV-001" and rows["invoice_number"]["extracted_value"] == "INV-0O1"
+    assert rows["total"]["extracted_value"] is None and rows["total"]["final_value"] == "25,000.00"
     assert rows["date"]["extracted_value"] is None  # nothing invented
     assert rows["subtotal"]["source_page"] == 1
-    assert rows["total"]["status"] == "needs_review" and rows["total"]["state"] == "pending_verification"
+    assert rows["total"]["status"] == "derived" and rows["total"]["method"] == "derive"
+    assert rows["date"]["verification_note"] == "Awaiting healing"
     assert rows["subtotal"]["recovery_status"] == "not_needed"
-    assert rows["invoice_number"]["recovery_status"] == "recovered"
-    assert rows["total"]["recovery_status"] == "pending_verification"
+    assert rows["invoice_number"]["recovery_status"] == "healed"
+    assert rows["total"]["recovery_status"] == rows["vendor_name"]["recovery_status"] == "filled"
     assert rows["date"]["recovery_status"] == "not_attempted"
+    assert not any(key.startswith("human") or key in ("state", "rejected_reading") for key in rows["date"])
 
 
 def test_confidence_is_reported_as_estimated_and_none_when_absent():
@@ -66,46 +69,24 @@ def test_validation_result_per_field_and_validations_with_explanations():
     assert len(failed) == doc["summary"]["validations_failed"]
 
 
-def test_human_corrections_list_and_state_labels():
-    fields = rich_fields()
-    fields[5].review = Review(
-        decision="corrected", value="Acme Ltd", note="seen on paper", at=AT,
-        previous_value="Acme Lt", validation="not_checked",
-    )
-    fields[2].review = Review(decision="rejected", value="25,000.00", at=AT, previous_value="25,0O0.00")
-    doc = build_report(make(fields), now=NOW)["documents"][0]
-    rows = {r["field"]: r for r in doc["fields"]}
-    assert rows["customer_name"]["verification_status"] == "Reviewed by you (not machine-verified)"
-    assert rows["customer_name"]["final_value"] is None  # a review never fills the final value
-    assert rows["total"]["verification_status"] == "Rejected"
-    assert rows["customer_name"]["human_decision"] == "corrected" and rows["customer_name"]["human_value"] == "Acme Ltd"
-    assert rows["customer_name"]["human_note"] == "seen on paper"
-    corrections = {c["field"]: c for c in doc["human_corrections"]}
-    assert set(corrections) == {"customer_name", "total"}
-    c = corrections["customer_name"]
-    assert (c["original_value"], c["updated_value"], c["decision"], c["validation"], c["at"], c["note"]) == (
-        "Acme Lt", "Acme Ltd", "corrected", "not_checked", AT, "seen on paper")
-    assert doc["summary"]["human_reviewed"] == 1 and doc["summary"]["rejected"] == 1
-
-
-def test_recovery_history_and_original_vs_recovered_values():
-    events = [
-        recovery_event("total", 1), recovery_event("total", 2, recovered_value="25,000.00", outcome="awaiting_verification"),
-    ]
-    doc = build_report(make(recovery_events=events, recovery_runs=1), now=NOW)["documents"][0]
+def test_recovery_history_and_original_vs_filled_values():
+    events = [recovery_event("total", 1), recovery_event("total", 2, recovered_value="25,000.00", outcome="recovered")]
+    doc = build_report(make(recovery_events=events), now=NOW)["documents"][0]
     assert [e["id"] for e in doc["recovery_events"]] == ["r1-total-1", "r1-total-2"]
-    assert doc["summary"]["recovery_attempts"] == 2
+    assert doc["summary"]["attempts"] == 2
     by_field = {r["field"]: r for r in doc["recoveries"]}
+    assert set(by_field) == {"invoice_number", "total", "vendor_name"}  # verified and not_recoverable are not listed
     assert by_field["invoice_number"]["original_value"] == "INV-0O1"
-    assert by_field["invoice_number"]["recovered_value"] == "INV-001" and by_field["invoice_number"]["kind"] == "verified"
-    assert by_field["total"]["recovered_value"] == "25,000.00" and by_field["total"]["kind"] == "suggestion"
+    assert by_field["invoice_number"]["recovered_value"] == "INV-001" and by_field["invoice_number"]["kind"] == "healed"
+    assert by_field["total"]["kind"] == "derived" and "subtotal + tax" in by_field["total"]["basis"]
+    assert by_field["vendor_name"]["kind"] == "from_history" and "b" * 32 in by_field["vendor_name"]["basis"]
 
 
 def test_library_report_aggregates_and_empty_library_is_valid():
     one, two = make(doc_id="a" * 32), make(doc_id="b" * 32)
     report = build_report([one, two], now=NOW)
     assert report["scope"] == "library" and report["document_count"] == 2
-    assert report["summary"]["fields"] == 12 and report["summary"]["verified"] == 4
+    assert report["summary"]["fields"] == 14 and report["summary"]["verified"] == 4
     empty = build_report([], now=NOW)
     assert empty["scope"] == "library" and empty["documents"] == [] and empty["summary"]["fields"] == 0
     assert empty["summary"]["outcome"] is None and empty["summary"]["outcome_label"] == "No documents"
@@ -114,12 +95,12 @@ def test_library_report_aggregates_and_empty_library_is_valid():
 def test_report_is_derived_even_from_an_unprepared_result():
     # make() never ran ensure_derived; the report completes it
     assert make().summary is None
-    assert build_report(make(), now=NOW)["documents"][0]["summary"]["fields"] == 6
+    assert build_report(make(), now=NOW)["documents"][0]["summary"]["fields"] == 7
 
 
 def test_verified_field_is_not_failed_because_of_another_fields_check():
     """invoice_number and date are listed in the failed Required-fields check that failed only for total."""
-    from docfactory import verified, needs_review
+    from docfactory import verified, not_recoverable as needs_review
 
     fields = [verified("invoice_number", "INV-001"), verified("date", "01/01/2025"),
               verified("subtotal", "1,000.00"), verified("tax", "180.00"), needs_review("total"),
@@ -144,7 +125,7 @@ def test_field_covered_by_no_check_is_not_checked():
 
 
 def test_field_in_a_failed_check_it_did_not_cause_and_no_passing_check_is_not_checked():
-    from docfactory import verified, needs_review
+    from docfactory import verified, not_recoverable as needs_review
 
     fields = [verified("subtotal", "1,000.00"), needs_review("tax"), needs_review("total", "1,180.00")]
     doc = build_report(make(fields), now=NOW)["documents"][0]
@@ -153,25 +134,20 @@ def test_field_in_a_failed_check_it_did_not_cause_and_no_passing_check_is_not_ch
     assert rows["tax"]["validation_result"] == "failed"
 
 
-# ----------------------------------------------------------------------------- review fixes (I3, M2)
-def test_a_rejected_review_is_never_presented_as_the_persons_updated_value():
-    fields = rich_fields()
-    fields[2].review = Review(decision="rejected", value="25,000.00", at=AT, previous_value="25,0O0.00")
-    fields[5].review = Review(decision="corrected", value="Acme Ltd", at=AT, previous_value="Acme Lt", validation="not_checked")
+# ----------------------------------------------------------------------------- calculated and hint-only checks
+def test_a_calculated_total_is_never_reported_as_passed_by_its_own_equation():
+    from docfactory import derived, verified
+
+    fields = [verified("subtotal", "1,000.00"), verified("tax", "180.00"), derived("total", "1,180.00")]
     doc = build_report(make(fields), now=NOW)["documents"][0]
-    rows = {r["field"]: r for r in doc["fields"]}
-    assert rows["total"]["human_decision"] == "rejected" and rows["total"]["human_value"] is None
-    assert rows["total"]["rejected_reading"] == "25,000.00"
-    assert rows["customer_name"]["human_value"] == "Acme Ltd" and rows["customer_name"]["rejected_reading"] is None
-    corrections = {c["field"]: c for c in doc["human_corrections"]}
-    assert corrections["total"]["updated_value"] is None and corrections["total"]["rejected_reading"] == "25,000.00"
-    assert corrections["total"]["original_value"] == "25,0O0.00" and corrections["total"]["decision"] == "rejected"
-    assert corrections["customer_name"]["updated_value"] == "Acme Ltd" and corrections["customer_name"]["rejected_reading"] is None
+    rows = {r["field"]: r["validation_result"] for r in doc["fields"]}
+    assert next(v for v in doc["validations"] if v["rule"] == "totals")["status"] == "not_applicable"
+    assert rows["total"] == "not_checked" and rows["subtotal"] == "not_checked"
 
 
 def test_a_hint_alone_never_makes_a_field_passed():
     """tax is covered by totals (failed: total unread) and by the gst_rate hint (passed): that is not_checked."""
-    from docfactory import verified, needs_review
+    from docfactory import verified, not_recoverable as needs_review
 
     fields = [verified("subtotal", "1,000.00"), verified("tax", "180.00"), needs_review("total", None)]
     doc = build_report(make(fields), now=NOW)["documents"][0]

@@ -33,11 +33,11 @@ def upload(client, name, data):
     return client.post("/api/documents", files={"file": (name, data)})
 
 
-def test_upload_clean_png_returns_201_with_seven_fields(client, clean_bytes):
+def test_upload_clean_png_returns_201_with_eight_fields(client, clean_bytes):
     response = upload(client, "invoice.png", clean_bytes)
     assert response.status_code == 201
     body = response.json()
-    assert len(body["fields"]) == 7
+    assert len(body["fields"]) == 8  # the 7 labelled fields + vendor_name (no vendor header is read yet)
     assert body["filename"] == "invoice.png"
     assert body["id"]
 
@@ -70,8 +70,9 @@ def test_list_counts_statuses(client, clean_bytes, blurred_bytes):
     upload(client, "blurred.png", blurred_bytes)
     summaries = {s["filename"]: s for s in client.get("/api/documents").json()}
     clean, blurred = summaries["clean.png"], summaries["blurred.png"]
-    assert clean["needs_review"] == 0 and clean["verified"] + clean["recovered"] == 7
-    assert blurred["needs_review"] == 3  # total unreadable; subtotal and tax lose their only check
+    assert clean["not_recoverable"] == 1 and clean["verified"] + clean["healed"] == 7  # vendor_name is not found
+    assert clean["filled"] == 0 and clean["processing"] == "done"
+    assert blurred["not_recoverable"] == 4  # total unreadable; subtotal and tax lose their only check; vendor_name
 
 
 def test_image_endpoint_returns_png(client, clean_bytes):
@@ -101,7 +102,7 @@ def test_create_app_builds_its_vision_provider_from_the_environment(monkeypatch,
     monkeypatch.setattr("app.main.make_provider", lambda env, client=None: Reads25000())
     client = TestClient(create_app(data_dir=tmp_path / "d"))
     fields = {f["field"]: f for f in upload(client, "b.png", blurred_bytes).json()["fields"]}
-    assert fields["total"]["status"] == "recovered_verified"
+    assert fields["total"]["status"] == "healed"
 
 
 def test_missing_tesseract_returns_503_and_stores_nothing(client, clean_bytes, monkeypatch):
@@ -191,7 +192,7 @@ def test_user_openrouter_key_recovers_the_total_and_is_used_for_that_request_onl
     )
     assert response.status_code == 201
     total = next(f for f in response.json()["fields"] if f["field"] == "total")
-    assert total["status"] == "recovered_verified"
+    assert total["status"] == "healed"
     assert seen and seen[0].url.host == "openrouter.ai"
     assert seen[0].headers["authorization"] == f"Bearer {USER_KEY}"
     assert spy.calls == 0  # the server default was not used
@@ -216,7 +217,7 @@ def test_provider_none_turns_vision_off_even_when_the_server_has_a_default(spy_a
     assert response.status_code == 201
     assert spy.calls == 0 and seen == []
     total = next(f for f in response.json()["fields"] if f["field"] == "total")
-    assert total["status"] == "needs_review"
+    assert total["status"] == "not_recoverable"
 
 
 def test_without_headers_the_server_default_is_used(spy_app, blurred_bytes):
@@ -265,7 +266,7 @@ def test_a_rejected_user_key_is_reported_as_a_warning_not_hidden(tmp_path, blurr
     assert response.status_code == 201
     body = response.json()
     total = next(f for f in body["fields"] if f["field"] == "total")
-    assert total["status"] == "needs_review"
+    assert total["status"] == "not_recoverable"
     assert any("rejected" in w and "openrouter" in w.lower() for w in body["warnings"]), body["warnings"]
     assert USER_KEY not in response.text
 
@@ -325,11 +326,11 @@ def test_delete_document(client, clean_bytes):
 
 
 def test_delete_all_documents_and_stats(client, clean_bytes, blurred_bytes):
-    assert client.get("/api/stats").json() == {"documents": 0, "verified": 0, "recovered": 0, "needs_review": 0}
+    assert client.get("/api/stats").json() == {"documents": 0, "verified": 0, "healed": 0, "filled": 0, "not_recoverable": 0}
     upload(client, "clean.png", clean_bytes)
     upload(client, "blurred.png", blurred_bytes)
     stats = client.get("/api/stats").json()
-    assert stats["documents"] == 2 and stats["needs_review"] == 3 and stats["verified"] + stats["recovered"] > 7
+    assert stats["documents"] == 2 and stats["not_recoverable"] == 5 and stats["verified"] + stats["healed"] > 7
     assert client.delete("/api/documents").json() == {"deleted": 2}
     assert client.get("/api/documents").json() == []
     assert client.get("/api/stats").json()["documents"] == 0
@@ -361,47 +362,32 @@ def test_a_6300_square_upload_is_a_422_with_a_fixed_message(client, tmp_path):
     assert "too large" in response.json()["detail"]
 
 
-def test_upload_returns_confidence_state_validations_and_summary(client, clean_bytes):
+def test_upload_returns_confidence_validations_and_summary(client, clean_bytes):
     body = upload(client, "invoice.png", clean_bytes).json()
-    assert body["outcome"] in ("verified", "recovered")
-    assert body["summary"]["fields"] == 7 and body["summary"]["validations_failed"] == 0
+    assert body["outcome"] == "partial" and body["processing"] == "done"  # vendor_name is not found yet
+    assert body["summary"]["fields"] == 8 and body["summary"]["validations_failed"] == 0
+    assert body["summary"]["not_recoverable"] == 1 and body["summary"]["derived"] == 0
     assert [v["rule"] for v in body["validations"]] == [
         "totals", "gst_rate", "date", "gstin", "required", "invoice_number"]
     total = next(f for f in body["fields"] if f["field"] == "total")
-    assert total["state"] == "verified"
+    assert total["status"] == "verified" and total["method"] == "ocr" and "state" not in total
     assert total["confidence"]["estimated"] is True and total["confidence"]["signals"]
-    assert {e["field"] for e in body["recovery_events"]} <= {"gstin"} and body["recovery_runs"] == 0
+    assert {e["field"] for e in body["recovery_events"]} <= {"gstin"}
 
 
 def test_get_completes_an_old_stored_row_without_writing(client, sqlite_backend):
     from app.main import workspace_key
-    from test_store import OLD_ROW
+    from test_store import old_row
+    row = old_row()
     client.get("/api/health")  # mints the workspace cookie
     ws = workspace_key(client.cookies.get("verix_ws"))
-    sqlite_backend.insert_document(ws, {"id": OLD_ROW["id"], "filename": "old.png", "result": OLD_ROW,
-                                        "image": b"p", "verified": 1, "recovered": 0, "needs_review": 1})
-    before = sqlite_backend.get_document(ws, OLD_ROW["id"])
-    for path in (f"/api/documents/{OLD_ROW['id']}", f"/api/documents/{OLD_ROW['id']}/export?format=json"):
+    sqlite_backend.insert_document(ws, {"id": row["id"], "filename": "old.png", "result": row,
+                                        "image": b"p", "verified": 1, "healed": 1, "filled": 0, "not_recoverable": 1})
+    before = sqlite_backend.get_document(ws, row["id"])
+    for path in (f"/api/documents/{row['id']}", f"/api/documents/{row['id']}/export?format=json"):
         body = client.get(path).json()
-        assert body["summary"]["fields"] == 2 and body["fields"][0]["state"] == "verified"
-        assert body["outcome"] == "needs_review"
-    assert client.get("/api/export?format=json").json()[0]["summary"]["fields"] == 2
-    assert sqlite_backend.get_document(ws, OLD_ROW["id"]) == before
-
-
-def test_review_response_is_derived_and_keeps_the_field_unverified(client, sqlite_backend):
-    from app.main import workspace_key
-    from test_store import OLD_ROW
-    client.get("/api/health")
-    ws = workspace_key(client.cookies.get("verix_ws"))
-    row = {**OLD_ROW, "id": "d" * 32}
-    row["fields"] = [row["fields"][0], {**row["fields"][1], "review": None, "original_value": "5"}]
-    sqlite_backend.insert_document(ws, {"id": row["id"], "filename": "o.png", "result": row,
-                                        "image": b"p", "verified": 1, "recovered": 0, "needs_review": 1})
-    response = client.put(f"/api/documents/{row['id']}/fields/tax/review",
-                          json={"decision": "confirmed", "value": "5"})
-    body = response.json()
-    tax = next(f for f in body["fields"] if f["field"] == "tax")
-    assert tax["status"] == "needs_review" and tax["final_value"] is None
-    assert tax["state"] == "human_reviewed"
-    assert body["summary"]["human_reviewed"] == 1
+        assert body["summary"]["fields"] == 3 and body["fields"][0]["status"] == "verified"
+        assert body["fields"][1]["status"] == "healed" and body["fields"][2]["status"] == "not_recoverable"
+        assert body["processing"] == "queued" and body["outcome"] == "processing"
+    assert client.get("/api/export?format=json").json()[0]["summary"]["fields"] == 3
+    assert sqlite_backend.get_document(ws, row["id"]) == before

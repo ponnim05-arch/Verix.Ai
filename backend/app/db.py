@@ -11,7 +11,7 @@ from typing import Protocol
 from pydantic import BaseModel
 
 from app.derived import ensure_derived
-from app.schema import DocumentResult, FieldStatus
+from app.schema import DocumentResult, FieldStatus, ProcessingState
 
 _ID = re.compile(r"^[0-9a-f]{32}$")
 
@@ -25,8 +25,10 @@ class DocumentSummary(BaseModel):
     filename: str
     created_at: str
     verified: int
-    recovered: int
-    needs_review: int
+    healed: int
+    filled: int
+    not_recoverable: int
+    processing: ProcessingState
 
 
 class Backend(Protocol):
@@ -39,11 +41,12 @@ class Backend(Protocol):
     def list_documents(self, workspace: str) -> list[dict]: ...
 
     def update_result(
-        self, workspace: str, doc_id: str, result: dict, verified: int, recovered: int, needs_review: int
+        self, workspace: str, doc_id: str, result: dict,
+        verified: int, healed: int, filled: int, not_recoverable: int, processing: str,
     ) -> bool: ...
 
     def mutate_result(
-        self, workspace: str, doc_id: str, change: Callable[[dict], tuple[dict, int, int, int]]
+        self, workspace: str, doc_id: str, change: Callable[[dict], tuple[dict, int, int, int, int, str]]
     ) -> bool: ...
 
     def delete_document(self, workspace: str, doc_id: str) -> bool: ...
@@ -52,20 +55,91 @@ class Backend(Protocol):
 
     def stats(self, workspace: str) -> dict: ...
 
+    def iter_queued(self) -> list[tuple[str, str]]: ...
+
+
+REQUEUED = "Re-queued for automatic healing"
+# Columns of the previous table layout and what they became (used by the SQLite migration).
+LEGACY_COLUMN_RENAMES = (("recovered", "healed"), ("needs_review", "not_recoverable"))
+LEGACY_REQUEUE_COLUMN = "needs_review"
+_ATTEMPT_OUTCOMES = {"recovered": "recovered", "unsuccessful": "unsuccessful", "skipped": "skipped"}
+
+
+_LEGACY_KEYS = ("review", "suggestion", "state", "reviewed_by", "verification")
+
+
+def _upgrade_field(old: dict) -> tuple[dict, bool]:
+    """A field stored by the human-review version, in the current shape. True when it was `needs_review`."""
+    field = {k: v for k, v in old.items() if k not in _LEGACY_KEYS}
+    status = old.get("status")
+    note = old.get("verification")
+    if status == "needs_review":
+        field.update(status="not_recoverable", final_value=None, reason=REQUEUED)
+        return field, True
+    if status == "recovered_verified":
+        history = old.get("recovery_history") or []
+        field.update(status="healed", method=history[-1]["method"] if history else "ocr")
+    elif status == "verified" and "verification" in old:
+        field.setdefault("method", "ocr")
+    if note and "checks_passed" not in field:
+        field["checks_passed"] = [note]
+    return field, False
+
+
+def _upgrade(data: dict) -> dict:
+    """Map a result stored by the human-review version onto the current contract (a no-op for current rows).
+
+    needs_review -> not_recoverable ("Re-queued for automatic healing") and the document is queued again;
+    recovered_verified -> healed; review, suggestion and state are dropped. The old summary and outcome are
+    derived values, so they are dropped and recomputed by ensure_derived.
+    """
+    if not isinstance(data, dict):
+        return data
+    fields = data.get("fields")
+    out = dict(data)
+    requeue = False
+    if isinstance(fields, list):
+        out["fields"] = []
+        for field in fields:
+            if isinstance(field, dict):
+                field, was_review = _upgrade_field(field)
+                requeue = requeue or was_review
+            out["fields"].append(field)
+    if requeue:
+        out["processing"] = "queued"
+    if isinstance(out.get("summary"), dict) and "recovered" in out["summary"]:
+        out["summary"] = None
+    if out.get("outcome") in ("verified", "recovered", "needs_review", "not_processed"):
+        out["outcome"] = None
+    events = out.get("recovery_events")
+    if isinstance(events, list):
+        out["recovery_events"] = [
+            {**e, "outcome": _ATTEMPT_OUTCOMES.get(e.get("outcome"), "unsuccessful")}
+            for e in events
+            if isinstance(e, dict) and e.get("method") not in ("format_correction", "arithmetic")
+        ]
+    return out
+
 
 def _load(data: dict) -> DocumentResult:
     """A stored result that no longer fits the contract is a storage fault (fixed 503), never a traceback."""
     try:
-        return DocumentResult.model_validate(data)
+        return DocumentResult.model_validate(_upgrade(data))
     except ValueError as exc:  # pydantic.ValidationError
         raise StorageUnavailable("Stored result could not be loaded") from exc
 
 
-def _counts(result: DocumentResult) -> tuple[int, int, int]:
-    def count(status: FieldStatus) -> int:
-        return sum(f.status == status for f in result.fields)
+def _counts(result: DocumentResult) -> tuple[int, int, int, int, str]:
+    """(verified, healed, filled, not_recoverable, processing); `filled` = derived + from_history."""
 
-    return count(FieldStatus.VERIFIED), count(FieldStatus.RECOVERED_VERIFIED), count(FieldStatus.NEEDS_REVIEW)
+    def count(*statuses: FieldStatus) -> int:
+        return sum(f.status in statuses for f in result.fields)
+
+    return (
+        count(FieldStatus.VERIFIED), count(FieldStatus.HEALED),
+        count(FieldStatus.DERIVED, FieldStatus.FROM_HISTORY), count(FieldStatus.NOT_RECOVERABLE),
+        result.processing,
+    )
 
 
 class Store:
@@ -74,7 +148,7 @@ class Store:
 
     def save(self, workspace: str, result: DocumentResult, page_png: bytes) -> None:
         result = ensure_derived(result)
-        verified, recovered, needs_review = _counts(result)
+        verified, healed, filled, not_recoverable, processing = _counts(result)
         self.backend.insert_document(
             workspace,
             {
@@ -83,8 +157,10 @@ class Store:
                 "result": result.model_dump(mode="json"),
                 "image": page_png,
                 "verified": verified,
-                "recovered": recovered,
-                "needs_review": needs_review,
+                "healed": healed,
+                "filled": filled,
+                "not_recoverable": not_recoverable,
+                "processing": processing,
             },
         )
 
@@ -109,10 +185,7 @@ class Store:
         if not _ID.fullmatch(result.id):
             return False
         result = ensure_derived(result)
-        verified, recovered, needs_review = _counts(result)
-        return self.backend.update_result(
-            workspace, result.id, result.model_dump(mode="json"), verified, recovered, needs_review
-        )
+        return self.backend.update_result(workspace, result.id, result.model_dump(mode="json"), *_counts(result))
 
     def mutate(
         self, workspace: str, doc_id: str, change: Callable[[DocumentResult], DocumentResult]
@@ -126,7 +199,7 @@ class Store:
             return None
         changed: list[DocumentResult] = []
 
-        def transform(data: dict) -> tuple[dict, int, int, int]:
+        def transform(data: dict) -> tuple[dict, int, int, int, int, str]:
             result = ensure_derived(change(ensure_derived(_load(data))))
             changed.append(result)
             return (result.model_dump(mode="json"), *_counts(result))
@@ -134,6 +207,19 @@ class Store:
         if not self.backend.mutate_result(workspace, doc_id, transform):
             return None
         return changed[0]
+
+    def mark_processing(self, workspace: str, doc_id: str, state: ProcessingState) -> bool:
+        """Set a document's job state (the plaintext `processing` column follows the stored result)."""
+
+        def set_state(result: DocumentResult) -> DocumentResult:
+            result.processing = state
+            return result
+
+        return self.mutate(workspace, doc_id, set_state) is not None
+
+    def iter_queued(self) -> "list[tuple[str, str]]":  # `list` is this class's own method below
+        """(workspace key, document id) of every document whose job is queued or running, oldest first."""
+        return self.backend.iter_queued()
 
     def delete(self, workspace: str, doc_id: str) -> bool:
         if not _ID.fullmatch(doc_id):

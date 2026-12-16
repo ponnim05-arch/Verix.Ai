@@ -10,14 +10,14 @@ AT = "2026-12-15T09:30:05Z"
 def verified(field, value):
     return FieldRecord(
         field=field, original_value=value, final_value=value,
-        status=FieldStatus.VERIFIED, verification="a rule passed",
+        status=FieldStatus.VERIFIED, method="ocr", checks_passed=["a rule passed"],
     )
 
 
 def needs_review(field, original=None, history=()):
     return FieldRecord(
         field=field, original_value=original, final_value=None,
-        status=FieldStatus.NEEDS_REVIEW, recovery_history=list(history),
+        status=FieldStatus.NOT_RECOVERABLE, reason="Awaiting healing", recovery_history=list(history),
     )
 
 
@@ -28,7 +28,7 @@ def recovered(field, original, final):
     ]
     return FieldRecord(
         field=field, original_value=original, final_value=final,
-        status=FieldStatus.RECOVERED_VERIFIED, verification="totals match",
+        status=FieldStatus.HEALED, method="enhance_reocr", checks_passed=["totals match"],
         recovery_history=history,
     )
 
@@ -108,7 +108,7 @@ def test_final_event_summarises_counts_and_comes_last():
     fields = [verified("date", "x"), recovered("total", "2?,000", "25,000"), needs_review("tax")]
     events = build_events(doc(fields), NOW)
     assert events[-1].field is None and events[-1].kind == "rule"
-    assert events[-1].message == "Verification finished: 1 verified, 1 recovered, 1 needs review"
+    assert events[-1].message == "Verification finished: 1 verified, 1 auto-healed, 0 filled, 1 not recoverable"
 
 
 def test_is_deterministic_and_pure():
@@ -118,7 +118,7 @@ def test_is_deterministic_and_pure():
     assert d.model_dump() == before
 
 
-def test_events_never_carry_a_review_note():
+def test_events_never_carry_a_reason_or_filename():
     d = doc([needs_review("total", "1")])
     assert all("note" not in e.message.lower() for e in build_events(d, NOW))
 

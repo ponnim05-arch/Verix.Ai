@@ -1,4 +1,4 @@
-"""The 16 required scenarios, one clearly named test each, through the real API (TestClient).
+"""The required scenarios (the human-review and manual-recovery ones were removed with those features), one clearly named test each, through the real API (TestClient).
 
 Documents come from the generated demo invoices (`app.samples`, the same ones the Samples page uses) or a blank
 image; a recovery that succeeds is made with a controlled vision provider (`FakeVision`: it only answers when the
@@ -16,15 +16,12 @@ import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
-from app import main as main_module
 from app.main import create_app
 from app.recovery import NullVisionProvider
 from docfactory import make_client as make_stored_client, rich_fields, store_doc
 
 NO_VISION = {"X-Vision-Provider": "none"}  # the upload itself uses no vision model; recovery uses the server's
 STORAGE_DOWN = {"detail": "Storage is unavailable. Try again shortly."}
-RECOVERY_FAILED = {"detail": "Recovery failed. The document was not changed."}
-RUN_LIMIT = {"detail": "This document has reached its recovery limit."}
 NOT_FOUND = {"detail": "Document not found."}
 
 
@@ -60,10 +57,6 @@ def validation(doc, rule):
     return next(v for v in doc["validations"] if v["rule"] == rule)
 
 
-def recover(client, doc_id, **body):
-    return client.post(f"/api/documents/{doc_id}/recover", json=body or None)
-
-
 def get(client, doc_id):
     response = client.get(f"/api/documents/{doc_id}")
     assert response.status_code == 200
@@ -95,16 +88,18 @@ def csv_rows(text):
 def test_scenario_01_normal_clean_document(tmp_path):
     client, _ = make_client(tmp_path)
     doc = upload_sample(client, "clean")
-    assert len(doc["fields"]) == 7
-    assert all(f["status"] in ("verified", "recovered_verified") for f in doc["fields"])
-    assert all(f["state"] in ("verified", "recovered") for f in doc["fields"])
-    assert doc["outcome"] in ("verified", "recovered")
-    assert doc["summary"]["needs_review"] == 0 and doc["summary"]["validations_failed"] == 0
+    assert len(doc["fields"]) == 8
+    read = [f for f in doc["fields"] if f["field"] != "vendor_name"]  # no vendor header is read yet (Task 3)
+    assert all(f["status"] in ("verified", "healed") for f in read)
+    assert field(doc, "vendor_name")["status"] == "not_recoverable"
+    assert field(doc, "vendor_name")["reason"] == "Not found on the document"
+    assert doc["processing"] == "done" and doc["outcome"] == "partial"
+    assert doc["summary"]["not_recoverable"] == 1 and doc["summary"]["validations_failed"] == 0
     assert all(v["status"] == "passed" for v in doc["validations"])
-    for f in doc["fields"]:
+    for f in read:
         assert f["confidence"]["estimated"] is True and f["confidence"]["signals"]  # real signals, labelled estimated
         assert f["source"]["page"] == 1 and f["source"]["bbox"]  # evidence points at the page
-    assert client.get("/api/stats").json()["needs_review"] == 0
+    assert client.get("/api/stats").json()["not_recoverable"] == 1
 
 
 # ----------------------------------------------------------------------------- 2. low-confidence field
@@ -114,11 +109,11 @@ def test_scenario_02_low_confidence_field_is_never_verified(tmp_path):
     low = [f for f in doc["fields"] if f["confidence"] and f["confidence"]["level"] == "low"]
     assert low, "the blurred sample must produce a low-confidence field"
     for f in low:
-        assert f["status"] == "needs_review" and f["state"] != "verified"
+        assert f["status"] == "not_recoverable"
         assert f["final_value"] is None  # a low-confidence reading is kept as the machine reading only
         assert f["confidence"]["score"] < 0.60 and f["confidence"]["estimated"] is True
     # and nothing that is verified is low
-    assert all(f["confidence"]["level"] != "low" for f in doc["fields"] if f["state"] == "verified")
+    assert all(f["confidence"]["level"] != "low" for f in doc["fields"] if f["status"] == "verified")
 
 
 # ----------------------------------------------------------------------------- 3. invalid GSTIN
@@ -126,13 +121,14 @@ def test_scenario_03_invalid_gstin_is_flagged_and_not_verified(tmp_path):
     client, _ = make_client(tmp_path)
     doc = upload_sample(client, "bad_gstin")
     gstin = field(doc, "gstin")
-    assert gstin["status"] == "needs_review" and gstin["final_value"] is None
-    assert gstin["original_value"].startswith("27AAPFU0939F1Z")  # the reading is kept for the reviewer
+    assert gstin["status"] == "not_recoverable" and gstin["final_value"] is None
+    assert gstin["original_value"].startswith("27AAPFU0939F1Z")  # the reading is kept
     check = validation(doc, "gstin")
     assert check["status"] == "failed" and check["failing_fields"] == ["gstin"]
     assert "check character" in check["reason"] and check["suggestion"] and check["expected"]
-    assert doc["outcome"] == "needs_review" and doc["summary"]["validations_failed"] >= 1
-    assert all(f["status"] == "verified" for f in doc["fields"] if f["field"] != "gstin")  # nothing else is dragged in
+    assert doc["outcome"] == "partial" and doc["summary"]["validations_failed"] >= 1
+    others = [f for f in doc["fields"] if f["field"] not in ("gstin", "vendor_name")]
+    assert all(f["status"] == "verified" for f in others)  # nothing else is dragged in
 
 
 # ----------------------------------------------------------------------------- 4. arithmetic mismatch
@@ -145,9 +141,9 @@ def test_scenario_04_arithmetic_mismatch_never_verifies_or_invents_a_value(tmp_p
     assert "25000.00" in totals["reason"] and "26000.00" in totals["reason"]  # expected against read
     for name in ("subtotal", "tax", "total"):
         f = field(doc, name)
-        assert f["status"] == "needs_review" and f["final_value"] is None
+        assert f["status"] == "not_recoverable" and f["final_value"] is None
     assert field(doc, "total")["original_value"] == "Rs. 26,000.00"  # the printed value, not the computed one
-    assert doc["outcome"] == "needs_review"
+    assert doc["outcome"] == "partial"
 
 
 # ----------------------------------------------------------------------------- 5. OCR failure / unreadable region
@@ -155,23 +151,23 @@ def test_scenario_05_unreadable_region_invents_nothing(tmp_path):
     client, _ = make_client(tmp_path)
     doc = upload_sample(client, "blurred_total")
     total = field(doc, "total")
-    assert total["status"] == "needs_review" and total["final_value"] is None
-    assert total["state"] == "needs_review"
+    assert total["status"] == "not_recoverable" and total["final_value"] is None
+    assert total["reason"] == "Awaiting healing"
     assert not total["original_value"] or "25,000" not in total["original_value"]  # nothing derived and put in
     assert total["confidence"] is None or total["confidence"]["level"] == "low"
     events = [e for e in doc["recovery_events"] if e["field"] == "total"]
-    assert events and events[-1]["outcome"] == "human_review_required"
+    assert events and events[-1]["outcome"] == "unsuccessful"
 
 
-def test_scenario_05_a_blank_image_reads_nothing_and_is_not_processed(tmp_path):
+def test_scenario_05_a_blank_image_reads_nothing_and_invents_nothing(tmp_path):
     client, _ = make_client(tmp_path)
     response = client.post("/api/documents", files={"file": ("blank.png", blank_png(tmp_path / "blank.png"))},
                            headers=NO_VISION)
     assert response.status_code == 201
     doc = response.json()
     assert all(f["final_value"] is None and not f["original_value"] for f in doc["fields"])  # no invented value
-    assert all(f["status"] == "needs_review" and f["state"] == "not_processed" for f in doc["fields"])
-    assert doc["outcome"] == "not_processed" and doc["summary"]["not_processed"] == len(doc["fields"])
+    assert all(f["status"] == "not_recoverable" and f["reason"] == "Not found on the document" for f in doc["fields"])
+    assert doc["outcome"] == "partial" and doc["summary"]["not_recoverable"] == len(doc["fields"])
     assert doc["summary"]["verified"] == 0
 
 
@@ -179,127 +175,50 @@ def test_scenario_05_a_blank_image_reads_nothing_and_is_not_processed(tmp_path):
 def test_scenario_06_successful_recovery_is_rule_confirmed_and_logged(tmp_path):
     vision = FakeVision("25,000.00")
     client, _ = make_client(tmp_path, vision=vision)
-    doc = upload_sample(client, "blurred_total")
-    assert field(doc, "total")["state"] == "needs_review" and vision.calls == 0  # the upload used no vision
-    response = recover(client, doc["id"])
-    assert response.status_code == 200
-    body = response.json()
-    result = body["result"]
+    response = client.post("/api/samples/blurred_total")  # the server's vision model is used for the upload
+    assert response.status_code == 201
+    result = response.json()
     total = field(result, "total")
     assert vision.calls >= 1
-    assert total["status"] == "recovered_verified" and total["state"] == "recovered"
+    assert total["status"] == "healed" and total["method"] == "vision_model"
     assert total["final_value"] == "25,000.00"
     assert validation(result, "totals")["status"] == "passed"  # a rule confirmed the re-read value
-    assert "total" in body["recovered"] and body["still_needs_review"] == []
-    events = [e for e in result["recovery_events"] if e["run"] == 1 and e["field"] == "total"]
+    events = [e for e in result["recovery_events"] if e["field"] == "total"]
     assert events[-1]["outcome"] == "recovered" and events[-1]["recovered_value"] == "25,000.00"
     assert events[-1]["validation_result"] == "passed" and events[-1]["method"] == "vision_model"
     assert all(e["outcome"] != "recovered" for e in events[:-1])
-    assert result["outcome"] == "recovered" and result["recovery_runs"] == 1
-    assert get(client, doc["id"]) == result  # what was returned is what is stored
+    assert get(client, result["id"]) == result  # what was returned is what is stored
 
 
 def test_scenario_06_a_re_read_that_no_rule_confirms_is_not_accepted(tmp_path):
     """The other half of 'successful': a vision answer that does not satisfy the totals rule is never a final value."""
     client, _ = make_client(tmp_path, vision=FakeVision("30,000.00"))
-    doc = upload_sample(client, "blurred_total")
-    result = recover(client, doc["id"]).json()["result"]
+    result = client.post("/api/samples/blurred_total").json()
     total = field(result, "total")
-    assert total["status"] == "needs_review" and total["final_value"] is None
-    assert all(e["outcome"] != "recovered" for e in result["recovery_events"] if e["run"] == 1)
+    assert total["status"] == "not_recoverable" and total["final_value"] is None
+    assert all(e["outcome"] != "recovered" for e in result["recovery_events"] if e["field"] == "total")
 
 
 # ----------------------------------------------------------------------------- 7. unsuccessful recovery
-def test_scenario_07_unsuccessful_recovery_preserves_the_original_and_goes_to_review(tmp_path):
+def test_scenario_07_unsuccessful_recovery_preserves_the_original(tmp_path):
     client, _ = make_client(tmp_path)  # no vision model: the cheaper strategies are all that can run
     doc = upload_sample(client, "wrong_total")
-    before = field(doc, "total")
-    body = recover(client, doc["id"]).json()
-    result = body["result"]
-    total = field(result, "total")
-    assert body["recovered"] == [] and "total" in body["still_needs_review"]
-    assert total["status"] == "needs_review" and total["final_value"] is None
-    assert total["original_value"] == before["original_value"] == "Rs. 26,000.00"  # preserved
-    events = [e for e in result["recovery_events"] if e["run"] == 1 and e["field"] == "total"]
+    total = field(doc, "total")
+    assert total["status"] == "not_recoverable" and total["final_value"] is None
+    assert total["original_value"] == "Rs. 26,000.00"  # preserved
+    events = [e for e in doc["recovery_events"] if e["field"] == "total"]
     assert events and "recovered" not in {e["outcome"] for e in events}
-    assert events[0]["outcome"] == "unsuccessful" and events[-1]["outcome"] == "human_review_required"
+    assert {e["outcome"] for e in events} == {"unsuccessful"}
     assert all(e["original_value"] == "Rs. 26,000.00" for e in events)
-    assert result["outcome"] == "needs_review"
-
-
-# ----------------------------------------------------------------------------- 8. human correction
-def test_scenario_08_human_correction_is_recorded_validated_and_not_machine_verified(tmp_path):
-    client, _ = make_client(tmp_path)
-    doc = upload_sample(client, "wrong_total")
-    response = client.put(
-        f"/api/documents/{doc['id']}/fields/total/review", json={"decision": "corrected", "value": "25,000.00",
-                                                                  "note": "checked on paper"})
-    assert response.status_code == 200
-    result = response.json()
-    total = field(result, "total")
-    assert total["status"] == "needs_review" and total["final_value"] is None  # never machine-verified
-    assert total["state"] == "human_reviewed"
-    review = total["review"]
-    assert review["decision"] == "corrected" and review["value"] == "25,000.00"
-    assert review["previous_value"] == "Rs. 26,000.00"
-    assert review["validation"] == "passed"  # 21,186 + 3,814 = 25,000: recorded, informational only
-    events = [e for e in result["events"] if e["kind"] == "review"]
-    assert len(events) == 1 and events[0]["field"] == "total"
-    assert "corrected" in events[0]["message"] and "checked on paper" not in events[0]["message"]  # the note is not logged
-    assert result["summary"]["human_reviewed"] == 1 and result["summary"]["verified"] == doc["summary"]["verified"]
-    assert result["outcome"] == "needs_review"  # a person's entry does not make the document verified
-    assert get(client, doc["id"]) == result
-
-
-# ----------------------------------------------------------------------------- 9. human rejection
-def test_scenario_09_human_rejection_is_recorded_and_the_field_stays_unverified(tmp_path):
-    client, _ = make_client(tmp_path)
-    doc = upload_sample(client, "wrong_total")
-    response = client.put(f"/api/documents/{doc['id']}/fields/total/review", json={"decision": "rejected"})
-    assert response.status_code == 200
-    result = response.json()
-    total = field(result, "total")
-    assert total["state"] == "rejected" and total["status"] == "needs_review" and total["final_value"] is None
-    assert total["review"]["decision"] == "rejected"
-    assert total["review"]["value"] == "Rs. 26,000.00"  # the rejected reading is kept
-    assert [e["message"] for e in result["events"] if e["kind"] == "review"][-1].startswith("Review rejected for total")
-    assert result["summary"]["rejected"] == 1 and result["outcome"] == "needs_review"
-    # removing the review is possible and audited
-    removed = client.delete(f"/api/documents/{doc['id']}/fields/total/review").json()
-    assert field(removed, "total")["state"] == "needs_review" and field(removed, "total").get("review") is None
-    assert "Review removed for total (was rejected)" in [e["message"] for e in removed["events"]]
-
-
-# ----------------------------------------------------------------------------- 10. multiple recovery attempts
-def test_scenario_10_multiple_recovery_attempts_count_runs_without_duplicates_and_stop_at_the_limit(tmp_path):
-    client, _ = make_client(tmp_path)
-    doc = upload_sample(client, "wrong_total")
-    per_run = {}
-    for expected_run in (1, 2, 3):
-        result = recover(client, doc["id"]).json()["result"]
-        assert result["recovery_runs"] == expected_run
-        per_run[expected_run] = [e for e in result["recovery_events"] if e["run"] == expected_run]
-        assert per_run[expected_run], expected_run
-    final = get(client, doc["id"])
-    ids = [e["id"] for e in final["recovery_events"]]
-    assert len(ids) == len(set(ids))  # no duplicate events
-    assert {e["run"] for e in final["recovery_events"]} == {0, 1, 2, 3}
-    assert sum(1 for e in final["recovery_events"] if e["run"] == 1) == len(per_run[1])  # earlier runs untouched
-    limit = recover(client, doc["id"])
-    assert limit.status_code == 409 and limit.json() == RUN_LIMIT
-    after = get(client, doc["id"])
-    assert after["recovery_runs"] == 3 and after["recovery_events"] == final["recovery_events"]  # nothing added
+    assert doc["outcome"] == "partial"
 
 
 # ----------------------------------------------------------------------------- 11-13. exports
 @pytest.fixture
 def exported(tmp_path):
-    """A document with a recovery run and a human correction, so every export section has content."""
+    """A document with failed checks and recovery attempts, so every export section has content."""
     client, _ = make_client(tmp_path)
     doc = upload_sample(client, "wrong_total")
-    recover(client, doc["id"])
-    client.put(f"/api/documents/{doc['id']}/fields/total/review",
-               json={"decision": "corrected", "value": "25,000.00", "note": "checked on paper"})
     return client, doc["id"]
 
 
@@ -310,10 +229,11 @@ def test_scenario_11_pdf_export(exported):
     assert response.headers["content-disposition"] == f'attachment; filename="verix-report-{doc_id}.pdf"'
     text = flat("\n".join(page.get_text() for page in pdf))
     for heading in ("VERIX — Verification Report", "Fields", "Validation failures", "Recovery history",
-                    "Human corrections", "Final outcome"):
+                    "Final outcome"):
         assert heading in text, heading
-    assert "sample-wrong_total.png" in text and "Needs Human Review" in text
-    assert "25,000.00" in text and "Reviewed by you (not machine-verified)" in text
+    assert "Human corrections" not in text
+    assert "sample-wrong_total.png" in text and "Partial" in text and "Not recoverable" in text
+    assert "Rs. 26,000.00" in text  # the printed reading, never presented as a final value
     assert "Page 1 of" in text
 
 
@@ -322,12 +242,13 @@ def test_scenario_12_csv_export(exported):
     response = client.get(f"/api/documents/{doc_id}/export?format=csv")
     assert response.status_code == 200 and response.headers["content-type"].startswith("text/csv")
     rows = csv_rows(response.text)
-    assert [r["field"] for r in rows] == ["invoice_number", "date", "customer_name", "subtotal", "tax", "total", "gstin"]
+    assert [r["field"] for r in rows] == [
+        "invoice_number", "date", "vendor_name", "gstin", "customer_name", "subtotal", "tax", "total"]
     for column in ("confidence_score", "confidence_level", "recovery_status", "validation_result", "source_page"):
         assert column in rows[0]
+    assert "human_decision" not in rows[0]
     total = next(r for r in rows if r["field"] == "total")
-    assert total["status"] == "needs_review" and total["final_value"] == ""  # a person's value is not a final value
-    assert total["human_decision"] == "corrected" and total["human_value"] == "25,000.00"
+    assert total["status"] == "not_recoverable" and total["final_value"] == ""
     assert total["validation_result"] == "failed"  # total itself is a cause of the failed totals check
     assert next(r for r in rows if r["field"] == "date")["validation_result"] == "passed"
 
@@ -338,7 +259,7 @@ def test_scenario_13_json_export_and_all_three_formats_agree(exported):
     assert body["id"] == doc_id and body["report"]["scope"] == "document"
     report = body["report"]
     doc = report["documents"][0]
-    assert report["document_count"] == 1 and doc["human_corrections"][0]["updated_value"] == "25,000.00"
+    assert report["document_count"] == 1
     assert doc["recovery_events"] and doc["validations"]
     rows = csv_rows(client.get(f"/api/documents/{doc_id}/export?format=csv").text)
     text = flat("\n".join(page.get_text() for page in pdf_of(client.get(f"/api/documents/{doc_id}/export?format=pdf"))))
@@ -357,8 +278,8 @@ def test_scenario_13_json_export_and_all_three_formats_agree(exported):
     summary = report["summary"]
     lines = [line.strip() for page in pdf_of(client.get(f"/api/documents/{doc_id}/export?format=pdf")) for line in
              page.get_text().splitlines()]
-    for label, key in (("Total fields", "fields"), ("Verified", "verified"), ("Needs human review", "needs_review"),
-                       ("Reviewed by a person", "human_reviewed"), ("Validations failed", "validations_failed")):
+    for label, key in (("Total fields", "fields"), ("Verified", "verified"), ("Not recoverable", "not_recoverable"),
+                       ("Validations failed", "validations_failed")):
         assert lines[lines.index(label) + 1] == str(summary[key]), label
     # and the stored result says the same
     stored = get(client, doc_id)
@@ -369,9 +290,7 @@ def test_scenario_13_json_export_and_all_three_formats_agree(exported):
 def test_scenario_14_multi_page_pdf_from_many_documents_and_from_long_text(tmp_path):
     client, app = make_stored_client(tmp_path)
     for n in range(14):
-        fields = rich_fields()
-        fields[5].review = None
-        store_doc(client, app, fields, filename=f"invoice-{n:02d}.png")
+        store_doc(client, app, rich_fields(), filename=f"invoice-{n:02d}.png")
     library = pdf_of(client.get("/api/export?format=pdf"))
     assert library.page_count > 1
     text = flat("\n".join(page.get_text() for page in library))
@@ -379,12 +298,12 @@ def test_scenario_14_multi_page_pdf_from_many_documents_and_from_long_text(tmp_p
     assert f"Page {library.page_count} of {library.page_count}" in text  # numbered to the end
 
     # one document with a very long customer name and many recovery events also flows onto further pages
-    from docfactory import recovery_event, needs_review
+    from docfactory import recovery_event, not_recoverable
 
     long_fields = rich_fields()
-    long_fields[5] = needs_review("customer_name", "Acme Trading Company " * 40)
+    long_fields[6] = not_recoverable("customer_name", "Acme Trading Company " * 40)
     events = [recovery_event("total", n, run=1 + n // 5) for n in range(1, 31)]
-    doc_id = store_doc(client, app, long_fields, filename="long.png", recovery_events=events, recovery_runs=6)
+    doc_id = store_doc(client, app, long_fields, filename="long.png", recovery_events=events)
     single = pdf_of(client.get(f"/api/documents/{doc_id}/export?format=pdf"))
     assert single.page_count > 1
     single_text = flat("\n".join(page.get_text() for page in single))
@@ -397,8 +316,7 @@ def test_scenario_14_multi_page_pdf_from_many_documents_and_from_long_text(tmp_p
 @pytest.mark.parametrize("path, method", [
     ("/api/documents/{id}", "get"), ("/api/documents/{id}/image", "get"),
     ("/api/documents/{id}/export?format=json", "get"), ("/api/documents/{id}/export?format=csv", "get"),
-    ("/api/documents/{id}/export?format=pdf", "get"), ("/api/documents/{id}/recover", "post"),
-    ("/api/documents/{id}", "delete"),
+    ("/api/documents/{id}/export?format=pdf", "get"), ("/api/documents/{id}", "delete"),
 ])
 def test_scenario_15_an_unknown_document_is_a_404_everywhere(tmp_path, path, method):
     client, _ = make_client(tmp_path)
@@ -406,12 +324,6 @@ def test_scenario_15_an_unknown_document_is_a_404_everywhere(tmp_path, path, met
     assert response.status_code == 404
     if "image" not in path:
         assert response.json() == NOT_FOUND
-
-
-def test_scenario_15_an_unknown_document_cannot_be_reviewed(tmp_path):
-    client, _ = make_client(tmp_path)
-    response = client.put(f"/api/documents/{'f' * 32}/fields/total/review", json={"decision": "rejected"})
-    assert response.status_code == 404 and response.json() == NOT_FOUND
 
 
 def test_scenario_15_a_corrupted_stored_row_is_a_fixed_string_error_not_a_traceback(tmp_path, sqlite_backend):
@@ -436,11 +348,11 @@ def test_scenario_15_a_document_with_no_fields_read_is_reported_without_inventin
     doc_id = upload.json()["id"]
     body = client.get(f"/api/documents/{doc_id}/export?format=json").json()
     assert all(r["extracted_value"] is None and r["final_value"] is None for r in body["report"]["documents"][0]["fields"])
-    assert body["report"]["summary"]["outcome"] == "not_processed"
+    assert body["report"]["summary"]["outcome"] == "partial"
     rows = csv_rows(client.get(f"/api/documents/{doc_id}/export?format=csv").text)
-    assert rows and all(r["final_value"] == "" and r["status"] == "needs_review" for r in rows)
+    assert rows and all(r["final_value"] == "" and r["status"] == "not_recoverable" for r in rows)
     text = flat("\n".join(page.get_text() for page in pdf_of(client.get(f"/api/documents/{doc_id}/export?format=pdf"))))
-    assert "(not read)" in text and "Not Processed" in text
+    assert "(not read)" in text and "Not recoverable" in text
 
 
 def test_scenario_15_a_stored_document_with_no_fields_at_all_still_exports(tmp_path):
@@ -451,23 +363,3 @@ def test_scenario_15_a_stored_document_with_no_fields_at_all_still_exports(tmp_p
     assert client.get(f"/api/documents/{doc_id}/export?format=csv").status_code == 200
     text = flat("\n".join(page.get_text() for page in pdf_of(client.get(f"/api/documents/{doc_id}/export?format=pdf"))))
     assert "No fields were extracted." in text
-
-
-# ----------------------------------------------------------------------------- 16. backend failure during recovery
-def test_scenario_16_a_backend_failure_during_recovery_changes_nothing_and_is_not_reported_as_success(tmp_path, monkeypatch):
-    client, _ = make_client(tmp_path)
-    doc = upload_sample(client, "blurred_total")
-    stored = get(client, doc["id"])
-
-    def boom(*args, **kwargs):
-        raise RuntimeError("secret detail sk-should-never-leak /var/data/x")
-
-    monkeypatch.setattr(main_module, "recover_document", boom)
-    response = recover(client, doc["id"])
-    assert response.status_code == 500 and response.json() == RECOVERY_FAILED
-    assert "secret" not in response.text and "sk-should" not in response.text and "/var/data" not in response.text
-    assert "result" not in response.json() and "recovered" not in response.json()  # not a success body
-    after = get(client, doc["id"])
-    assert after == stored and after["recovery_runs"] == 0 and field(after, "total")["status"] == "needs_review"
-    monkeypatch.undo()
-    assert recover(client, doc["id"]).status_code == 200  # the document is not stuck behind a lock

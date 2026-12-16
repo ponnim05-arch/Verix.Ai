@@ -2,9 +2,9 @@
 
 Rows come from app.report (the same data as the JSON and PDF exports). Column names are snake_case; the
 report headings map as: Field Name = field, Extracted Value = original_value, Final Value = final_value,
-Confidence Score = confidence_score, Verification Status = status (raw: verified, recovered_verified,
-needs_review) plus human_decision, Recovery Status = recovery_status, Validation Result = validation_result,
-Source Page = source_page. Review notes are never written to the CSV.
+Confidence Score = confidence_score, Verification Status = status (raw: verified, healed, derived,
+from_history, not_recoverable), Recovery Status = recovery_status, Validation Result = validation_result,
+Source Page = source_page.
 """
 
 import csv
@@ -14,8 +14,7 @@ from app.report import build_report
 from app.schema import DocumentResult
 
 CSV_COLUMNS = (
-    "document_id", "filename", "field", "status", "original_value", "final_value",
-    "human_decision", "human_value", "verification",
+    "document_id", "filename", "field", "status", "original_value", "final_value", "verification",
     "confidence_score", "confidence_level", "recovery_status", "validation_result", "source_page",
 )
 _FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
@@ -41,8 +40,6 @@ def to_csv(results: list[DocumentResult]) -> str:
                 row["status"],
                 row["extracted_value"] or "",
                 row["final_value"] or "",
-                row["human_decision"] or "",
-                row["human_value"] or "",
                 row["verification_note"] or "",
                 "" if score is None else f"{score:.2f}",
                 row["confidence_level"] or "",
