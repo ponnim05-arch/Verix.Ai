@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 
 from app.export import neutralise
 from app.main import create_app
+from docfactory import follow
 from app.recovery import NullVisionProvider
 from docfactory import make_client as make_stored_client, rich_fields, store_doc
 
@@ -38,15 +39,17 @@ class FakeVision:
 
 
 def make_client(tmp_path, vision=None):
-    app = create_app(data_dir=tmp_path / "data", vision=vision if vision is not None else NullVisionProvider())
+    app = create_app(inline_jobs=True, data_dir=tmp_path / "data", vision=vision if vision is not None else NullVisionProvider())
     client = TestClient(app, raise_server_exceptions=False)
     client.get("/api/health")  # mints the workspace cookie
     return client, app
 
 
 def upload_sample(client, name):
-    response = client.post(f"/api/samples/{name}", headers=NO_VISION)
-    assert response.status_code == 201, response.text
+    created = client.post(f"/api/samples/{name}", headers=NO_VISION)
+    assert created.status_code == 202, created.text
+    response = follow(client, created)
+    assert response.status_code == 200, response.text
     return response.json()
 
 
@@ -163,10 +166,10 @@ def test_scenario_05_unreadable_region_invents_nothing(tmp_path):
 
 def test_scenario_05_a_blank_image_reads_nothing_and_invents_nothing(tmp_path):
     client, _ = make_client(tmp_path)
-    response = client.post("/api/documents", files={"file": ("blank.png", blank_png(tmp_path / "blank.png"))},
-                           headers=NO_VISION)
-    assert response.status_code == 201
-    doc = response.json()
+    created = client.post("/api/documents", files={"file": ("blank.png", blank_png(tmp_path / "blank.png"))},
+                          headers=NO_VISION)
+    assert created.status_code == 202
+    doc = follow(client, created).json()
     assert all(f["final_value"] is None and not f["original_value"] for f in doc["fields"])  # no invented value
     assert all(f["status"] == "not_recoverable" and f["reason"].startswith("Not found on the document") for f in doc["fields"])
     assert doc["outcome"] == "partial" and doc["summary"]["not_recoverable"] == len(doc["fields"])
@@ -177,9 +180,9 @@ def test_scenario_05_a_blank_image_reads_nothing_and_invents_nothing(tmp_path):
 def test_scenario_06_successful_recovery_is_rule_confirmed_and_logged(tmp_path):
     vision = FakeVision("25,000.00")
     client, _ = make_client(tmp_path, vision=vision)
-    response = client.post("/api/samples/blurred_total")  # the server's vision model is used for the upload
-    assert response.status_code == 201
-    result = response.json()
+    created = client.post("/api/samples/blurred_total")  # the server's vision model is used for the upload
+    assert created.status_code == 202
+    result = follow(client, created).json()
     total = field(result, "total")
     assert vision.calls >= 1
     assert total["status"] == "healed" and total["method"] == "vision_model"
@@ -195,7 +198,7 @@ def test_scenario_06_successful_recovery_is_rule_confirmed_and_logged(tmp_path):
 def test_scenario_06_a_re_read_that_no_rule_confirms_is_not_accepted(tmp_path):
     """The other half of 'successful': a vision answer that does not satisfy the totals rule is never a final value."""
     client, _ = make_client(tmp_path, vision=FakeVision("30,000.00"))
-    result = client.post("/api/samples/blurred_total").json()
+    result = follow(client, client.post("/api/samples/blurred_total")).json()
     total = field(result, "total")
     assert total["final_value"] != "30,000.00" and total["status"] != "healed"
     assert all(e["outcome"] != "recovered" for e in result["recovery_events"] if e["field"] == "total" and e["method"] == "vision_model")
@@ -350,6 +353,7 @@ def test_scenario_15_a_document_with_no_fields_read_is_reported_without_inventin
     client, _ = make_client(tmp_path)
     upload = client.post("/api/documents", files={"file": ("blank.png", blank_png(tmp_path / "blank.png"))},
                          headers=NO_VISION)
+    assert upload.status_code == 202
     doc_id = upload.json()["id"]
     body = client.get(f"/api/documents/{doc_id}/export?format=json").json()
     assert all(r["original_value"] is None and r["final_value"] is None for r in body["report"]["documents"][0]["fields"])

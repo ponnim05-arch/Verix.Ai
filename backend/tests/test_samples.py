@@ -7,12 +7,13 @@ from PIL import Image
 from app.main import create_app
 from app.recovery import NullVisionProvider
 from app.rules import check_gstin
+from docfactory import follow
 from app.samples import SAMPLES, VALID_GSTIN, bad_gstin, render_sample
 
 
 @pytest.fixture
 def client(tmp_path):
-    return TestClient(create_app(data_dir=tmp_path / "data", vision=NullVisionProvider()))
+    return TestClient(create_app(inline_jobs=True, data_dir=tmp_path / "data", vision=NullVisionProvider()))
 
 
 def status_of(doc, name):
@@ -20,8 +21,10 @@ def status_of(doc, name):
 
 
 def create(client, name):
-    response = client.post(f"/api/samples/{name}")
-    assert response.status_code == 201, response.text
+    created = client.post(f"/api/samples/{name}")
+    assert created.status_code == 202, created.text
+    response = follow(client, created)
+    assert response.status_code == 200, response.text
     return response.json()
 
 
@@ -101,8 +104,8 @@ def test_bad_gstin_fails_its_check_and_is_not_verified(client):
 
 def test_a_sample_counts_as_an_upload_for_the_rate_limit(tmp_path, monkeypatch):
     monkeypatch.setenv("VERIX_UPLOADS_PER_10MIN", "1")
-    client = TestClient(create_app(data_dir=tmp_path / "data", vision=NullVisionProvider()))
-    assert client.post("/api/samples/clean").status_code == 201
+    client = TestClient(create_app(inline_jobs=True, data_dir=tmp_path / "data", vision=NullVisionProvider()))
+    assert client.post("/api/samples/clean").status_code == 202
     limited = client.post("/api/samples/clean")
     assert limited.status_code == 429 and "Retry-After" in limited.headers
 
@@ -114,7 +117,7 @@ def test_a_sample_uses_the_same_vision_header_checks(client):
 
 def test_no_sample_file_is_left_in_the_uploads_directory(tmp_path):
     data = tmp_path / "data"
-    client = TestClient(create_app(data_dir=data, vision=NullVisionProvider()))
+    client = TestClient(create_app(inline_jobs=True, data_dir=data, vision=NullVisionProvider()))
     create(client, "clean")
     assert list((data / "uploads").iterdir()) == []
     assert not list(data.rglob("sample-*"))

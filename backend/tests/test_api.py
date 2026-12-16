@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from app.main import MAX_UPLOAD_BYTES, create_app
 from app.recovery import NullVisionProvider
+from docfactory import follow
 from make_fixtures import make_invoice
 
 S, T = Decimal("21186"), Decimal("3814")
@@ -12,7 +13,7 @@ S, T = Decimal("21186"), Decimal("3814")
 
 @pytest.fixture
 def client(tmp_path):
-    return TestClient(create_app(data_dir=tmp_path / "data", vision=NullVisionProvider()))
+    return TestClient(create_app(inline_jobs=True, data_dir=tmp_path / "data", vision=NullVisionProvider()))
 
 
 @pytest.fixture(scope="module")
@@ -30,12 +31,12 @@ def blurred_bytes(tmp_path_factory):
 
 
 def upload(client, name, data):
-    return client.post("/api/documents", files={"file": (name, data)})
+    return follow(client, client.post("/api/documents", files={"file": (name, data)}))
 
 
-def test_upload_clean_png_returns_201_with_twelve_fields(client, clean_bytes):
+def test_upload_clean_png_gives_a_finished_document_with_twelve_fields(client, clean_bytes):
     response = upload(client, "invoice.png", clean_bytes)
-    assert response.status_code == 201
+    assert response.status_code == 200
     body = response.json()
     assert len(body["fields"]) == 12  # every field the page prints (no discount or shipping line)
     assert body["filename"] == "invoice.png"
@@ -101,12 +102,12 @@ def test_create_app_builds_its_vision_provider_from_the_environment(monkeypatch,
             return "25,000.00"
 
     monkeypatch.setattr("app.main.make_provider", lambda env, client=None: Reads25000())
-    client = TestClient(create_app(data_dir=tmp_path / "d"))
+    client = TestClient(create_app(inline_jobs=True, data_dir=tmp_path / "d"))
     fields = {f["field"]: f for f in upload(client, "b.png", blurred_bytes).json()["fields"]}
     assert fields["total"]["status"] == "healed"
 
 
-def test_missing_tesseract_returns_503_and_stores_nothing(client, clean_bytes, monkeypatch):
+def test_missing_tesseract_fails_the_document_with_a_fixed_message(client, clean_bytes, monkeypatch):
     import pytesseract
 
     from app import pipeline
@@ -115,14 +116,15 @@ def test_missing_tesseract_returns_503_and_stores_nothing(client, clean_bytes, m
         raise pytesseract.TesseractNotFoundError()
 
     monkeypatch.setattr(pipeline, "ocr_words", missing)
-    response = upload(client, "invoice.png", clean_bytes)
-    assert response.status_code == 503
-    assert response.json() == {"detail": "Text recognition is unavailable on the server."}
-    assert client.get("/api/documents").json() == []
+    created = client.post("/api/documents", files={"file": ("invoice.png", clean_bytes)})
+    assert created.status_code == 202  # the reading happens in the job, which fails
+    body = client.get(f"/api/documents/{created.json()['id']}").json()
+    assert body["processing"] == "failed" and body["outcome"] == "failed"
+    assert body["warnings"] == ["Text recognition is unavailable on the server."]
 
 
 def test_upload_decodes_the_document_only_once(client, clean_bytes, monkeypatch):
-    from app import loader, pipeline
+    from app import loader, main, pipeline
 
     calls = []
 
@@ -131,7 +133,8 @@ def test_upload_decodes_the_document_only_once(client, clean_bytes, monkeypatch)
         return loader.load_first_page(path)
 
     monkeypatch.setattr(pipeline, "load_first_page", counting)
-    assert upload(client, "invoice.png", clean_bytes).status_code == 201
+    monkeypatch.setattr(main, "load_first_page", counting)
+    assert upload(client, "invoice.png", clean_bytes).status_code == 200
     assert len(calls) == 1
 
 
@@ -177,12 +180,12 @@ def spy_app(tmp_path):
 
     spy = SpyVision()
     http = httpx.Client(transport=httpx.MockTransport(handler))
-    app = create_app(data_dir=tmp_path / "data", vision=spy, http_client=http)
+    app = create_app(inline_jobs=True, data_dir=tmp_path / "data", vision=spy, http_client=http)
     return TestClient(app), seen, spy, tmp_path / "data"
 
 
 def with_headers(client, data, **headers):
-    return client.post("/api/documents", files={"file": ("blurred.png", data)}, headers=headers)
+    return follow(client, client.post("/api/documents", files={"file": ("blurred.png", data)}, headers=headers))
 
 
 def test_user_openrouter_key_recovers_the_total_and_is_used_for_that_request_only(spy_app, blurred_bytes):
@@ -190,7 +193,7 @@ def test_user_openrouter_key_recovers_the_total_and_is_used_for_that_request_onl
     response = with_headers(
         client, blurred_bytes, **{"X-Vision-Provider": "openrouter", "X-Vision-Key": USER_KEY}
     )
-    assert response.status_code == 201
+    assert response.status_code == 200
     total = next(f for f in response.json()["fields"] if f["field"] == "total")
     assert total["status"] == "healed"
     assert seen and seen[0].url.host == "openrouter.ai"
@@ -205,7 +208,7 @@ def test_user_can_choose_nvidia_and_a_model(spy_app, blurred_bytes):
         client, blurred_bytes,
         **{"X-Vision-Provider": "nvidia", "X-Vision-Key": "nvapi-user", "X-Vision-Model": "meta/some-vlm"},
     )
-    assert response.status_code == 201
+    assert response.status_code == 200
     assert seen[0].url.host == "integrate.api.nvidia.com"
     assert json.loads(seen[0].content)["model"] == "meta/some-vlm"
     assert seen[0].headers["authorization"] == "Bearer nvapi-user"
@@ -214,7 +217,7 @@ def test_user_can_choose_nvidia_and_a_model(spy_app, blurred_bytes):
 def test_provider_none_turns_vision_off_even_when_the_server_has_a_default(spy_app, blurred_bytes):
     client, seen, spy, _ = spy_app
     response = with_headers(client, blurred_bytes, **{"X-Vision-Provider": "none"})
-    assert response.status_code == 201
+    assert response.status_code == 200
     assert spy.calls == 0 and seen == []
     total = next(f for f in response.json()["fields"] if f["field"] == "total")
     assert total["status"] == "derived"  # never read: calculated from the verified subtotal and tax
@@ -222,7 +225,7 @@ def test_provider_none_turns_vision_off_even_when_the_server_has_a_default(spy_a
 
 def test_without_headers_the_server_default_is_used(spy_app, blurred_bytes):
     client, seen, spy, _ = spy_app
-    assert with_headers(client, blurred_bytes).status_code == 201
+    assert with_headers(client, blurred_bytes).status_code == 200
     assert spy.calls > 0 and seen == []
 
 
@@ -259,11 +262,11 @@ def test_the_key_is_never_written_to_disk_or_storage(spy_app, blurred_bytes, tmp
 
 def test_a_rejected_user_key_is_reported_as_a_warning_not_hidden(tmp_path, blurred_bytes):
     http = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(401, text=f"bad {USER_KEY}")))
-    client = TestClient(create_app(data_dir=tmp_path / "data", vision=SpyVision(), http_client=http))
+    client = TestClient(create_app(inline_jobs=True, data_dir=tmp_path / "data", vision=SpyVision(), http_client=http))
     response = with_headers(
         client, blurred_bytes, **{"X-Vision-Provider": "openrouter", "X-Vision-Key": USER_KEY}
     )
-    assert response.status_code == 201
+    assert response.status_code == 200
     body = response.json()
     total = next(f for f in body["fields"] if f["field"] == "total")
     assert total["status"] == "derived"  # the vision step failed; the verified amounts still give the total
@@ -275,18 +278,19 @@ def test_no_warning_when_the_model_simply_cannot_read(tmp_path, blurred_bytes):
     http = httpx.Client(transport=httpx.MockTransport(
         lambda r: httpx.Response(200, json={"output": [{"type": "message", "content": [{"type": "output_text", "text": "UNKNOWN"}]}]})
     ))
-    client = TestClient(create_app(data_dir=tmp_path / "data", vision=SpyVision(), http_client=http))
+    client = TestClient(create_app(inline_jobs=True, data_dir=tmp_path / "data", vision=SpyVision(), http_client=http))
     response = with_headers(
         client, blurred_bytes, **{"X-Vision-Provider": "openrouter", "X-Vision-Key": USER_KEY}
     )
-    assert response.status_code == 201 and response.json()["warnings"] == []
+    assert response.status_code == 200 and response.json()["warnings"] == []
 
 
 # --- workspaces, deletion, stats and headers ---
 
 
 def test_the_workspace_cookie_is_httponly_samesite_lax_and_set_once(client, clean_bytes):
-    response = upload(client, "invoice.png", clean_bytes)
+    response = client.post("/api/documents", files={"file": ("invoice.png", clean_bytes)})
+    assert response.status_code == 202
     cookie = response.headers["set-cookie"].lower()
     assert "verix_ws=" in cookie and "httponly" in cookie and "samesite=lax" in cookie
     assert "path=/" in cookie and "max-age=31536000" in cookie and "secure" not in cookie
@@ -299,7 +303,7 @@ def test_the_cookie_is_secure_over_https(client):
 
 
 def test_an_invalid_cookie_is_replaced(tmp_path):
-    app = create_app(data_dir=tmp_path / "data", vision=NullVisionProvider())
+    app = create_app(inline_jobs=True, data_dir=tmp_path / "data", vision=NullVisionProvider())
     c = TestClient(app)
     response = c.get("/api/documents", headers={"Cookie": "verix_ws=short"})
     assert "verix_ws=" in response.headers["set-cookie"]
@@ -308,7 +312,7 @@ def test_an_invalid_cookie_is_replaced(tmp_path):
 
 def test_another_browser_cannot_see_or_open_the_document(client, clean_bytes, tmp_path):
     created = upload(client, "invoice.png", clean_bytes).json()
-    other = TestClient(create_app(data_dir=tmp_path / "data", vision=NullVisionProvider()))
+    other = TestClient(create_app(inline_jobs=True, data_dir=tmp_path / "data", vision=NullVisionProvider()))
     assert other.get("/api/documents").json() == []
     assert other.get(f"/api/documents/{created['id']}").status_code == 404
     assert other.get(f"/api/documents/{created['id']}/image").status_code == 404

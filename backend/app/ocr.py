@@ -1,11 +1,16 @@
 """Thin Tesseract wrapper returning words with 0..1 confidence and page coordinates."""
 
+import os
 from dataclasses import dataclass
 
 import cv2
 import numpy as np
 import pytesseract
 from pytesseract import Output
+
+# Tesseract's OpenMP threads spin when several OCR jobs run at once (background jobs make that normal): on 4 cores
+# three parallel pages took over 100 s instead of 1 s. One thread per Tesseract process, parallelism comes from jobs.
+os.environ.setdefault("OMP_THREAD_LIMIT", "1")
 
 BBox = tuple[int, int, int, int]
 REGION_PAD = 4

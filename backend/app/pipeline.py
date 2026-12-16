@@ -136,14 +136,16 @@ def run_document(
     now: Callable[[], datetime] | None = None,
     today: date | None = None,
     clock: Callable[[], float] | None = None,
+    loaded: LoadedPage | None = None,
 ) -> tuple[DocumentResult, np.ndarray]:
     """Load -> OCR (+ the PDF text layer) -> initial read -> heal. Returns the result and the page image.
 
+    `loaded` is the page when the caller already decoded it (the upload request does, to store the image).
     Raises loader.UnsupportedDocument for a file that cannot be read and OcrUnavailable when Tesseract is missing.
     """
     path = Path(path)
     today = today or date.today()
-    loaded = load_first_page(path)
+    loaded = loaded or load_first_page(path)
     initial, words = _initial_read(path, loaded, today)
     extra = {"clock": clock} if clock is not None else {}
     if now is not None:

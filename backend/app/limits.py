@@ -13,6 +13,7 @@ MAX_UPLOADS_PER_10MIN = 10_000
 DEFAULT_MAX_DOCS_PER_WORKSPACE = 200
 DEFAULT_MAX_OCR_JOBS = 2
 MAX_OCR_JOBS = 16
+DEFAULT_HISTORY_MAX_DOCS = 100
 WINDOW_SECONDS = 600
 
 
@@ -43,6 +44,11 @@ def max_docs_from_env(env: Mapping[str, str]) -> int:
 def max_ocr_jobs_from_env(env: Mapping[str, str]) -> int:
     """VERIX_MAX_OCR_JOBS: parallel OCR jobs, at least 1."""
     return _int_setting(env, "VERIX_MAX_OCR_JOBS", DEFAULT_MAX_OCR_JOBS, MAX_OCR_JOBS, minimum=1)
+
+
+def history_max_from_env(env: Mapping[str, str]) -> int:
+    """VERIX_HISTORY_MAX_DOCS: how many earlier documents of a workspace the history lookup reads, 0 = none."""
+    return _int_setting(env, "VERIX_HISTORY_MAX_DOCS", DEFAULT_HISTORY_MAX_DOCS, 10_000)
 
 
 def trust_proxy_from_env(env: Mapping[str, str]) -> bool:

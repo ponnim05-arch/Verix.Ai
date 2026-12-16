@@ -51,8 +51,18 @@ def from_history(name, final, sources=("b" * 32,)):
     )
 
 
+def follow(client, response):
+    """An upload answers 202 with only an id. With inline jobs the job is already finished, so GET the result.
+    Any other answer (a 4xx/5xx) is returned unchanged."""
+    if response.status_code != 202:
+        return response
+    body = response.json()
+    assert set(body) == {"id", "processing"} and body["processing"] == "queued", body
+    return client.get(f"/api/documents/{body['id']}")
+
+
 def make_client(tmp_path):
-    app = create_app(data_dir=tmp_path / "data", vision=NullVisionProvider())
+    app = create_app(inline_jobs=True, data_dir=tmp_path / "data", vision=NullVisionProvider())
     client = TestClient(app)
     client.get("/api/health")  # mints the workspace cookie
     return client, app

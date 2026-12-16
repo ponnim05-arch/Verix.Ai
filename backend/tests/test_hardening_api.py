@@ -11,7 +11,7 @@ SECRET = "sk-secret-key-material-9999"
 
 @pytest.fixture
 def client(tmp_path):
-    return TestClient(create_app(data_dir=tmp_path / "data", vision=NullVisionProvider()))
+    return TestClient(create_app(inline_jobs=True, data_dir=tmp_path / "data", vision=NullVisionProvider()))
 
 
 def post(client, headers=None, name="a.png", data=b"not an image"):
@@ -94,7 +94,7 @@ BUSY = "The server is busy. Try again in a moment."
 def make_client(tmp_path, monkeypatch, per_10min=None):
     if per_10min is not None:
         monkeypatch.setenv("VERIX_UPLOADS_PER_10MIN", str(per_10min))
-    app = create_app(data_dir=tmp_path / "data", vision=NullVisionProvider())
+    app = create_app(inline_jobs=True, data_dir=tmp_path / "data", vision=NullVisionProvider())
     return TestClient(app), app
 
 
@@ -169,7 +169,7 @@ def ip_client(tmp_path, monkeypatch, trust=None, per_ws=0, per_ip=2):
         monkeypatch.delenv("VERIX_TRUST_PROXY", raising=False)
     else:
         monkeypatch.setenv("VERIX_TRUST_PROXY", trust)
-    return TestClient(create_app(data_dir=tmp_path / "data", vision=NullVisionProvider()))
+    return TestClient(create_app(inline_jobs=True, data_dir=tmp_path / "data", vision=NullVisionProvider()))
 
 
 def fresh_post(client, headers=None):
@@ -217,7 +217,7 @@ def test_the_ip_limit_zero_is_off(tmp_path, monkeypatch):
 def test_the_default_ip_limit_is_sixty(tmp_path, monkeypatch):
     monkeypatch.delenv("VERIX_UPLOADS_PER_IP_10MIN", raising=False)
     monkeypatch.setenv("VERIX_UPLOADS_PER_10MIN", "0")
-    client = TestClient(create_app(data_dir=tmp_path / "data", vision=NullVisionProvider()))
+    client = TestClient(create_app(inline_jobs=True, data_dir=tmp_path / "data", vision=NullVisionProvider()))
     codes = [fresh_post(client).status_code for _ in range(61)]
     assert codes[:60] == [422] * 60 and codes[60] == 429
 
@@ -226,36 +226,36 @@ def test_the_document_cap_is_a_409_telling_the_user_to_delete_some(tmp_path, mon
     monkeypatch.setenv("VERIX_MAX_DOCS_PER_WORKSPACE", "2")
     monkeypatch.setenv("VERIX_UPLOADS_PER_10MIN", "0")
     monkeypatch.setenv("VERIX_UPLOADS_PER_IP_10MIN", "0")
-    client = TestClient(create_app(data_dir=tmp_path / "data", vision=NullVisionProvider()))
-    assert client.post("/api/samples/clean").status_code == 201
-    assert client.post("/api/samples/clean").status_code == 201
+    client = TestClient(create_app(inline_jobs=True, data_dir=tmp_path / "data", vision=NullVisionProvider()))
+    assert client.post("/api/samples/clean").status_code == 202
+    assert client.post("/api/samples/clean").status_code == 202
     full = client.post("/api/samples/clean")
     assert full.status_code == 409
     assert full.json() == {"detail": "This workspace holds the maximum number of documents. Delete some documents and try again."}
     doc = client.get("/api/documents").json()[0]
     assert client.delete(f"/api/documents/{doc['id']}").status_code == 204
-    assert client.post("/api/samples/clean").status_code == 201
+    assert client.post("/api/samples/clean").status_code == 202
     other = TestClient(client.app)  # another workspace is not affected
-    assert other.post("/api/samples/clean").status_code == 201
+    assert other.post("/api/samples/clean").status_code == 202
 
 
 def test_the_document_cap_zero_is_off(tmp_path, monkeypatch):
     monkeypatch.setenv("VERIX_MAX_DOCS_PER_WORKSPACE", "0")
-    client = TestClient(create_app(data_dir=tmp_path / "data", vision=NullVisionProvider()))
+    client = TestClient(create_app(inline_jobs=True, data_dir=tmp_path / "data", vision=NullVisionProvider()))
     assert client.app.state.max_docs == 0
 
 
 def test_the_document_cap_defaults_to_200(tmp_path, monkeypatch):
     monkeypatch.delenv("VERIX_MAX_DOCS_PER_WORKSPACE", raising=False)
-    assert create_app(data_dir=tmp_path / "data", vision=NullVisionProvider()).state.max_docs == 200
+    assert create_app(inline_jobs=True, data_dir=tmp_path / "data", vision=NullVisionProvider()).state.max_docs == 200
 
 
 def test_the_ocr_job_cap_is_configurable_and_defaults_to_two(tmp_path, monkeypatch):
     monkeypatch.delenv("VERIX_MAX_OCR_JOBS", raising=False)
-    app = create_app(data_dir=tmp_path / "a", vision=NullVisionProvider())
+    app = create_app(inline_jobs=True, data_dir=tmp_path / "a", vision=NullVisionProvider())
     assert [app.state.ocr_slots.acquire(blocking=False) for _ in range(3)] == [True, True, False]
     monkeypatch.setenv("VERIX_MAX_OCR_JOBS", "1")
-    app = create_app(data_dir=tmp_path / "b", vision=NullVisionProvider())
+    app = create_app(inline_jobs=True, data_dir=tmp_path / "b", vision=NullVisionProvider())
     assert [app.state.ocr_slots.acquire(blocking=False) for _ in range(2)] == [True, False]
 
 
@@ -264,10 +264,12 @@ def test_a_non_ascii_vision_gstin_is_not_a_500(tmp_path):
         def read_region(self, image, field):
             return "२७AAPFU0939F1ZV" if field == "gstin" else None
 
-    client = TestClient(create_app(data_dir=tmp_path / "data", vision=Vision()), raise_server_exceptions=False)
+    client = TestClient(create_app(inline_jobs=True, data_dir=tmp_path / "data", vision=Vision()), raise_server_exceptions=False)
     response = client.post("/api/samples/bad_gstin")
-    assert response.status_code == 201
-    gstin = next(f for f in response.json()["fields"] if f["field"] == "gstin")
+    assert response.status_code == 202
+    body = client.get(f"/api/documents/{response.json()['id']}").json()
+    assert body["processing"] == "done"
+    gstin = next(f for f in body["fields"] if f["field"] == "gstin")
     assert gstin["status"] == "not_recoverable" and gstin["final_value"] is None
 
 
@@ -295,14 +297,17 @@ def test_a_password_protected_or_empty_pdf_gets_a_fixed_message(client, tmp_path
     assert response.json()["detail"].startswith("Cannot read this document")
 
 
-def test_ocr_unavailable_is_a_fixed_503(client, monkeypatch):
-    from app import main
+def test_ocr_unavailable_is_a_fixed_message_on_a_failed_document(client, monkeypatch):
+    from app import jobs
     from app.pipeline import OcrUnavailable
 
     def boom(*a, **k):
         raise OcrUnavailable("/usr/bin/tesseract missing")
 
-    monkeypatch.setattr(main, "run_document", boom)
+    monkeypatch.setattr(jobs, "run_document", boom)
     response = client.post("/api/samples/clean")
-    assert response.status_code == 503
-    assert response.json() == {"detail": "Text recognition is unavailable on the server."}
+    assert response.status_code == 202  # the reading happens in the job
+    body = client.get(f"/api/documents/{response.json()['id']}").json()
+    assert body["processing"] == "failed"
+    assert body["warnings"] == ["Text recognition is unavailable on the server."]
+    assert "tesseract" not in str(body).lower().replace("text recognition", "")

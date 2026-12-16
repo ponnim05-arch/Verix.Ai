@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,7 +20,6 @@ from fastapi.exceptions import RequestValidationError
 from fastapi import FastAPI, Header, HTTPException, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
 
-from app.events import build_events
 from app.db import DocumentSummary, StorageUnavailable, Store
 from app.export import to_csv
 from app.pdf_report import render_pdf
@@ -29,13 +29,15 @@ from app.limits import (
     client_ip,
     ip_limit_from_env,
     limit_from_env,
+    history_max_from_env,
     max_docs_from_env,
     max_ocr_jobs_from_env,
     trust_proxy_from_env,
 )
 from app.loader import SUPPORTED_SUFFIXES, UnsupportedDocument
 from app.heal import HealLimits
-from app.pipeline import OcrUnavailable, run_document
+from app.jobs import STALE_UPLOAD_SECONDS, JobRunner, new_stub
+from app.loader import load_first_page
 from app.recovery import NullVisionProvider, VisionProvider
 from app.samples import SAMPLE_NAMES, SAMPLES, render_sample
 from app.schema import DocumentResult
@@ -47,7 +49,6 @@ MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 UPLOAD_OVERHEAD_BYTES = 64 * 1024  # multipart framing around the file
 EXPORT_FORMATS = {"json": "application/json", "csv": "text/csv; charset=utf-8", "pdf": "application/pdf"}
 BUSY_MESSAGE = "The server is busy. Try again in a moment."
-OCR_UNAVAILABLE_MESSAGE = "Text recognition is unavailable on the server."
 RATE_MESSAGE = "Too many uploads. Wait a few minutes and try again."
 FULL_MESSAGE = "This workspace holds the maximum number of documents. Delete some documents and try again."
 WORKSPACE_COOKIE = "verix_ws"
@@ -66,6 +67,17 @@ def _configure_logging() -> None:
     logger.setLevel(logging.INFO)
 
 
+def _sweep_stale_uploads(uploads: Path) -> None:
+    """A crash can leave a plaintext temp file behind: remove the ones nobody can still be using."""
+    cutoff = time.time() - STALE_UPLOAD_SECONDS
+    for path in uploads.glob("*"):
+        try:
+            if path.is_file() and path.stat().st_mtime < cutoff:
+                path.unlink()
+        except OSError:
+            pass
+
+
 def workspace_key(token: str) -> str:
     """The database only ever sees this hash, never the cookie token."""
     return hashlib.sha256(token.encode()).hexdigest()
@@ -76,6 +88,7 @@ def create_app(
     vision: VisionProvider | None = None,
     http_client: httpx.Client | None = None,
     store: Store | None = None,
+    inline_jobs: bool = False,
 ) -> FastAPI:
     _configure_logging()
     data_dir = Path(data_dir or os.environ.get("VERIX_DATA_DIR", "./data"))
@@ -92,6 +105,17 @@ def create_app(
     upload_limiter = SlidingWindowLimiter(limit_from_env(os.environ))
     ip_limiter = SlidingWindowLimiter(ip_limit_from_env(os.environ))
     trust_proxy = trust_proxy_from_env(os.environ)
+    runner = JobRunner(
+        store, HealLimits.from_env(os.environ), inline=inline_jobs, slots=app.state.ocr_slots, uploads=uploads,
+        history_max=history_max_from_env(os.environ),
+    )
+    app.state.jobs = runner
+    app.router.add_event_handler("shutdown", runner.shutdown)
+    _sweep_stale_uploads(uploads)
+    if inline_jobs:  # tests: deterministic, finished before create_app returns
+        runner.resubmit_queued()
+    else:
+        threading.Thread(target=runner.resubmit_queued, daemon=True, name="verix-resubmit").start()
 
     @app.middleware("http")
     async def workspace_and_headers(request: Request, call_next):
@@ -148,11 +172,15 @@ def create_app(
 
     def process_bytes(
         request: Request, data: bytes, filename: str, suffix: str, provider: VisionProvider, label: str
-    ) -> DocumentResult:
-        """The one processing path for uploads and samples: limits, temp file, pipeline, storage."""
+    ) -> dict:
+        """The one path for uploads and samples: limits, temp file, page decode, a stored stub, then the job.
+
+        The OCR slot taken here belongs to the job from the moment it is handed over: the job frees it when it ends.
+        """
         slots: threading.BoundedSemaphore = app.state.ocr_slots
         if not slots.acquire(blocking=False):
             raise HTTPException(429, BUSY_MESSAGE, headers={"Retry-After": "5"})
+        handed_over = False
         try:
             # The per-IP limit comes first: a client that sends no cookie gets a new workspace each time.
             address = client_ip(
@@ -170,28 +198,26 @@ def create_app(
             temp = uploads / f"{uuid.uuid4().hex}{suffix}"
             temp.write_bytes(data)
             try:
+                loaded = load_first_page(temp)
+                ok, png = cv2.imencode(".png", loaded.image)
+                if not ok:
+                    raise HTTPException(500, "Could not store the page image.")
+                doc_id = uuid.uuid4().hex
+                store.save(request.state.workspace, new_stub(doc_id, filename), png.tobytes())
                 collector = ErrorCollector(provider, label)
                 vision = None if isinstance(provider, NullVisionProvider) else collector  # none: steps logged as skipped
-                # history is wired with the background jobs (Task 6); until then a document heals on its own
-                result, page = run_document(temp, vision=vision, limits=HealLimits.from_env(os.environ))
-                result.warnings.extend(collector.errors)
+                handed_over = True  # submit takes over the temp file and the slot, whatever happens next
+                runner.submit(request.state.workspace, doc_id, temp, vision, loaded, holds_slot=True)
             except UnsupportedDocument as exc:
                 log.info("unreadable document: %s", exc)
                 raise HTTPException(422, exc.public) from exc
-            except OcrUnavailable as exc:
-                log.error("OCR unavailable: %s", exc)
-                raise HTTPException(503, OCR_UNAVAILABLE_MESSAGE) from exc
             finally:
-                temp.unlink(missing_ok=True)
-            result.filename = filename
-            result.events = build_events(result, datetime.now(timezone.utc))
-            ok, png = cv2.imencode(".png", page)
-            if not ok:
-                raise HTTPException(500, "Could not store the page image.")
-            store.save(request.state.workspace, result, png.tobytes())
-            return result
+                if not handed_over:
+                    temp.unlink(missing_ok=True)
+            return {"id": doc_id, "processing": "queued"}
         finally:
-            slots.release()
+            if not handed_over:
+                slots.release()
 
     @app.exception_handler(RequestValidationError)
     def invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
@@ -202,14 +228,14 @@ def create_app(
     def health() -> dict:
         return {"status": "ok"}
 
-    @app.post("/api/documents", status_code=201)
+    @app.post("/api/documents", status_code=202)
     def upload_document(
         request: Request,
         file: UploadFile,
         x_vision_provider: Annotated[str | None, Header()] = None,
         x_vision_key: Annotated[str | None, Header()] = None,
         x_vision_model: Annotated[str | None, Header()] = None,
-    ) -> DocumentResult:
+    ) -> dict:
         provider, label = choose_vision(x_vision_provider, x_vision_key, x_vision_model)
         original = Path(file.filename or "upload").name
         suffix = Path(original).suffix.lower()
@@ -224,14 +250,14 @@ def create_app(
     def list_samples() -> list[dict]:
         return [{"name": s.name, "title": s.title, "description": s.description} for s in SAMPLES]
 
-    @app.post("/api/samples/{name}", status_code=201)
+    @app.post("/api/samples/{name}", status_code=202)
     def create_sample(
         request: Request,
         name: str,
         x_vision_provider: Annotated[str | None, Header()] = None,
         x_vision_key: Annotated[str | None, Header()] = None,
         x_vision_model: Annotated[str | None, Header()] = None,
-    ) -> DocumentResult:
+    ) -> dict:
         provider, label = choose_vision(x_vision_provider, x_vision_key, x_vision_model)
         if name not in SAMPLE_NAMES:
             raise HTTPException(404, "Sample not found.")

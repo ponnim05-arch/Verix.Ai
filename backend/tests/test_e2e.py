@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
+from docfactory import follow
 from make_fixtures import make_invoice
 
 S, T = Decimal("21186"), Decimal("3814")
@@ -23,7 +24,7 @@ class StandInVision:
 
 
 def post(client, path):
-    return client.post("/api/documents", files={"file": (path.name, path.read_bytes())})
+    return follow(client, client.post("/api/documents", files={"file": (path.name, path.read_bytes())}))
 
 
 def field(body, name):
@@ -47,13 +48,13 @@ def fixtures(tmp_path):
 def no_key_client(tmp_path, monkeypatch):
     for var in ("VERIX_VISION_PROVIDER", "OPENROUTER_API_KEY"):
         monkeypatch.delenv(var, raising=False)
-    return TestClient(create_app(data_dir=tmp_path / "data"))
+    return TestClient(create_app(inline_jobs=True, data_dir=tmp_path / "data"))
 
 
 @pytest.fixture
 def vision_client(tmp_path):
     vision = StandInVision()
-    return TestClient(create_app(data_dir=tmp_path / "data", vision=vision)), vision
+    return TestClient(create_app(inline_jobs=True, data_dir=tmp_path / "data", vision=vision)), vision
 
 
 def test_e2e_clean_invoice_has_nothing_not_recoverable(vision_client, fixtures):

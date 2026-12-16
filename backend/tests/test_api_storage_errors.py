@@ -29,7 +29,7 @@ def backend(tmp_path):
 
 
 def make_client(tmp_path, backend, **kwargs):
-    app = create_app(data_dir=tmp_path / "data", vision=NullVisionProvider(), store=Store(backend))
+    app = create_app(inline_jobs=True, data_dir=tmp_path / "data", vision=NullVisionProvider(), store=Store(backend))
     return TestClient(app, **kwargs)
 
 
@@ -110,7 +110,7 @@ def test_default_store_builds_an_encrypted_sqlite_in_the_data_dir(tmp_path, monk
     monkeypatch.delenv("VERIX_ENCRYPTION_KEY", raising=False)
     monkeypatch.delenv("VERIX_REQUIRE_KEY", raising=False)
     monkeypatch.delenv("VERIX_DB_PATH", raising=False)
-    create_app(data_dir=tmp_path / "data", vision=NullVisionProvider())
+    create_app(inline_jobs=True, data_dir=tmp_path / "data", vision=NullVisionProvider())
     assert (tmp_path / "data" / "verix.sqlite3").exists()
     assert (tmp_path / "data" / "verix.key").exists()
 
@@ -118,7 +118,7 @@ def test_default_store_builds_an_encrypted_sqlite_in_the_data_dir(tmp_path, monk
 def test_default_store_honours_the_db_path(tmp_path, monkeypatch):
     monkeypatch.setattr("app.main.make_store", real_make_store)
     monkeypatch.setenv("VERIX_DB_PATH", str(tmp_path / "elsewhere" / "x.db"))
-    create_app(data_dir=tmp_path / "data", vision=NullVisionProvider())
+    create_app(inline_jobs=True, data_dir=tmp_path / "data", vision=NullVisionProvider())
     assert (tmp_path / "elsewhere" / "x.db").exists()
 
 
@@ -126,7 +126,7 @@ def test_an_invalid_key_never_echoes_its_value(tmp_path, monkeypatch):
     monkeypatch.setattr("app.main.make_store", real_make_store)
     monkeypatch.setenv("VERIX_ENCRYPTION_KEY", "SECRET-KEY-123")
     with pytest.raises(KeyConfigError, match="VERIX_ENCRYPTION_KEY") as exc:
-        create_app(data_dir=tmp_path / "data", vision=NullVisionProvider())
+        create_app(inline_jobs=True, data_dir=tmp_path / "data", vision=NullVisionProvider())
     assert "SECRET-KEY-123" not in str(exc.value)
 
 
@@ -135,4 +135,4 @@ def test_a_missing_key_with_require_key_fails_to_start(tmp_path, monkeypatch):
     monkeypatch.delenv("VERIX_ENCRYPTION_KEY", raising=False)
     monkeypatch.setenv("VERIX_REQUIRE_KEY", "1")
     with pytest.raises(KeyConfigError, match="VERIX_ENCRYPTION_KEY"):
-        create_app(data_dir=tmp_path / "data", vision=NullVisionProvider())
+        create_app(inline_jobs=True, data_dir=tmp_path / "data", vision=NullVisionProvider())

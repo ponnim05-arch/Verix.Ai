@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.main import create_app
 from app.recovery import NullVisionProvider
+from docfactory import follow
 from make_fixtures import make_invoice
 
 S, T = Decimal("21186"), Decimal("3814")
@@ -17,7 +18,7 @@ S, T = Decimal("21186"), Decimal("3814")
 
 @pytest.fixture
 def app(tmp_path):
-    return create_app(data_dir=tmp_path / "data", vision=NullVisionProvider())
+    return create_app(inline_jobs=True, data_dir=tmp_path / "data", vision=NullVisionProvider())
 
 
 @pytest.fixture
@@ -40,8 +41,10 @@ def blurred_bytes(tmp_path_factory):
 
 
 def upload(client, name, data):
-    response = client.post("/api/documents", files={"file": (name, data)})
-    assert response.status_code == 201, response.text
+    created = client.post("/api/documents", files={"file": (name, data)})
+    assert created.status_code == 202, created.text
+    response = follow(client, created)
+    assert response.status_code == 200, response.text
     return response.json()
 
 

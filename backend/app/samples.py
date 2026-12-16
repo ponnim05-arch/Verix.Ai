@@ -24,6 +24,7 @@ FONT_CANDIDATES = (
 FONT_PATH = FONT_CANDIDATES[0]
 LABEL_X, VALUE_X = 150, 650
 BLUR_RADIUS = 14
+SMUDGE_RADIUS = 5  # a smudged text line: OCR still reads something, but not reliably
 VALID_GSTIN = "27AAPFU0939F1ZV"
 
 # The vendor header printed at the top of every sample invoice.
@@ -298,6 +299,34 @@ def make_blurred_photo(name: str) -> bytes:
     photo = photo.filter(ImageFilter.GaussianBlur(1.3))
     noise = Image.effect_noise(photo.size, 14).convert("RGB")
     return _png(Image.blend(photo, noise, 0.06))
+
+
+def make_variant(
+    name: str = "clean", *, texts: dict[str, str] | None = None, smudge: tuple[str, ...] = (), omit: tuple[str, ...] = (),
+) -> tuple[bytes, dict[str, str]]:
+    """PNG of sample `name` with single-line fields changed: `texts` replaces what is printed for a field,
+    `smudge` blurs that field's line until OCR reads it unreliably, `omit` leaves it off the page (`vendor_address` removes both address lines). Returns the PNG and the
+    strings now printed (a smudged field is still listed, an omitted one is not)."""
+    items, truth = invoice_items(subtotal=_SUBTOTAL, tax=_TAX, **{k: v for k, v in _OPTIONS[name].items() if k != "blur_total"})
+    lines = {field: next(i for i in items if i.text == text and i.x == (LABEL_X if field == "vendor_name" else VALUE_X))
+             for field, text in truth.items() if field != "vendor_address"}
+    for field, text in (texts or {}).items():
+        items[items.index(lines[field])] = lines[field] = Item(lines[field].x, lines[field].y, text, lines[field].size)
+        truth[field] = text
+    for field in omit:
+        gone = [i for i in items if i.text in ADDRESS_LINES] if field == "vendor_address" else [lines[field]]
+        for item in gone:
+            items.remove(item)
+        del truth[field]
+    image = Image.new("RGB", PAGE_SIZE, "white")
+    draw = ImageDraw.Draw(image)
+    for item in items:
+        draw.text((item.x, item.y), item.text, fill="black", font=_font(item.size))
+    for field in smudge:
+        line = lines[field]
+        box = (line.x - 10, line.y - 10, 1600, line.y + line.size + 30)
+        image.paste(image.crop(box).filter(ImageFilter.GaussianBlur(SMUDGE_RADIUS)), box[:2])
+    return _png(image), truth
 
 
 def _truth_of(name: str) -> dict[str, str]:

@@ -17,7 +17,7 @@ DOC = "a" * 32
 
 @pytest.fixture
 def client(tmp_path):
-    return TestClient(create_app(data_dir=tmp_path / "data", vision=NullVisionProvider()))
+    return TestClient(create_app(inline_jobs=True, data_dir=tmp_path / "data", vision=NullVisionProvider()))
 
 
 @pytest.mark.parametrize("method", ["PUT", "DELETE"])

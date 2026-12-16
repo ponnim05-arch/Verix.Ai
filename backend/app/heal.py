@@ -279,7 +279,8 @@ class _Healer:
     def __init__(self, result: DocumentResult, image: np.ndarray, text_words: list[Word] | None,
                  vision: VisionProvider | None, history: list[HistoryDoc] | None, limits: HealLimits,
                  clock: Callable[[], float], now: Callable[[], datetime],
-                 progress: Callable[[Event], None] | None, today: date):
+                 progress: Callable[[Event], None] | None, today: date, rereads: bool = True):
+        self.rereads = rereads
         self.result = result.model_copy(deep=True)
         self.image, self.vision, self.history, self.limits = image, vision, history or [], limits
         self.clock, self.now, self.progress, self.today = clock, now, progress, today
@@ -662,10 +663,11 @@ class _Healer:
 
     def heal(self) -> DocumentResult:
         before = {name: (t.record.status, len(t.history)) for name, t in self.tracks.items()}
-        self.text_layer_conflicts()
+        if self.rereads:
+            self.text_layer_conflicts()
         for _ in range(MAX_PASSES):
             changed = False
-            for name in self.order():
+            for name in self.order() if self.rereads else ():
                 changed |= self.reread(name)
             for name in DERIVABLE:
                 changed |= self.derive(name)
@@ -758,12 +760,15 @@ def heal_document(
     now: Callable[[], datetime] = utcnow,
     progress: Callable[[Event], None] | None = None,
     today: date | None = None,
+    rereads: bool = True,
 ) -> DocumentResult:
     """Heal every field of `result` the first read could not confirm (see the module docstring). Returns a new
     result; `result` is not modified. `image` is the page the fields' regions refer to; `text_words` the PDF text
     layer (a second reading, judged by the gate, never merged); `vision` may be None (vision steps are logged as
     skipped); `history` the verified fields of earlier documents of the same workspace, newest first. `words` (the
     page's OCR words) is accepted for callers that have them; the regions on the records are what is re-read.
+    `rereads=False` runs only the derive and history strategies (used to retry a finished document when a related
+    document arrives): nothing is read again and no re-read attempt is logged.
     """
     today = today or (date.fromisoformat(result.validated_on) if result.validated_on else date.today())
-    return _Healer(result, image, text_words, vision, history, limits, clock, now, progress, today).heal()
+    return _Healer(result, image, text_words, vision, history, limits, clock, now, progress, today, rereads).heal()
