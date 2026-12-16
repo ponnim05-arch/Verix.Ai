@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   ApiError,
+  POLL_LIMIT_MS,
   deleteAll,
   deleteDocument,
   exportUrl,
@@ -46,6 +47,53 @@ it('never puts the key in the URL', async () => {
   saveSettings({ provider: 'nvidia', apiKey: 'nvapi-secret', model: '' })
   await uploadDocument(new File(['x'], 'a.png'))
   expect(String(fetchMock.mock.calls[0][0])).not.toContain('nvapi-secret')
+})
+
+describe('following an upload job', () => {
+  const reply = (body: unknown, status = 200) => ({ ok: true, status, json: async () => body })
+
+  afterEach(() => vi.useRealTimers())
+
+  it('polls the document until it is done and returns the finished result', async () => {
+    vi.useFakeTimers()
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(reply({ id: 'j1', processing: 'queued' }, 202))
+      .mockResolvedValueOnce(reply({ id: 'j1', processing: 'running', fields: [] }))
+      .mockResolvedValueOnce(reply({ id: 'j1', processing: 'done', fields: [{ field: 'total' }] }))
+    vi.stubGlobal('fetch', fetchMock)
+    const pending = uploadDocument(new File(['x'], 'a.png'))
+    await vi.advanceTimersByTimeAsync(2500)
+    const result = await pending
+    expect(result.processing).toBe('done')
+    expect(fetchMock.mock.calls.map((c) => c[0])).toEqual(['/api/documents', '/api/documents/j1', '/api/documents/j1'])
+  })
+
+  it('returns a failed job too, so the page can show what happened', async () => {
+    vi.useFakeTimers()
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(reply({ id: 'j2', processing: 'queued' }, 202))
+      .mockResolvedValueOnce(reply({ id: 'j2', processing: 'failed', fields: [] }))
+    vi.stubGlobal('fetch', fetchMock)
+    const pending = runSample('clean')
+    await vi.advanceTimersByTimeAsync(1500)
+    expect((await pending).processing).toBe('failed')
+  })
+
+  it('stops waiting after the limit instead of polling forever', async () => {
+    vi.useFakeTimers()
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(reply({ id: 'j3', processing: 'queued' }, 202))
+      .mockResolvedValue(reply({ id: 'j3', processing: 'running', fields: [] }))
+    vi.stubGlobal('fetch', fetchMock)
+    const pending = uploadDocument(new File(['x'], 'a.png')).catch((e) => e)
+    await vi.advanceTimersByTimeAsync(POLL_LIMIT_MS + 5000)
+    const error = await pending
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error.message).toMatch(/taking too long/i)
+  })
 })
 
 describe('library and export calls', () => {
