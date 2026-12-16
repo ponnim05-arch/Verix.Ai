@@ -16,7 +16,8 @@ from app.main import create_app, workspace_key
 from app.recovery import NullVisionProvider
 from app.rules import gstin_check_char
 from app.samples import VALID_GSTIN, VENDOR_NAME, make_variant, render_sample
-from app.schema import DocumentResult, Event
+from app.pipeline import process_document
+from app.schema import DocumentResult, Event, FieldStatus
 
 RETRY_TEXT = "Retried automatically after a related document arrived"
 FAILED_WARNING = "Processing failed. The document could not be read."
@@ -408,6 +409,80 @@ def test_legacy_queued_rows_are_resubmitted_at_startup(tmp_path, monkeypatch, sq
     assert done.processing == "done" and done.filename == "legacy.png" and len(done.fields) == 12
     assert store.iter_queued() == []
     assert app.state.jobs is not None
+
+
+def test_the_final_timeline_keeps_the_live_steps(client):
+    body = upload(client, render_sample("missing_total"))
+    messages = [e["message"] for e in body["events"]]
+    assert messages[0] == "Document uploaded and queued for reading"
+    assert "Read total: " not in " ".join(messages) and "Could not read total" in messages  # page 1 as it was read
+    # the total had no reading at all: its first (and only) healing step, a calculation, is still on the timeline
+    assert any(m.startswith("Total ") and "-> calculated from verified amounts -> '25,000.00' -> derived (" in m
+               for m in messages), messages
+    assert not any("Calculation of" in m or "no reading" in m or "nothing read -> skipped" in m for m in messages)
+    assert messages[-1].startswith("Verification finished:")
+    assert messages.index("Could not read total") < next(i for i, m in enumerate(messages) if "-> derived" in m)
+
+
+def _legacy_row(tmp_path, doc_id):
+    """A result exactly as the human-review version stored it for the clean sample: a verified total, a vendor name
+    awaiting review (misread, one earlier re-read), its old timeline and recovery events."""
+    path = tmp_path / "legacy-source.png"
+    path.write_bytes(render_sample("clean"))
+    read = {f.field: f for f in process_document(path).fields}
+    vendor, total = read["vendor_name"], read["total"]
+    return {
+        "id": doc_id, "filename": "legacy.png",
+        "fields": [
+            {"field": "total", "original_value": total.original_value, "final_value": total.final_value,
+             "status": "verified", "source": total.source.model_dump(), "recovery_history": [], "state": "verified",
+             "verification": "totals ok", "reviewed_by": None, "review": None},
+            {"field": "vendor_name", "original_value": "Bharat 0ff1ce Supp1ies", "final_value": None,
+             "status": "needs_review", "source": vendor.source.model_dump(), "state": "pending", "verification": None,
+             "reviewed_by": None, "review": None,
+             "recovery_history": [
+                 {"attempt": 1, "method": "ocr", "result": "Bharat 0ff1ce Supp1ies", "confidence": 0.41},
+                 {"attempt": 2, "method": "alt_ocr", "result": "Bharat 0ffice Supp1ies", "confidence": 0.52}]},
+        ],
+        "rule_results": [], "warnings": [],
+        "events": [
+            {"at": "2025-01-01T00:00:00Z", "kind": "upload", "message": "Document uploaded and page 1 read"},
+            {"at": "2025-01-01T00:00:01Z", "kind": "recovery", "field": "vendor_name",
+             "message": "Alternative OCR of vendor_name: read Bharat 0ffice Supp1ies"},
+        ],
+        "recovery_events": [
+            {"id": "r0-vendor_name-2", "run": 0, "at": "2025-01-01T00:00:01Z", "field": "vendor_name", "attempt": 2,
+             "original_value": "Bharat 0ff1ce Supp1ies", "detected_error": "e", "error_category": "low_confidence",
+             "diagnosis": "d", "method": "alt_ocr", "recovered_value": "Bharat 0ffice Supp1ies",
+             "confidence_before": 0.41, "confidence_after": 0.52, "validation_result": "not_checked",
+             "outcome": "human_review_required"}],
+        "outcome": "needs_review",
+    }
+
+
+def test_a_requeued_legacy_row_keeps_its_history_and_readings(tmp_path, monkeypatch, sqlite_backend):
+    store = Store(sqlite_backend)
+    doc_id, ws = "c" * 32, "w" * 64
+    row = _legacy_row(tmp_path, doc_id)
+    sqlite_backend.insert_document(ws, {"id": doc_id, "filename": "legacy.png", "result": row,
+                                        "image": render_sample("clean"), "verified": 1, "healed": 0, "filled": 0,
+                                        "not_recoverable": 1, "processing": "queued"})
+    assert store.iter_queued() == [(ws, doc_id)]
+    make_app(tmp_path, monkeypatch, inline=True, store=store)
+    done = store.get(ws, doc_id)
+    assert done.processing == "done"
+    by = {f.field: f for f in done.fields}
+    assert set(by) == {"total", "vendor_name"}  # healed in place: the old readings are not replaced by a new read
+    assert by["total"].status == FieldStatus.VERIFIED and by["total"].final_value == row["fields"][0]["final_value"]
+    vendor = by["vendor_name"]
+    assert vendor.original_value == "Bharat 0ff1ce Supp1ies"
+    assert [(a.method, a.result) for a in vendor.recovery_history[:2]] == [
+        ("ocr", "Bharat 0ff1ce Supp1ies"), ("alt_ocr", "Bharat 0ffice Supp1ies")]
+    assert [a.method for a in vendor.recovery_history].count("alt_ocr") == 1  # the same re-read is not repeated
+    assert [e.message for e in done.events[:2]] == [e["message"] for e in row["events"]]  # appended, not replaced
+    assert done.events[-1].message.startswith("Verification finished:")
+    assert done.recovery_events[0].id == "r0-vendor_name-2"
+    assert all(e.run >= 1 for e in done.recovery_events[1:])
 
 
 def test_startup_resubmission_runs_in_a_background_thread_when_not_inline(tmp_path, monkeypatch, sqlite_backend):

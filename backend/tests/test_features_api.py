@@ -59,7 +59,9 @@ def test_upload_result_has_a_server_built_timeline(client, clean_bytes):
     doc = upload(client, "invoice.png", clean_bytes)
     kinds = [e["kind"] for e in doc["events"]]
     assert kinds[0] == "upload" and kinds.count("upload") == 1
-    assert kinds.count("ocr") == 12
+    reads = [e for e in doc["events"] if e["kind"] == "ocr"]
+    assert [e["message"] for e in reads if not e.get("field")] == ["Reading the page"]
+    assert len([e for e in reads if e.get("field")]) == 12  # one line per field as page 1 was read
     assert kinds.count("rule") == 4 + 1  # four rule results plus the closing summary
     assert doc["events"][-1]["message"].startswith("Verification finished:") and doc["events"][-1]["message"].endswith("0 not recoverable")
     assert all(e["at"].endswith("Z") for e in doc["events"])

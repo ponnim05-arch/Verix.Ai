@@ -377,7 +377,12 @@ class _Healer:
             method=method, recovered_value=text, confidence_before=track.orig_conf, confidence_after=conf,
             validation_result=state, outcome=outcome,
         ))
-        got = f"'{_short(text)}'" if text else "nothing read"
+        if outcome == "skipped":
+            got = "not run"
+        elif text:
+            got = f"'{_short(text)}'"
+        else:  # a calculation or a lookup reads nothing: say what came of it
+            got = {"derive": "no answer", "history": "no match"}.get(method, "nothing read")
         label = field_label(field)
         message = f"{label[0].upper()}{label[1:]} {_STATE[diag.category]} -> {_STEP[method]} -> {got} -> {verdict}"
         self.say(field, "vision" if method == "vision_model" else "recovery", message)
@@ -550,7 +555,7 @@ class _Healer:
             track.tried.add(key)
             if method == "vision_model" and (why := self.vision_skip()):
                 track.skipped[method] = why
-                self.log(field, diag, method, None, None, "not_checked", "skipped", f"skipped: {why}",
+                self.log(field, diag, method, None, None, "not_checked", "skipped", f"skipped ({why})",
                          note=f"Vision step skipped: {why}.")
                 continue
             if pending is not None:

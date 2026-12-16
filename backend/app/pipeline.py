@@ -19,9 +19,10 @@ import pytesseract
 from app.config import FIELDS, OPTIONAL_FIELDS
 from app.confidence import ACCEPT_THRESHOLD
 from app.derived import ensure_derived
+from app.events import read_events
 from app.extract import detect_tax_inclusive, extract_candidates
 from app.heal import (  # noqa: F401  (field_confidence is re-exported for callers of the pipeline)
-    AWAITING_HEALING, NOT_FOUND, RULE_FIELDS, HealLimits, confident_note, field_confidence, heal_document, judge,
+    AWAITING_HEALING, NOT_FOUND, RULE_FIELDS, HealLimits, confident_note, field_confidence, heal_document, judge, utcnow,
 )
 from app.history import HistoryDoc
 from app.loader import LoadedPage, load_first_page
@@ -147,6 +148,9 @@ def run_document(
     today = today or date.today()
     loaded = loaded or load_first_page(path)
     initial, words = _initial_read(path, loaded, today)
+    if progress is not None:
+        for event in read_events(initial, (now or utcnow)()):
+            progress(event)
     extra = {"clock": clock} if clock is not None else {}
     if now is not None:
         extra["now"] = now

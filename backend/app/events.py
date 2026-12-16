@@ -1,4 +1,6 @@
-"""The audit timeline of one processed document, built from its result.
+"""The audit timeline of one processed document: the job streams the upload, the page reading and every healing
+step live (heal.py words each step with its real outcome); these builders add the page-1 readings and the closing
+rule lines. A finished timeline is appended to, never rebuilt.
 
 Messages carry field names and machine readings only. Never a filename.
 """
@@ -15,20 +17,6 @@ _RULE_LABELS = {
     "date": "Date check",
     "gstin": "GSTIN check",
 }
-_STEP_LABELS = {
-    "enhance_reocr": "Enhanced re-read of",
-    "alt_ocr": "Alternative OCR of",
-    "vision_model": "Vision model read of",
-    "preprocess_contrast": "Contrast-enhanced re-read of",
-    "preprocess_deskew": "Deskewed re-read of",
-    "preprocess_binarize": "Binarized re-read of",
-    "text_layer": "Text-layer read of",
-    "constrained": "Constrained re-read of",
-    "derive": "Calculation of",
-    "history": "History lookup for",
-}
-
-
 def iso_utc(moment: datetime) -> str:
     """UTC ISO-8601 with a Z suffix, whole seconds. A naive datetime is taken as UTC."""
     if moment.tzinfo is not None:
@@ -40,32 +28,27 @@ def _short(value: str) -> str:
     return value if len(value) <= MAX_VALUE_CHARS else value[: MAX_VALUE_CHARS - 3] + "..."
 
 
-def build_events(result: DocumentResult, now: datetime) -> list[Event]:
+def read_events(result: DocumentResult, now: datetime) -> list[Event]:
+    """One line per field as page 1 was read (before any healing): the reading, or that nothing was read."""
     at = iso_utc(now)
-    events = [Event(at=at, kind="upload", message="Document uploaded and page 1 read")]
+    return [
+        Event(at=at, kind="ocr", field=record.field, message=(
+            f"Read {record.field}: {_short(record.original_value)}" if record.original_value
+            else f"Could not read {record.field}"
+        ))
+        for record in result.fields
+    ]
 
-    for record in result.fields:
-        if record.original_value:
-            message = f"Read {record.field}: {_short(record.original_value)}"
-        else:
-            message = f"Could not read {record.field}"
-        events.append(Event(at=at, kind="ocr", field=record.field, message=message))
 
+def closing_events(result: DocumentResult, now: datetime) -> list[Event]:
+    """The lines that close a finished job: one per rule result, then the counts. Healing attempts are NOT restated
+    here: the healer streamed each one live with its real outcome (skipped, calculated, filled, rejected)."""
+    at = iso_utc(now)
+    events = []
     for rule in result.rule_results:
         label = _RULE_LABELS.get(rule.name, f"{rule.name} check")
         outcome = "passed" if rule.passed else "failed"
-        events.append(
-            Event(at=at, kind="rule", message=_short(f"{label} {outcome}: {rule.detail}"))
-        )
-
-    for record in result.fields:
-        for attempt in record.recovery_history[1:]:
-            step = _STEP_LABELS.get(attempt.method, "Re-read of")
-            outcome = f"read {_short(attempt.result)}" if attempt.result else "no reading"
-            kind = "vision" if attempt.method == "vision_model" else "recovery"
-            events.append(
-                Event(at=at, kind=kind, field=record.field, message=f"{step} {record.field}: {outcome}")
-            )
+        events.append(Event(at=at, kind="rule", message=_short(f"{label} {outcome}: {rule.detail}")))
 
     def count(*statuses: FieldStatus) -> int:
         return sum(f.status in statuses for f in result.fields)

@@ -4,7 +4,9 @@ follows when a related document arrives.
 The request stores a stub (`processing="queued"`, no fields) and hands the job everything it needs in a closure:
 the temporary file, the decoded page and the per-request vision provider, which is therefore never stored.
 The job moves the document to `running`, writes progress events through `Store.mutate` (so a GET shows the steps
-live), replaces the stub with the healed result and ends `done`, or `failed` with a fixed-string warning. Nothing
+live), stores the healed result (keeping the live timeline and closing it with the rule lines) and ends `done`, or
+`failed` with a fixed-string warning. A re-queued row that already has fields (stored by the human-review version)
+is healed in place from its stored page: its readings, attempts, recovery events and timeline are kept and appended to. Nothing
 the job does can leave a document `running`: every step is wrapped, including loading the history.
 
 Jobs run on daemon threads (a stopped process leaves its documents `queued`/`running`; the next start resubmits
@@ -23,11 +25,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from app.events import MAX_EVENTS, append_event, build_events, iso_utc
+from app.events import MAX_EVENTS, append_event, closing_events, iso_utc
 from app.db import Store
 from app.heal import HealLimits, heal_document
 from app.history import FILLABLE, load_history
-from app.loader import LoadedPage
+from app.loader import LoadedPage, load_first_page
 from app.pipeline import OcrUnavailable, run_document
 from app.recovery import VisionProvider
 from app.schema import DocumentResult, Event, FieldStatus
@@ -211,7 +213,8 @@ class JobRunner:
                 append_event(result, Event(at=iso_utc(self.now()), kind="ocr", message="Reading the page"))
                 return result
 
-            if self.store.mutate(workspace, doc_id, start) is None:
+            started = self.store.mutate(workspace, doc_id, start)
+            if started is None:
                 return  # deleted while queued
             try:
                 history = load_history(self.store, workspace, doc_id, self.history_max) if self.history_max else []
@@ -219,16 +222,28 @@ class JobRunner:
                 log.warning("history unavailable for a job: %s", type(exc).__name__)
                 history = None
                 extra_warnings.append(HISTORY_WARNING)
-            result, _ = run_document(
-                path, vision=vision, history=history, limits=self.limits, progress=progress.push, loaded=loaded,
-            )
+            if started.fields:
+                # a result stored by an earlier version and re-queued: heal it IN PLACE. Its readings, attempts,
+                # recovery events and timeline stay; this run only appends (a fresh read would replace them).
+                image = (loaded or load_first_page(path)).image
+                result = heal_document(
+                    started, image, vision=vision, history=history, limits=self.limits, now=self.now,
+                    progress=progress.push,
+                )
+            else:
+                result, _ = run_document(
+                    path, vision=vision, history=history, limits=self.limits, progress=progress.push, loaded=loaded,
+                )
             progress.flush()
             extra_warnings += getattr(vision, "errors", []) if isinstance(vision, ErrorCollector) else []
 
             def finish(stored: DocumentResult) -> DocumentResult:
                 result.id, result.filename, result.processing = doc_id, stored.filename, "done"
                 result.warnings = list(result.warnings) + extra_warnings
-                result.events = build_events(result, self.now())[:MAX_EVENTS]
+                # the live timeline (upload, page reading, every healing step in the healer's words) is kept and
+                # closed with the rule lines and the counts; it is never rebuilt from the attempts
+                closing = closing_events(result, self.now())
+                result.events = list(stored.events)[: MAX_EVENTS - len(closing)] + closing
                 return result
 
             if self.store.mutate(workspace, doc_id, finish) is None:

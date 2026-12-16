@@ -589,3 +589,31 @@ def test_history_never_overrides_a_text_layer_conflict(clean_read):
         got = by_field(heal_document(result, image, text_words=words, vision=None, history=docs, limits=LIMITS,
                                      today=TODAY))
         assert got["vendor_name"].status == FieldStatus.NOT_RECOVERABLE, name
+
+
+# ------------------------------------------------------------------- the live steps say what really happened
+
+def test_live_steps_never_describe_a_skip_or_a_calculation_as_a_reading(tmp_path):
+    result, events = run(sample(tmp_path, "blurred_total"), vision=None)
+    vision = [e.message for e in events if e.field == "total" and "vision model" in e.message]
+    assert vision and all("skipped (no vision provider)" in m for m in vision)
+    assert not any("nothing read" in m or "no reading" in m for m in vision)
+    calculated = [e.message for e in events if e.field == "total" and "derived" in e.message]
+    assert calculated and all("-> calculated from verified amounts -> '25,000.00' -> derived (total = " in m
+                              for m in calculated), calculated
+
+
+def test_live_steps_name_the_history_outcome(clean_read):
+    result, image = clean_read
+    steps = []
+    stranger = HistoryDoc("doc-z", {"gstin": "29ABCDE1234F1Z5", "vendor_name": "Someone Else"})
+    heal_document(_without(result, "vendor_name"), image, vision=None, history=[stranger], limits=LIMITS, today=TODAY,
+                  progress=steps.append)
+    missed = [e.message for e in steps if e.field == "vendor_name" and "earlier verified documents" in e.message]
+    assert missed and all("-> no match ->" in m for m in missed), missed
+    same = HistoryDoc("doc-a", {"gstin": VALID_GSTIN, "vendor_name": VENDOR_NAME})
+    steps = []
+    heal_document(_without(result, "vendor_name"), image, vision=None, history=[same], limits=LIMITS, today=TODAY,
+                  progress=steps.append)
+    filled = [e.message for e in steps if e.field == "vendor_name" and "earlier verified documents" in e.message]
+    assert filled and "filled from 1 earlier document" in filled[-1] and "nothing read" not in filled[-1]
