@@ -53,7 +53,9 @@ def test_a_wrong_total_logs_each_attempt_with_the_arithmetic_diagnosis(tmp_path)
     result = run(tmp_path, "wrong_total", vision=FakeVision(None))
     events = events_of(result, "total")
     assert events[0].method == "alt_ocr"  # resolution first for a sum that does not add up
-    assert {e.method for e in events} >= {"alt_ocr", "enhance_reocr", "constrained", "vision_model"}
+    assert {e.method for e in events} >= {"alt_ocr", "enhance_reocr", "vision_model"}
+    # subtotal and tax are unconfirmed (the sum fails), so no amount is calculated from them to constrain the total
+    assert "constrained" not in {e.method for e in events}
     assert [e.attempt for e in events] == list(range(2, len(events) + 2))  # attempt 1 is the first read
     assert all(e.error_category == "arithmetic_mismatch" for e in events)
     assert all(e.run == 0 and e.field == "total" for e in events)

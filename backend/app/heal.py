@@ -21,8 +21,10 @@ inputs to a rule or a formula, so a derived value is never confirmed by the equa
 ORDER, per pass (at most MAX_PASSES, while anything changed): the re-read strategies of each unresolved field, in
 the order `diagnose.STRATEGIES` gives its error category (image clean-up steps, the enlarged re-read, the PDF text
 layer when words were given, a vision model when a provider is configured and within the vision budget, a
-constrained re-read: the amount the other readings call for, accepted only if it fits the characters visible in
-the region AND passes the gate); then `derive`; then `history`. After any change every unresolved field's
+constrained re-read: the amount the totals equation calls for from CONFIRMED (verified/healed) amounts only, accepted
+only if it fits the characters visible in the region (at most two unseen characters, at most one unseen digit), the
+gate does not fail it AND a check other than that equation confirms it (the verified printed rate, through
+rate_consistency): the equation that produced a value is never its proof); then `derive`; then `history`. After any change every unresolved field's
 readings are re-checked against the gate (dependents). The least confident fields go first.
 
 LIMITS: at most `max_attempts_per_field` attempts per field, `max_seconds` per document (the injected clock),
@@ -70,6 +72,9 @@ RULE_FIELDS = frozenset(AMOUNT_FIELDS | {"date", "gstin", "tax_rate"})  # the ga
 DERIVABLE = ("total", "tax", "subtotal")
 REREAD_STEPS = frozenset({"enhance_reocr", "alt_ocr", "preprocess_contrast", "preprocess_deskew", "preprocess_binarize"})
 MAX_PASSES = 3
+CLEAR_READING = 0.6  # a reading of the page at least this confident is "clearly read": history may not override it
+MAX_UNSEEN = 2  # a constrained re-read needs all but at most two characters of the amount visible ...
+MAX_UNSEEN_DIGITS = 1  # ... and all but at most one of its digits
 VALUE_CHARS = 24  # the most of a reading a message ever shows
 
 Texts = dict[str, str | None]
@@ -447,9 +452,17 @@ class _Healer:
     def can_try(self, field: str) -> bool:
         return self.tracks[field].made < self.limits.max_attempts_per_field and not self.out_of_time()
 
+    def confirmed(self) -> Texts:
+        """Only the values the gate settled from the page (`verified`/`healed`); everything else is None."""
+        return {
+            name: t.record.final_value if t.record.status in (FieldStatus.VERIFIED, FieldStatus.HEALED) else None
+            for name, t in self.tracks.items()
+        }
+
     def expected(self, field: str) -> Decimal | None:
-        """The amount the other readings call for through the totals equation, or None."""
-        texts = self.texts()
+        """The amount the totals equation calls for from the CONFIRMED amounts only (as derive), or None. An
+        unconfirmed reading is never an input: three unconfirmed readings must not vouch for each other."""
+        texts = self.confirmed()
 
         def amount(name: str, optional: bool = False) -> Decimal | None:
             if optional and name not in texts:
@@ -478,13 +491,21 @@ class _Healer:
         prefix = _AMOUNT_PREFIX.match(reading).group(0)
         body = reading[len(prefix):].replace(" ", "")
         pattern = "".join(c if c in "0123456789,." else "?" for c in body)
-        if not any(c.isdigit() for c in pattern) or 2 * pattern.count("?") > len(pattern):
+        if not any(c.isdigit() for c in pattern) or pattern.count("?") > MAX_UNSEEN:
             return None
         expected = self.expected(field)
         if expected is None:
             return None
         candidate = format_amount(expected)
-        return ("constrained", pattern, candidate), (prefix + candidate if fits(pattern, candidate) else None)
+        unseen_digits = sum(p == "?" and c.isdigit() for p, c in zip(pattern, candidate))
+        accepted = fits(pattern, candidate) and unseen_digits <= MAX_UNSEEN_DIGITS
+        return ("constrained", pattern, candidate), (prefix + candidate if accepted else None)
+
+    def independent(self, field: str, value: str) -> list[str] | None:
+        """The notes of a check that confirms a constrained candidate WITHOUT the totals equation that produced it
+        (the verified printed rate linking it to another confirmed amount), or None when there is none."""
+        linked = rate_consistency_rule(field, {**self.confirmed(), field: value}, self.rate(), self.inclusive)
+        return [f"rate_consistency: {linked.detail}"] if linked is not None and linked.passed else None
 
     def read(self, field: str, method: str) -> _Reading:
         bbox = self.tracks[field].record.source.bbox if self.tracks[field].record.source else None
@@ -539,6 +560,13 @@ class _Healer:
             track.made += 1
             track.readings.append(reading)
             state, notes = self.gate(field, reading)
+            if state == "passed" and method == "constrained":
+                # the totals equation made this candidate, so it cannot also be its proof: only another check can
+                proof = self.independent(field, reading.text)
+                if proof is None:
+                    state, notes = "not_checked", []
+                else:
+                    notes = [n for n in notes if not n.startswith("totals:")] + proof
             if state == "passed":
                 self.log(field, diag, method, reading.text, reading.conf, state, "recovered",
                          f"passed the verification gate ({_rules(notes)}): healed")
@@ -547,6 +575,8 @@ class _Healer:
             verdict = "rejected: a check failed on it" if state == "failed" else "rejected: nothing could confirm it"
             if method == "constrained" and reading.text is None:
                 verdict = "rejected: the expected amount does not fit the visible characters"
+            elif method == "constrained" and state == "not_checked":
+                verdict = "rejected: only the equation that produced it could confirm it"
             self.log(field, diag, method, reading.text, reading.conf, state, "unsuccessful", verdict)
         return False
 
@@ -604,20 +634,27 @@ class _Healer:
             return False
         if not self.can_try(field):
             return False
-        current = {  # what this document clearly read; filled values are never evidence
-            name: t.record.final_value if t.record.status in (FieldStatus.VERIFIED, FieldStatus.HEALED) else None
-            for name, t in self.tracks.items()
-        }
-        key = ("history", tuple(sorted((k, v or "") for k, v in current.items() if k in FILLABLE)))
+        current = self.confirmed()  # what this document settled; filled values are never evidence
+        # the field's own readings of the page: each clearly read one must agree with the history value (the page
+        # wins), and one with an unreadable character (`?`) lets through only values that fit its visible characters
+        own = list(dict.fromkeys(
+            r.text for r in track.readings
+            if r.text and r.text.strip() and ("?" in r.text or r.method == "text_layer"
+                                             or (r.conf is not None and r.conf >= CLEAR_READING))
+        )) or [None]
+        key = ("history", tuple(sorted((k, v or "") for k, v in current.items() if k in FILLABLE)), tuple(map(str, own)))
         if key in track.tried:
             return False
         track.tried.add(key)
         track.made += 1
         diag = self.diagnosis(field)
-        found = lookup(self.history, current, field)
+        fills = [lookup(self.history, {**current, field: reading}, field) for reading in own]
+        found = fills[0] if all(f is not None and f.value == fills[0].value for f in fills) else None
         if found is None:
+            unread = own != [None] and lookup(self.history, {**current, field: None}, field) is not None
             self.log(field, diag, "history", None, None, "not_checked", "unsuccessful",
-                     "no earlier verified document of this vendor settles it")
+                     "rejected: this document reads something else" if unread
+                     else "no earlier verified document of this vendor settles it")
             return False
         self.log(field, diag, "history", found.value, None, "not_checked", "recovered",
                  f"filled from {len(found.source_documents)} earlier document(s)")

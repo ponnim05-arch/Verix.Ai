@@ -25,7 +25,8 @@ from app.samples import (
     LABEL_X, PAGE_SIZE, VALID_GSTIN, VALUE_X, VENDOR_NAME, _font, invoice_items, make_receipt, render_invoice,
     render_sample,
 )
-from app.schema import FieldStatus
+from app.derived import ensure_derived
+from app.schema import Attempt, DocumentResult, FieldRecord, FieldStatus, Source
 
 TODAY = date(2026, 1, 1)
 LIMITS = HealLimits(max_attempts_per_field=8, max_seconds=60.0, max_vision_calls=3)
@@ -385,6 +386,20 @@ def _without(result, *names):
     return result.model_copy(update={"fields": fields})
 
 
+def _unconfirmed(result, name, conf):
+    """The result with `name` read (same text and region) at `conf` and not confirmed: awaiting healing."""
+    fields = []
+    for record in result.fields:
+        if record.field == name:
+            record = record.model_copy(update={
+                "final_value": None, "status": FieldStatus.NOT_RECOVERABLE, "reason": "Awaiting healing",
+                "method": None, "checks_passed": [], "confidence": None, "evidence": None,
+                "recovery_history": [Attempt(attempt=1, method="ocr", result=record.original_value, confidence=conf)],
+            })
+        fields.append(record)
+    return result.model_copy(update={"fields": fields})
+
+
 @pytest.fixture(scope="module")
 def clean_read(tmp_path_factory):
     path = tmp_path_factory.mktemp("h") / "clean.png"
@@ -414,8 +429,13 @@ def test_from_history_fill_and_no_fill_cases(clean_read):
     assert got["invoice_number"].status == FieldStatus.NOT_RECOVERABLE and got["invoice_number"].final_value is None
 
     other = HistoryDoc("doc-c", {"gstin": VALID_GSTIN, "vendor_name": "Some Other Name Ltd"})
-    got = _heal(result, image, [other])  # the current clear value wins
-    assert got["vendor_name"].status == FieldStatus.VERIFIED and got["vendor_name"].final_value == VENDOR_NAME
+    # read legibly, but below the gate's 0.85, on a page whose re-reads find nothing: fill() runs
+    legible, blank = _unconfirmed(result, "vendor_name", 0.80), np.full_like(image, 255)
+    got = _heal(legible, blank, [other])  # the current clear reading wins over history
+    assert got["vendor_name"].status == FieldStatus.NOT_RECOVERABLE and got["vendor_name"].final_value is None
+    assert [a.method for a in got["vendor_name"].recovery_history].count("history") == 1  # it was tried and refused
+    got = _heal(legible, blank, [same])  # history that agrees with the reading fills it
+    assert got["vendor_name"].status == FieldStatus.FROM_HISTORY and got["vendor_name"].final_value == VENDOR_NAME
 
 
 def test_history_filled_values_are_never_inputs(clean_read):
@@ -442,3 +462,130 @@ def test_heal_limits_from_env():
     assert HealLimits.from_env(env) == HealLimits(max_attempts_per_field=4, max_seconds=20.0, max_vision_calls=0)
     bad = {"VERIX_HEAL_MAX_ATTEMPTS": "-1", "VERIX_HEAL_MAX_SECONDS": "x", "VERIX_HEAL_MAX_VISION_CALLS": "٣"}
     assert HealLimits.from_env(bad) == HealLimits.from_env({})
+
+
+# ------------------------------------------------------------------ constrained re-read (built records, blank page)
+
+
+BLANK = np.full((400, 400, 3), 255, np.uint8)
+
+
+def _open(field, value, conf, y):
+    """A field read once (OCR at `conf`) and not confirmed: awaiting healing."""
+    return FieldRecord(
+        field=field, original_value=value, final_value=None, status=FieldStatus.NOT_RECOVERABLE,
+        reason="Awaiting healing", source=Source(page=1, bbox=[10, y, 200, y + 30]),
+        recovery_history=[Attempt(attempt=1, method="ocr", result=value, confidence=conf)],
+    )
+
+
+def _verified(field, value, y):
+    return FieldRecord(
+        field=field, original_value=value, final_value=value, status=FieldStatus.VERIFIED, method="ocr",
+        source=Source(page=1, bbox=[10, y, 200, y + 30]), checks_passed=["built for the test"],
+        recovery_history=[Attempt(attempt=1, method="ocr", result=value, confidence=0.95)],
+    )
+
+
+def _built(*fields, history=None):
+    result = ensure_derived(DocumentResult(
+        id="a" * 32, filename="x.png", fields=list(fields), rule_results=[], validated_on=TODAY.isoformat(),
+    ), TODAY)
+    return by_field(heal_document(result, BLANK, vision=None, history=history, limits=LIMITS, today=TODAY))
+
+
+def test_constrained_never_uses_unverified_inputs():
+    # OCR could have read 7,000 as 1,000 and 1,260 as 180: three unconfirmed readings must not confirm each other
+    # through a total calculated from two of them
+    got = _built(
+        _open("subtotal", "Rs. 1,000.00", 0.5, 10), _open("tax", "Rs. 180.00", 0.5, 60),
+        _open("total", "Rs. ?,???.00", 0.4, 110),
+    )
+    assert got["total"].status == FieldStatus.NOT_RECOVERABLE and got["total"].final_value is None
+    for name in ("subtotal", "tax"):
+        assert got[name].status == FieldStatus.NOT_RECOVERABLE, name
+    assert all(a.method != "constrained" or a.result is None for a in got["total"].recovery_history)
+
+
+def test_constrained_value_is_not_proof_for_its_inputs():
+    # verified subtotal and tax, a partly visible total: the totals equation produced the candidate, so it may not
+    # confirm it; with no independent check the value is only calculated (derived), never healed
+    got = _built(
+        _verified("subtotal", "Rs. 1,000.00", 10), _verified("tax", "Rs. 180.00", 60),
+        _open("total", "Rs. 1,1?0.00", 0.4, 110),
+    )
+    total = got["total"]
+    assert total.status == FieldStatus.DERIVED and total.final_value == "1,180.00"
+    assert total.evidence.kind == "formula"
+    constrained = [e for e in total.recovery_history if e.method == "constrained"]
+    assert constrained and all(a.result is None or a.result.endswith("1,180.00") for a in constrained)
+
+    # an unverified tax reading is never an input: nothing is calculated and the tax is not verified by the total
+    got = _built(
+        _verified("subtotal", "Rs. 1,000.00", 10), _open("tax", "Rs. 180.00", 0.5, 60),
+        _open("total", "Rs. 1,1?0.00", 0.4, 110),
+    )
+    assert got["total"].status == FieldStatus.NOT_RECOVERABLE
+    assert got["tax"].status == FieldStatus.NOT_RECOVERABLE
+
+
+def test_constrained_value_needs_an_independent_check_and_enough_visible_digits():
+    # a verified printed rate links the total to the verified tax by a different equation: healed
+    got = _built(
+        _verified("subtotal", "Rs. 1,000.00", 10), _verified("tax", "Rs. 180.00", 60),
+        _verified("tax_rate", "18%", 160), _open("total", "Rs. 1,1?0.00", 0.4, 110),
+    )
+    total = got["total"]
+    assert total.status == FieldStatus.HEALED and total.method == "constrained"
+    assert total.final_value == "Rs. 1,180.00"
+    assert any(c.startswith("rate_consistency") for c in total.checks_passed)
+
+    # too little of the total is visible (more than one digit unknown): the region does not support a candidate
+    got = _built(
+        _verified("subtotal", "Rs. 1,000.00", 10), _verified("tax", "Rs. 180.00", 60),
+        _verified("tax_rate", "18%", 160), _open("total", "Rs. 1,??0.00", 0.4, 110),
+    )
+    assert got["total"].status != FieldStatus.HEALED
+
+
+# ------------------------------------------------------------- the current reading beats history inside the loop
+
+OLD_ADDRESS = "1 Old St, Pune"
+ADDRESS_DOCS = [
+    HistoryDoc("d2", {"vendor_name": "Acme Traders", "vendor_phone": "9876543210", "vendor_address": OLD_ADDRESS}),
+    HistoryDoc("d1", {"vendor_name": "Acme Traders", "vendor_phone": "9876543210", "vendor_address": OLD_ADDRESS}),
+]
+
+
+def test_current_reading_beats_history_in_the_loop():
+    # the vendor moved: the page legibly says a new address (0.80, below the 0.85 the gate needs on its own)
+    got = _built(
+        _verified("vendor_name", "Acme Traders", 10), _open("vendor_address", "99 New Road, Delhi", 0.80, 60),
+        _verified("vendor_phone", "9876543210", 110), history=ADDRESS_DOCS,
+    )
+    address = got["vendor_address"]
+    assert address.status == FieldStatus.NOT_RECOVERABLE and address.final_value is None
+    assert address.original_value == "99 New Road, Delhi"
+
+
+def test_an_unclear_reading_lets_history_fill_only_what_fits_its_visible_characters():
+    fields = (_verified("vendor_name", "Acme Traders", 10), _verified("vendor_phone", "9876543210", 110))
+    got = _built(*fields, _open("vendor_address", "#,%@ ~~", 0.30, 60), history=ADDRESS_DOCS)  # illegible
+    assert got["vendor_address"].status == FieldStatus.FROM_HISTORY
+    assert got["vendor_address"].final_value == OLD_ADDRESS
+    got = _built(*fields, _open("vendor_address", "1 Old S?, Pune", 0.50, 60), history=ADDRESS_DOCS)
+    assert got["vendor_address"].status == FieldStatus.FROM_HISTORY
+    got = _built(*fields, _open("vendor_address", "7 New S?, Pune", 0.50, 60), history=ADDRESS_DOCS)
+    assert got["vendor_address"].status == FieldStatus.NOT_RECOVERABLE
+
+
+def test_history_never_overrides_a_text_layer_conflict(clean_read):
+    # OCR and the PDF text layer both read the vendor name clearly and disagree; history may not pick a third value
+    # (nor either of them: two clear readings of the page disagree)
+    result, image = clean_read
+    words = _text_words("Rs. 25,000.00", vendor="Other Company Ltd")
+    for name in ("Third Name Ltd", VENDOR_NAME):
+        docs = [HistoryDoc("doc-a", {"gstin": VALID_GSTIN, "vendor_name": name})]
+        got = by_field(heal_document(result, image, text_words=words, vision=None, history=docs, limits=LIMITS,
+                                     today=TODAY))
+        assert got["vendor_name"].status == FieldStatus.NOT_RECOVERABLE, name
