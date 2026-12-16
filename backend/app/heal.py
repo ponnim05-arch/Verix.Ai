@@ -649,8 +649,8 @@ class _Healer:
         # wins), and one with an unreadable character (`?`) lets through only values that fit its visible characters
         own = list(dict.fromkeys(
             r.text for r in track.readings
-            if r.text and r.text.strip() and ("?" in r.text or r.method == "text_layer"
-                                             or (r.conf is not None and r.conf >= CLEAR_READING))
+            if r.text and any(c.isalnum() for c in r.text)  # a glyph of noise ("|") is no reading of the field
+            and ("?" in r.text or r.method == "text_layer" or (r.conf is not None and r.conf >= CLEAR_READING))
         )) or [None]
         key = ("history", tuple(sorted((k, v or "") for k, v in current.items() if k in FILLABLE)), tuple(map(str, own)))
         if key in track.tried:

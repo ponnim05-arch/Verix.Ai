@@ -581,6 +581,9 @@ def test_an_unclear_reading_lets_history_fill_only_what_fits_its_visible_charact
     got = _built(*fields, _open("vendor_address", "#,%@ ~~", 0.30, 60), history=ADDRESS_DOCS)  # illegible
     assert got["vendor_address"].status == FieldStatus.FROM_HISTORY
     assert got["vendor_address"].final_value == OLD_ADDRESS
+    # a confident glyph of noise from a smudged region ("|" at 0.96) carries no letter or digit: it is not a reading
+    got = _built(*fields, _open("vendor_address", "|", 0.96, 60), history=ADDRESS_DOCS)
+    assert got["vendor_address"].status == FieldStatus.FROM_HISTORY
     got = _built(*fields, _open("vendor_address", "1 Old S?, Pune", 0.50, 60), history=ADDRESS_DOCS)
     assert got["vendor_address"].status == FieldStatus.FROM_HISTORY
     got = _built(*fields, _open("vendor_address", "7 New S?, Pune", 0.50, 60), history=ADDRESS_DOCS)
