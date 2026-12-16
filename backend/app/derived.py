@@ -27,7 +27,7 @@ _FIELD_LABELS = {
     "vendor_email": "vendor email", "discount": "discount", "shipping": "shipping", "tax_rate": "tax rate",
 }
 _META: dict[str, tuple[str, Literal["error", "warning"], str]] = {
-    "totals": ("Totals check", "error", "subtotal + tax equals total (within 1.00)"),
+    "totals": ("Totals check", "error", "subtotal + tax equals total (within a paisa, or half a rupee for a whole-number total)"),
     "gst_rate": (
         "GST rate check", "warning",
         "tax is a standard GST slab (0, 5, 12, 18 or 28 percent) of the subtotal, within half a point; a hint only",

@@ -12,7 +12,7 @@ from app.confidence import ACCEPT_THRESHOLD
 from app.schema import FieldStatus
 from make_fixtures import make_invoice
 
-S, T = Decimal("21186"), Decimal("3814")
+S, T = Decimal("21186.44"), Decimal("3813.56")
 # A record exists for every field whose label can be missing without harm only when the label was found.
 PRESENT = [f for f in FIELDS if f not in OPTIONAL_FIELDS]
 # The clean sample prints no discount or shipping line, so those two optional fields have no record.

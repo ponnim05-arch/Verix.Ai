@@ -49,6 +49,14 @@ def _missing(name: str, fields: list[str], **inputs: object) -> RuleResult | Non
     return None
 
 
+def amounts_agree(expected: Decimal, printed: Decimal) -> bool:
+    """A computed amount and the amount printed on the page agree: within a paisa (rounding to 0.01), or, when the
+    printed amount is a whole number, within half a rupee (the grand total rounded to the nearest rupee). A larger
+    gap, such as a units digit one off, is a misread and never agrees."""
+    gap = abs(expected - printed)
+    return gap <= Decimal("0.01") or (printed == printed.to_integral_value() and gap <= Decimal("0.50"))
+
+
 def check_totals(
     subtotal: Decimal | None,
     discount: Decimal | None,
@@ -56,7 +64,6 @@ def check_totals(
     tax: Decimal | None,
     total: Decimal | None,
     inclusive: bool = False,
-    tolerance: Decimal = Decimal("1.00"),
 ) -> RuleResult:
     """total == subtotal - discount + shipping + tax (inclusive prices: the tax is already inside the subtotal).
 
@@ -73,7 +80,7 @@ def check_totals(
     parts = f"subtotal {subtotal}" + (f" - discount {off}" if discount is not None else "")
     parts += f" + shipping {ship}" if shipping is not None else ""
     parts += " (tax included)" if inclusive else f" + tax {tax}"
-    if abs(expected - total) <= tolerance:
+    if amounts_agree(expected, total):
         return RuleResult(name="totals", passed=True, detail=f"{parts} = {expected} matches total {total}", fields=fields)
     return RuleResult(name="totals", passed=False, detail=f"expected total {expected} ({parts}) but read {total}", fields=fields)
 
@@ -249,7 +256,6 @@ def check_rate_consistency(
     discount: Decimal | None = None,
     shipping: Decimal | None = None,
     inclusive: bool = False,
-    tolerance: Decimal = Decimal("1.00"),
 ) -> RuleResult:
     """The printed tax rate independently supports two printed amounts (a confirming rule, unlike the gst_rate hint).
 
@@ -263,7 +269,7 @@ def check_rate_consistency(
     - subtotal and tax: tax == B * r / 100 (inclusive prices: B * r / (100 + r));
     - subtotal and total (prices without tax): total == B * (100 + r) / 100 + shipping.
 
-    Each within `tolerance` (1.00, as the totals check). A pass confirms both amounts: two numbers read from the
+    Each agreeing as in the totals check (`amounts_agree`). A pass confirms both amounts: two numbers read from the
     page agree through a third printed number. A missing amount never passes.
     """
     given = {name: value for name, value in (("subtotal", subtotal), ("tax", tax), ("total", total)) if value is not None}
@@ -285,7 +291,7 @@ def check_rate_consistency(
         base = subtotal - off
         expected, actual, what = base * (100 + rate) / 100 + ship, total, f"total of {base} plus {rate:g}% tax"
     expected = expected.quantize(Decimal("0.01"))
-    passed = abs(expected - actual) <= tolerance
+    passed = amounts_agree(expected, actual)
     verdict = "matches" if passed else "does not match"
     return RuleResult(
         name="rate_consistency", passed=passed,

@@ -9,7 +9,7 @@ from app.main import create_app
 from docfactory import follow
 from make_fixtures import make_invoice
 
-S, T = Decimal("21186"), Decimal("3814")
+S, T = Decimal("21186.44"), Decimal("3813.56")
 
 
 class StandInVision:
@@ -79,7 +79,7 @@ def test_e2e_blurred_total_without_a_key_is_calculated_never_read(no_key_client,
     assert total["status"] == "derived" and total["final_value"] == "25,000.00"
     assert total["original_value"] != "25,000.00" and total["evidence"]["kind"] == "formula"
     assert field(body, "subtotal")["status"] == "verified"  # the printed 18% confirms subtotal and tax
-    assert field(body, "subtotal")["original_value"] == "Rs. 21,186.00"
+    assert field(body, "subtotal")["original_value"] == "Rs. 21,186.44"
 
 
 def test_e2e_misread_total_is_corrected_and_the_original_is_kept(vision_client, fixtures):

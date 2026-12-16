@@ -161,7 +161,7 @@ def test_clean_invoice_passes_every_validation(sample_results):
     assert {x.status for x in v.values()} == {"passed"}
     assert [f.field for f in r.fields if f.status == FieldStatus.NOT_RECOVERABLE] == []
     assert r.outcome == "complete"
-    assert v["totals"].actual == {"subtotal": "Rs. 21,186.00", "tax": "Rs. 3,814.00", "total": "Rs. 25,000.00"}
+    assert v["totals"].actual == {"subtotal": "Rs. 21,186.44", "tax": "Rs. 3,813.56", "total": "Rs. 25,000.00"}
     assert v["totals"].expected and v["totals"].reason and v["totals"].suggestion
     assert v["gst_rate"].severity == "warning"
     assert v["required"].severity == "error"

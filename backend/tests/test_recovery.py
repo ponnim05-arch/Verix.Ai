@@ -29,14 +29,14 @@ class FakeVision:
 @pytest.fixture(scope="module")
 def blurred(tmp_path_factory):
     path = tmp_path_factory.mktemp("fx") / "blurred.png"
-    make_invoice(path, subtotal=Decimal("21186"), tax=Decimal("3814"), blur_total=True)
+    make_invoice(path, subtotal=Decimal("21186.44"), tax=Decimal("3813.56"), blur_total=True)
     return load_first_page(path).image
 
 
 @pytest.fixture(scope="module")
 def clean(tmp_path_factory):
     path = tmp_path_factory.mktemp("fx") / "clean.png"
-    make_invoice(path, subtotal=Decimal("21186"), tax=Decimal("3814"))
+    make_invoice(path, subtotal=Decimal("21186.44"), tax=Decimal("3813.56"))
     return load_first_page(path).image
 
 

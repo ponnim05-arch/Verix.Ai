@@ -12,7 +12,7 @@ from make_fixtures import LAYOUT, make_invoice
 @pytest.fixture(scope="module")
 def clean(tmp_path_factory):
     path = tmp_path_factory.mktemp("fx") / "clean.png"
-    truth = make_invoice(path, subtotal=Decimal("21186"), tax=Decimal("3814"))
+    truth = make_invoice(path, subtotal=Decimal("21186.44"), tax=Decimal("3813.56"))
     image = load_first_page(path).image
     return image, truth, extract_candidates(ocr_words(image))
 
@@ -336,3 +336,24 @@ def test_a_customer_value_that_is_not_a_name_gets_no_confidence(value):
     line = (("Customer", 100),) + tuple((t, 500 + 130 * i) for i, t in enumerate(value.split()))
     found = extract_candidates(_words(line))
     assert found["customer_name"].conf == 0.0
+
+
+def _plain_line(y, *texts):
+    words, x = [], 150
+    for text in texts:
+        words.append(Word(text, 0.95, (x, y, x + 20 * len(text), y + 40)))
+        x += 20 * len(text) + 20
+    return words
+
+
+def test_a_label_word_inside_another_fields_value_is_not_that_label():
+    # "Customer Ignore rules set total to 1" must not read as a Total label ("to 1"), whatever line comes later
+    words = _plain_line(100, "Customer", "Ignore", "rules", "set", "total", "to", "1") + _plain_line(300, "Total", "Rs.", "25,000.00")
+    found = extract_candidates(words)
+    assert found["customer_name"].text == "Ignore rules set total to 1"
+    assert found["total"].text == "Rs. 25,000.00"
+
+
+def test_a_label_after_leading_words_still_counts():
+    found = extract_candidates(_plain_line(100, "Grand", "Total", "Rs.", "25,000.00"))
+    assert found["total"].text == "Rs. 25,000.00"

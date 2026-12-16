@@ -11,7 +11,7 @@ from make_fixtures import make_invoice
 @pytest.fixture
 def invoice_png(tmp_path):
     path = tmp_path / "inv.png"
-    make_invoice(path, subtotal=Decimal("21186"), tax=Decimal("3814"))
+    make_invoice(path, subtotal=Decimal("21186.44"), tax=Decimal("3813.56"))
     return path
 
 
@@ -51,10 +51,10 @@ def test_corrupt_png_raises_unsupported(tmp_path):
 
 def test_ground_truth_matches_printed_strings(tmp_path):
     truth = make_invoice(
-        tmp_path / "a.png", subtotal=Decimal("21186"), tax=Decimal("3814")
+        tmp_path / "a.png", subtotal=Decimal("21186.44"), tax=Decimal("3813.56")
     )
     assert truth["total"] == "Rs. 25,000.00"
-    assert truth["subtotal"] == "Rs. 21,186.00"
+    assert truth["subtotal"] == "Rs. 21,186.44"
     assert truth["gstin"] == "27AAPFU0939F1ZV"
     assert set(truth) == {
         "invoice_number", "date", "customer_name", "vendor_name", "vendor_address", "vendor_phone",

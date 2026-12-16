@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 from decimal import Decimal
 
-from app.rules import check_date, check_gst_rate, check_gstin, check_totals
+from app.rules import check_date, check_gst_rate, check_gstin, check_rate_consistency, check_totals
 
 TODAY = date(2026, 12, 13)
 
@@ -166,3 +166,46 @@ def test_run_rule_passes_discount_shipping_and_inclusive_to_the_totals_check():
 def test_gst_rate_hint_uses_the_discounted_base():
     texts = {"subtotal": "Rs. 1,000.00", "discount": "Rs. 100.00", "tax": "Rs. 162.00"}
     assert run_rule("gst_rate", texts, _date(2026, 1, 1)).passed is True  # 162 / 900 = 18%
+
+
+# --- tolerance: paisa rounding, or whole-rupee round-off of a whole-number printed amount -------------------
+
+def _totals(expected_total: str, printed: str):
+    # subtotal + tax == expected_total exactly
+    return check_totals(D(expected_total) - D("18"), None, None, D("18"), D(printed), False)
+
+
+def test_totals_reject_a_dropped_cent_digit():
+    assert _totals("118.77", "118.7").passed is False   # .7 read for .77 (0.07 off, not a whole number)
+
+
+def test_totals_reject_a_misread_cent_digit():
+    assert _totals("118.83", "118.93").passed is False  # 0.10 off
+
+
+def test_totals_reject_a_units_digit_one_off_on_a_whole_total():
+    assert _totals("25000", "25001").passed is False    # exactly 1.00 off: a wrong digit, not rounding
+    assert _totals("25000", "24999").passed is False
+
+
+def test_totals_accept_whole_rupee_round_off():
+    assert _totals("25000.40", "25000").passed is True
+    assert _totals("25000.50", "25001").passed is True  # 0.50 is the boundary and still rounding
+    assert _totals("25000.51", "25000").passed is False
+
+
+def test_totals_accept_a_paisa_difference():
+    assert _totals("118.77", "118.78").passed is True
+    assert _totals("118.77", "118.76").passed is True
+    assert _totals("118.77", "118.79").passed is False
+
+
+def test_rate_consistency_uses_the_same_tolerance():
+    r = D("18")
+    # tax inside a total of 1180: expected 180.00
+    assert check_rate_consistency(r, tax=D("181"), total=D("1180")).passed is False     # 1.00 off, whole number
+    assert check_rate_consistency(r, tax=D("180.40"), total=D("1180")).passed is False  # 0.40 off but has paise
+    assert check_rate_consistency(r, tax=D("180.01"), total=D("1180")).passed is True
+    # 1000.30 at 18% -> 1180.35; the whole printed total 1180 is 0.35 off, which is rounding
+    assert check_rate_consistency(r, subtotal=D("1000.30"), total=D("1180")).passed is True
+    assert check_rate_consistency(r, subtotal=D("1000.30"), total=D("1181")).passed is False

@@ -13,7 +13,7 @@ from app.recovery import NullVisionProvider
 from docfactory import follow
 from make_fixtures import make_invoice
 
-S, T = Decimal("21186"), Decimal("3814")
+S, T = Decimal("21186.44"), Decimal("3813.56")
 
 
 @pytest.fixture

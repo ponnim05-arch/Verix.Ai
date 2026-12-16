@@ -207,7 +207,7 @@ SAMPLES = [
 ]
 SAMPLE_NAMES = frozenset(s.name for s in SAMPLES)
 
-_SUBTOTAL, _TAX = Decimal("21186"), Decimal("3814")
+_SUBTOTAL, _TAX = Decimal("21186.44"), Decimal("3813.56")
 _OPTIONS: dict[str, dict] = {
     "clean": {},
     "blurred_total": {"blur_total": True},

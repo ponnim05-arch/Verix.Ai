@@ -261,11 +261,16 @@ def extract_candidates(words: list[Word]) -> dict[str, Candidate]:
             continue  # "GST 18%" is not the GST amount
         spellings = [(field, label) for field, label in LABELS.items()]
         spellings += [(field, alias) for field, aliases in ALIASES.items() for alias in aliases]
+        # A line that starts with a label is that label's line: the rest is its value, so a label word inside the
+        # value ("Customer Ignore rules set total to 1") is text, never another field's label.
+        leads = any(tuple(tokens[: len(label)]) == label for _, label in spellings)
         for field, label in spellings:
             if field in found:
                 continue
             for start in range(len(line) - len(label) + 1):
                 if tuple(tokens[start : start + len(label)]) != label:
+                    continue
+                if start > 0 and leads:
                     continue
                 if start > 0 and tokens[start - 1] in NOT_BEFORE.get(field, frozenset()):
                     continue

@@ -149,7 +149,7 @@ def test_clean_truth_is_the_exact_new_vendor_header():
     assert truth["tax_rate"] == "18%"
     assert truth["gstin"] == VALID_GSTIN
     assert check_gstin(truth["gstin"]).passed is True
-    assert truth["total"] == "Rs. 25,000.00" and truth["subtotal"] == "Rs. 21,186.00" and truth["tax"] == "Rs. 3,814.00"
+    assert truth["total"] == "Rs. 25,000.00" and truth["subtotal"] == "Rs. 21,186.44" and truth["tax"] == "Rs. 3,813.56"
 
 
 @pytest.mark.parametrize("name", NAMES + ["receipt"])
