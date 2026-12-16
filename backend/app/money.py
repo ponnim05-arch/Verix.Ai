@@ -22,3 +22,8 @@ def parse_amount(text: str) -> Decimal | None:
         return Decimal(cleaned.replace(",", ""))
     except InvalidOperation:
         return None
+
+
+def format_amount(amount: Decimal) -> str:
+    """The canonical text of a calculated amount: two decimals, Western digit grouping ("1,180.00"). parse_amount reads it back."""
+    return f"{amount:,.2f}"

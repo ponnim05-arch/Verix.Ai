@@ -1,0 +1,70 @@
+"""Calculate a missing amount from other amounts of the same document.
+
+The caller passes ONLY values whose status is verified or healed. A derived value is never verified by
+the equation that produced it, so the caller stores it as `derived` with the formula and inputs below.
+`discount` and `shipping` are inputs like any other: a caller that knows the page prints no such line
+passes "0.00" for it; a key that is missing (or None) is an unknown, and the answer is then None.
+Dates, text and the GSTIN are never derived.
+"""
+
+from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal
+
+from .extract import parse_rate
+from .money import format_amount, parse_amount
+
+
+@dataclass(frozen=True)
+class Derived:
+    value: str
+    formula: str
+    inputs: dict[str, str]
+
+
+def _amount(text: str | None) -> Decimal | None:
+    return parse_amount(text) if text else None
+
+
+def _rate(text: str | None) -> Decimal | None:
+    """A printed rate: "18%", "9% 9%" (CGST + SGST) or a bare "18"."""
+    if not text:
+        return None
+    found = parse_rate(text)
+    if found is not None:
+        return Decimal(str(found))
+    return _amount(text)
+
+
+def derive(field: str, values: dict[str, str | None], *, inclusive: bool = False) -> Derived | None:
+    def read(name: str) -> Decimal | None:
+        return (_rate if name == "tax_rate" else _amount)(values.get(name))
+
+    def build(formula: str, names: tuple[str, ...], compute) -> Derived | None:
+        numbers = {n: read(n) for n in names}
+        if any(v is None for v in numbers.values()):
+            return None
+        result = compute(**numbers)
+        if result is None or result < 0:
+            return None
+        result = result.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        return Derived(format_amount(result), formula, {n: values[n] for n in names})  # type: ignore[misc]
+
+    if field == "total" and inclusive:
+        return build("total = subtotal - discount + shipping", ("subtotal", "discount", "shipping"),
+                     lambda subtotal, discount, shipping: subtotal - discount + shipping)
+    if field == "total":
+        return build("total = subtotal - discount + shipping + tax", ("subtotal", "discount", "shipping", "tax"),
+                     lambda subtotal, discount, shipping, tax: subtotal - discount + shipping + tax)
+    if field == "tax" and inclusive:
+        return build("tax = total * tax_rate / (100 + tax_rate)", ("total", "tax_rate"),
+                     lambda total, tax_rate: total * tax_rate / (100 + tax_rate))
+    if field == "tax":
+        return build("tax = (subtotal - discount) * tax_rate / 100", ("subtotal", "discount", "tax_rate"),
+                     lambda subtotal, discount, tax_rate: (subtotal - discount) * tax_rate / 100)
+    if field == "subtotal" and inclusive:
+        return build("subtotal = total + discount - shipping", ("total", "discount", "shipping"),
+                     lambda total, discount, shipping: total + discount - shipping)
+    if field == "subtotal":
+        return build("subtotal = total - tax + discount - shipping", ("total", "tax", "discount", "shipping"),
+                     lambda total, tax, discount, shipping: total - tax + discount - shipping)
+    return None
