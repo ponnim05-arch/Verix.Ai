@@ -109,7 +109,7 @@ def _group_lines(words: list[Word]) -> list[list[Word]]:
         level = [
             line for line in lines
             if abs(_center(word) - _center(line[-1])) <= 0.6 * max(_height(word), _height(line[-1]))
-            and line[-1].bbox[2] <= word.bbox[0] + 0.5 * _height(word)
+            and line[-1].bbox[0] < word.bbox[0]
         ]
         if level:
             min(level, key=lambda line: abs(_center(word) - _center(line[-1]))).append(word)
@@ -273,13 +273,16 @@ def _block_candidates(lines: list[list[Word]], found: dict[str, Candidate]) -> N
 
 
 def _vendor_header(lines: list[list[Word]]) -> dict[str, Candidate]:
-    """The vendor name is the first text line of the page that is not a title or a labelled line; the address
-    is the unlabelled lines right under it (at most MAX_ADDRESS_LINES, no big gap)."""
+    """The vendor name is the first text line of the page that is not a title, a mark or a labelled line; the address
+    is the unlabelled lines right under it (at most MAX_ADDRESS_LINES, no big gap). A mark is a line with no word of
+    two letters (a logo or a big title OCR read as 'S', ':' or a symbol). Only the first run of words of a line counts:
+    a word past a column gap (the bottom of a round logo read as a symbol) is not part of the name or address."""
     out: dict[str, Candidate] = {}
+    lines = [_run(line, _height(line[0])) for line in lines]
     index = 0
     while index < len(lines):
         tokens = [_token(w) for w in lines[index]]
-        if not any(tokens) or _is_title(tokens):
+        if not any(len(t) >= 2 for t in tokens) or _is_title(tokens):
             index += 1
             continue
         break

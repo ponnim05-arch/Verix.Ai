@@ -179,3 +179,36 @@ def test_the_enlarged_re_read_of_a_small_date_keeps_its_slashes():
     found = extract_candidates(ocr_words(image))["date"]
     assert found.text != "11/02/2019"  # the first read loses the slashes at this size
     assert read_step("alt_ocr", image, "date", found.bbox, None)[0] == "11/02/2019"
+
+
+# --- iteration 5: the vendor name under a big title and a round logo -------------------------------------------------
+
+VENDOR_BLOCK = (
+    line(300, ("East", 122), ("Repair", 200), ("Inc.", 312), conf=0.95, h=26)
+    + line(351, ("1912", 123), ("Harvest", 200), ("Lane", 314), h=20)
+    + line(391, ("New", 123), ("York,", 187), ("NY", 264), ("12210", 309), h=20)
+)
+
+
+def test_a_logo_mark_on_the_vendor_line_is_not_part_of_the_name():
+    # the owner's page at 2x: OCR read the bottom of the round logo as '(c)' at the far right of the vendor line
+    found = extract_candidates(VENDOR_BLOCK + line(298, ("©", 1430), h=28, conf=0.6))
+    assert found["vendor_name"].text == "East Repair Inc."
+    assert found["vendor_address"].text == "1912 Harvest Lane, New York, NY 12210"
+
+
+@pytest.mark.parametrize("noise", ["S", ":", "©", "|"])
+def test_a_misread_title_or_logo_line_above_the_vendor_is_skipped(noise):
+    # the owner's run: the condensed 'INVOICE' title / the logo read as one glyph ('S') became the vendor name
+    found = extract_candidates(line(120, (noise, 130), h=120, conf=0.5) + VENDOR_BLOCK)
+    assert found["vendor_name"].text == "East Repair Inc."
+
+
+def test_bill_to_and_ship_to_are_never_the_vendor():
+    found = extract_candidates(US_HEADER)
+    assert "vendor_name" not in found
+
+
+def test_an_unreadable_vendor_line_still_never_promotes_the_address():
+    found = extract_candidates(line(300, ("S", 122), h=26, conf=0.4) + VENDOR_BLOCK[3:])
+    assert "vendor_name" not in found and "vendor_address" not in found

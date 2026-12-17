@@ -109,9 +109,9 @@ def _page(variant: UsVariant) -> Image.Image:
     image = Image.new("RGB", PAGE_SIZE, "white")
     draw = ImageDraw.Draw(image)
     _text(image, (120, 105), "INVOICE", 160, condensed=True, fill=NAVY)
-    draw.ellipse((1344, 108, 1534, 298), fill=(170, 170, 170))
-    _text(image, (1439, 178), "LOGO", 52, condensed=True, fill="white", anchor="ma")
-    _text(image, (120, 300), VENDOR[0], 28, bold=True)
+    draw.ellipse((1344, 116, 1534, 306), fill=(170, 170, 170))  # its bottom reaches the vendor line, as printed
+    _text(image, (1439, 186), "LOGO", 52, condensed=True, fill="white", anchor="ma")
+    _text(image, (120, 290), VENDOR[0], 28, bold=True)
     for k, line in enumerate(VENDOR[1:]):
         _text(image, (120, 345 + 40 * k), line, 27)
     for x, title, block in ((120, "BILL TO", BILL_TO), (578, "SHIP TO", SHIP_TO)):
