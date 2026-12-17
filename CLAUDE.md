@@ -37,8 +37,20 @@ Document `processing`: `queued|running|done|failed`. Document `outcome`: `proces
 (`complete` = no `not_recoverable` field). `summary` counts each status plus `validations_failed` and `attempts`.
 - `verified`: read directly AND a confirming rule passes (totals, date, gstin, tax_rate format, or the
   rate-consistency check). Fields with no rule (invoice number, vendor/customer text) need OCR (or text-layer)
-  confidence >= 0.85 and no conflicting reading. The GST-rate check is a plausibility hint only, never proof.
+  confidence >= 0.85, a well-formed value (`rules.text_problem`) and no conflicting reading. The GST-rate check is a
+  plausibility hint only, never proof.
 - `healed`: the first read failed; a different strategy re-read the SOURCE REGION and the gate passed.
+- The gate for a RE-READ of a field no rule checks (`heal._Healer._text_gate`): a reading with an unread glyph
+  (`rules.UNREAD_GLYPHS`: ? | ~ backtick ^ braces brackets backslash < >; control characters) or, for the invoice number, a broken format (letters, digits,
+  `- / . # _`, single spaces never next to a separator, 3-40 characters, a digit) fails. Otherwise it heals only when
+  a reading by an INDEPENDENT ENGINE agrees exactly (spaces collapsed): the engines are OCR, PDF text layer and vision
+  model, and every Tesseract re-read (contrast, enhance, binarize, enlarge, deskew, the first read) is ONE engine,
+  because on a smudged line two of them agreed on the wrong 'Pvt Lid' at 0.93/0.92 (live run). The invoice number
+  alone may also heal from one OCR reading at >= 0.85 with a fully valid format. No confident reading by another
+  method (OCR >= 0.85, text layer, vision) may disagree; a lone vision reading never heals. Such a field ends
+  `not_recoverable` with "Readings disagree: <method> 'X' vs <method> 'Y'" or "The vision model 'X' was not
+  corroborated by a second, independent method". Vision is asked for these fields too (within the vision budget),
+  so it can be that second engine.
 - `derived`: a formula over inputs whose status is `verified` or `healed` gives one unambiguous answer. The formula
   and inputs are stored in `evidence`. A derived value is never verified by the equation that produced it.
 - `from_history`: filled by the history rules below; `evidence.source_documents` names the earlier documents.
@@ -167,26 +179,50 @@ Keys and providers. Everything is listed in `backend/.env.example`.
   model via `VERIX_VISION_MODEL`. Per-user keys: the Settings page keeps a key in the browser and sends it as
   `X-Vision-Provider`, `X-Vision-Key`, `X-Vision-Model` with that user's uploads; it lives only in that job's closure,
   never in the result, events, warnings or logs. Provider URLs are fixed (no SSRF).
-- A vision answer is never proof: it must still pass the gate, and it carries no confidence, so it can never verify a
-  field that has no confirming rule.
+- A vision answer is never proof: it must still pass the gate, and it carries no confidence. For a field no rule
+  checks it can only heal together with an agreeing reading of another engine (OCR or text layer); it never verifies.
+
+## Confidence (`heal.field_confidence`, `confidence.score_signals`)
+Confidence is an estimate shown NEXT TO the status, never a replacement for it and never a reason to store a value.
+Signals (each explained in `Confidence.signals`): `ocr` = the OCR word confidence of the latest attempt that read
+the final value (an OCR re-read that read the same value as the vision model lends it its confidence); `rules` = the
+confirming rules over the field (1/0; absent when none covers it); `agreement` = the share of readings (vision
+included) equal to the final value. A reading no OCR engine produced has no `ocr` term: it is LEFT OUT (not 0), and
+if only one method read the value the agreement term is 0.0 ("uncorroborated"). Score = 0.5 ocr + 0.3 rules + 0.2
+agreement over the terms that exist; levels high >= 0.85, medium >= 0.60. So a lone vision reading confirmed by the
+totals rule shows medium (0.60), one an OCR re-read also read can show high, and `derived`/`from_history` values
+have no confidence. The live-run bug (a correct vision total at low 0.37) came from counting the missing OCR term
+as 0.
 
 ## Status
 Autonomous healing is implemented on `main` (plan tasks 1-8 done; task 9 = these docs, a browser run and a
-whole-branch review, then a fix wave for its C1, I1-I4 and 7 minors). Real test counts from the last full run:
-backend 840 passed (about 5 minutes); frontend 244 passed in 28 files (`npx tsc -b`, `npm run lint`,
-`npm run build` clean).
-Evaluation on SYNTHETIC data only (`docs/evaluation.md`): default run (40 invoices, seed 2026) recovery 83.3% (25/30),
-wrong-fill 0.0% (0/30), wrong-verified 0.0% (0/418), refusals 10/10; second run (200 invoices, seed 7) recovery 80.7%
-(121/150), wrong-fill 0.0% (0/143), wrong-verified 0.0% (0/2084) (that run predates the fix wave and was not
-re-run). The first n=200 run found 6 wrong VERIFIED totals (a 1.00 tolerance); the tolerance rule above fixed them.
-After the fix wave the default run prints exactly the same numbers. This is one synthetic layout and says nothing
-about real documents.
+whole-branch review, then a fix wave for its C1, I1-I4 and 7 minors; then, 2026-12-17, the text-field gate and the
+confidence fix after the live vision probes). Real test counts from the last full run: backend 883 passed (about
+5.5 minutes); frontend 244 passed in 28 files (`npx tsc -b`, `npm run lint`, `npm run build` clean; not touched by
+the 2026-12-17 fix).
+Evaluation on SYNTHETIC data only (`docs/evaluation.md`, 9 scenarios incl. `smudged_text_field`): default run (40
+invoices, seed 2026) recovery 75.0% (24/32), wrong-fill 0.0% (0/28), wrong-verified 0.0% (0/419), refusals 8/8 (the
+new scenario changed the seeded documents, so this is not comparable with the earlier 83.3% (25/30); the code before
+the fix prints the identical report on these 40). Run 3 (90 invoices, seed 7): before the fix wrong-fill 1.8% (1/56,
+a customer name healed as 'Pvt Lid'), after it 0.0% (0/55), recovery 75.7% (53/70) both, wrong-verified 0/954. The
+older n=200 run (recovery 80.7%, wrong-fill 0/143, wrong-verified 0/2084) predates both fixes and was not re-run.
+This is one synthetic layout without vision and says nothing about real documents.
 
 ## Known limitations
-- NOT verified: the OpenRouter and NVIDIA calls have never run live (the build sandbox blocked both hosts), so the
-  vision strategy is only tested with stubs and its effect is unmeasured. Run
-  `backend/scripts/compare_vision_models.py` with your own key; a `!` line means a provider problem, not an
-  unreadable field. Default models are untested on blurred digits; the NVIDIA model may need `/no_think`.
+- Vision, live check (2026-12-17, OpenRouter default model, real calls through the environment proxy, a handful of
+  smudged fields of the generated sample only): the call works (HTTP 200, reply parsed) and on a fully smudged crop
+  the model answers UNKNOWN (no reading). Results after the text-field gate and confidence fix: total smudge 5 ->
+  vision 'Rs. 25,000.00', `healed` (totals rule), confidence medium 0.60 (was low 0.37); invoice number smudge 4 ->
+  vision read it right but no second engine agreed (the OCR reads had '?' or a space next to '-') -> `not_recoverable`
+  (was healed WRONG as 'INV- 2025-004?'); customer name smudge 4 -> OCR 'Pvt Lid' at 0.93 vs vision 'Pvt Ltd' ->
+  `not_recoverable`, "Readings disagree" (was healed WRONG as 'Pvt Lid'). The model's answers vary between runs (the
+  same crop once gave UNKNOWN). Not measured: accuracy over many documents, real scans, the NVIDIA provider (never
+  run live). `backend/scripts/compare_vision_models.py` compares models with your own key; a `!` line means a
+  provider problem. The NVIDIA model may need `/no_think`.
+- A text field no rule checks heals only with a second engine (vision or a PDF text layer) or, for the invoice
+  number, one OCR reading >= 0.85 with a valid format; without vision most smudged names end `not_recoverable`
+  (synthetic: 6 of 10 smudged text fields in Run 3 of `docs/evaluation.md`). Vision for these fields shares the
+  per-document vision budget (default 3) with the amounts; the least confident field asks first.
 - Only page 1 of a document is read. Line items are not extracted. Single currency (Rs.), invoice layouts like the
   generated samples; real scans, other languages, tables and handwriting are untested. The evaluation is synthetic
   (one layout, one vendor, Tesseract only).

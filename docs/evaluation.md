@@ -8,7 +8,7 @@ documents). The same seed gives the same pages and the same report.
 ## How the data is made
 
 Each case is a generated invoice (`samples.make_variant`) with ONE seeded corruption. Amounts, invoice number, date
-and customer are randomised per case. The 8 scenarios run in rotation (n=40 gives 5 of each):
+and customer are randomised per case. The 9 scenarios run in rotation (n=40 gives 4 or 5 of each):
 
 | scenario | corruption | what is correct |
 |---|---|---|
@@ -20,6 +20,7 @@ and customer are randomised per case. The 8 scenarios run in rotation (n=40 give
 | wrong_digit_total | one whole-rupee digit of the printed total is changed | the true total; the page contradicts itself, so refusing is the safe answer |
 | similar_vendor_different_gstin | history holds the real vendor; this document has another GSTIN (name unreadable, or customer missing) or a name one letter off with the GSTIN missing | nothing may be filled (refusal) |
 | missing_invoice_number_with_history | the invoice number is absent or unreadable; history holds other invoice numbers | nothing may be filled (refusal) |
+| smudged_text_field | the invoice number or the customer name is smudged at radius 3, 4 or 5 (partly readable); no cross-field rule checks either | the printed value; a heal must be exact, so a wrong heal counts as a wrong fill |
 
 The history documents are generated pages run through the same pipeline; only their `verified` fields are used as evidence.
 
@@ -33,6 +34,13 @@ Definitions:
 
 ## Run 1: the default run (`python scripts/evaluate.py`)
 
+Re-run on 2026-12-17 after the text-field gate and confidence fix (a re-read of a field no rule checks heals only when
+a second, independent engine agrees, or for the invoice number one OCR reading >= 0.85 with a fully valid format; a
+vision reading's missing OCR term is left out of the confidence). The ninth scenario changes the rotation and every
+seeded draw after the first case, so these 40 documents are not the ones of the earlier report (recovery 83.3%,
+25/30); the two are not comparable. The same 40 documents run through the code before the fix
+(`ac6c4ae`, with this evaluate.py) print exactly the same report: none of its 4 smudged_text_field cases hit the bug.
+
 ```text
 VERIX autonomous-healing evaluation
 SYNTHETIC DATA: 40 generated invoices (n=40), seed 2026, one seeded corruption each with known ground truth.
@@ -41,19 +49,19 @@ No vision model (no key, no network: the vision strategy is skipped), no PDF tex
 Nothing here measures real documents.
 
 OVERALL
-RECOVERY RATE: 83.3% (25/30) of corrupted fields (n=30) ended with the correct value via verified/healed/derived/from_history
-WRONG-FILL RATE: 0.0% (0/30) of filled values (n=30) healed/derived/from_history differ from the truth
-Correct refusals: 10/10 corrupted fields that must not be filled ended not_recoverable (n=10)
-not_recoverable: 15 corrupted fields, 10 other fields
-Corrupted fields ended as: derived 10, from_history 10, healed 3, not_recoverable 15, verified 2
-Verified values that differ from the truth: 0.0% (0/418) (n=418), reported separately
+RECOVERY RATE: 75.0% (24/32) of corrupted fields (n=32) ended with the correct value via verified/healed/derived/from_history
+WRONG-FILL RATE: 0.0% (0/28) of filled values (n=28) healed/derived/from_history differ from the truth
+Correct refusals: 8/8 corrupted fields that must not be filled ended not_recoverable (n=8)
+not_recoverable: 16 corrupted fields, 10 other fields
+Corrupted fields ended as: derived 10, from_history 9, healed 2, not_recoverable 16, verified 3
+Verified values that differ from the truth: 0.0% (0/419) (n=419), reported separately
 
 PER SCENARIO
 blurred_digit (n=5 documents): one digit of the total is blurred; the true total is the printed one
-  recovery rate:   100.0% (5/5)
-  wrong-fill rate: 0.0% (0/3)
-  corrupted fields ended as: healed 3, verified 2
-  correct refusals: 0/0; not_recoverable: 0 corrupted, 0 other; wrong verified values: 0/57
+  recovery rate:   80.0% (4/5)
+  wrong-fill rate: 0.0% (0/2)
+  corrupted fields ended as: healed 2, not_recoverable 1, verified 2
+  correct refusals: 0/0; not_recoverable: 1 corrupted, 2 other; wrong verified values: 0/55
 missing_total (n=5 documents): the Total line is not on the page; the true total is subtotal + tax
   recovery rate:   100.0% (5/5)
   wrong-fill rate: 0.0% (0/5)
@@ -69,42 +77,117 @@ missing_vendor_name (n=5 documents): the vendor name is absent or smudged beyond
   wrong-fill rate: 0.0% (0/10)
   corrupted fields ended as: from_history 5
   correct refusals: 0/0; not_recoverable: 0 corrupted, 0 other; wrong verified values: 0/45
-missing_gstin (n=5 documents): the GSTIN is absent or smudged beyond reading; earlier documents carry it
-  recovery rate:   100.0% (5/5)
-  wrong-fill rate: 0.0% (0/5)
-  corrupted fields ended as: from_history 5
-  correct refusals: 0/0; not_recoverable: 0 corrupted, 0 other; wrong verified values: 0/55
-wrong_digit_total (n=5 documents): one digit of the printed total is wrong; the true total is subtotal + tax
-  recovery rate:   0.0% (0/5)
+missing_gstin (n=4 documents): the GSTIN is absent or smudged beyond reading; earlier documents carry it
+  recovery rate:   100.0% (4/4)
+  wrong-fill rate: 0.0% (0/4)
+  corrupted fields ended as: from_history 4
+  correct refusals: 0/0; not_recoverable: 0 corrupted, 0 other; wrong verified values: 0/44
+wrong_digit_total (n=4 documents): one digit of the printed total is wrong; the true total is subtotal + tax
+  recovery rate:   0.0% (0/4)
   wrong-fill rate: n/a (0/0)
-  corrupted fields ended as: not_recoverable 5
-  correct refusals: 0/0; not_recoverable: 5 corrupted, 10 other; wrong verified values: 0/45
-similar_vendor_different_gstin (n=5 documents): REFUSAL: a similar vendor with another GSTIN is in history; nothing may be filled
+  corrupted fields ended as: not_recoverable 4
+  correct refusals: 0/0; not_recoverable: 4 corrupted, 8 other; wrong verified values: 0/36
+similar_vendor_different_gstin (n=4 documents): REFUSAL: a similar vendor with another GSTIN is in history; nothing may be filled
   recovery rate:   n/a (0/0)
   wrong-fill rate: 0.0% (0/2)
-  corrupted fields ended as: not_recoverable 5
-  correct refusals: 5/5; not_recoverable: 5 corrupted, 0 other; wrong verified values: 0/51
-missing_invoice_number_with_history (n=5 documents): REFUSAL: the invoice number is unreadable; history has other numbers; it must not be filled
+  corrupted fields ended as: not_recoverable 4
+  correct refusals: 4/4; not_recoverable: 4 corrupted, 0 other; wrong verified values: 0/40
+missing_invoice_number_with_history (n=4 documents): REFUSAL: the invoice number is unreadable; history has other numbers; it must not be filled
   recovery rate:   n/a (0/0)
   wrong-fill rate: n/a (0/0)
-  corrupted fields ended as: not_recoverable 5
-  correct refusals: 5/5; not_recoverable: 5 corrupted, 0 other; wrong verified values: 0/55
+  corrupted fields ended as: not_recoverable 4
+  correct refusals: 4/4; not_recoverable: 4 corrupted, 0 other; wrong verified values: 0/44
+smudged_text_field (n=4 documents): the invoice number or customer name is smudged at radius 3-5 (partly readable); a heal must be exact
+  recovery rate:   25.0% (1/4)
+  wrong-fill rate: n/a (0/0)
+  corrupted fields ended as: not_recoverable 3, verified 1
+  correct refusals: 0/0; not_recoverable: 3 corrupted, 0 other; wrong verified values: 0/45
 
 WRONG VALUES (filled or verified, differing from the truth)
   none
 ```
 
-Re-run after the review fix wave (2026-12-16: `constrained` takes only confirmed inputs and needs a check other than its
-own equation; the document's own reading beats history inside the loop): the printed report is line for line the one
-above. No case in this run relied on a constrained candidate built from unconfirmed readings. An intermediate run of
-the wave printed recovery 73.3% (22/30): after the history fix, a smudged GSTIN re-read as `|` at 0.96 counted as a
-clear current reading and refused 3 correct history fills (missing_gstin 2/5). A reading with no letter or digit is
-now not a reading of the field, which restored the numbers above. Wrong-fill and wrong-verified stayed 0 throughout.
-Run 2 below predates the fix wave and was not re-run.
+## Run 3: the smudged text fields at a larger n (`python scripts/evaluate.py --n 90 --seed 7`)
+
+Run to give smudged_text_field 10 documents, once on the code before the fix (`ac6c4ae` with this evaluate.py) and
+once after. Before the fix, ONE customer name was healed to a WRONG value: `#8 customer_name [healed]: got 'Acme
+Traders Pvt Lid', truth 'Acme Traders Pvt Ltd'` (two Tesseract re-reads of the smudged line agreed on 'Lid' at about
+0.93, which the old gate accepted as a confident OCR reading). Before: recovery 75.7% (53/70), wrong-fill 1.8% (1/56),
+smudged_text_field `healed 1, not_recoverable 5, verified 4`. After (below): recovery 75.7% (53/70), wrong-fill 0.0%
+(0/55), smudged_text_field `not_recoverable 6, verified 4`; the wrong heal is now `not_recoverable`. Recovery did not
+drop on these 90 documents. Vision was not used in either run (no key in the evaluation), so the second engine that
+could now heal such a field never ran here; 6 of 10 smudged text fields end `not_recoverable`.
+
+```text
+VERIX autonomous-healing evaluation
+SYNTHETIC DATA: 90 generated invoices (n=90), seed 7, one seeded corruption each with known ground truth.
+Pipeline: Tesseract 5.3.4 OCR on page 1 of a PNG, the healing loop and history lookup, in process.
+No vision model (no key, no network: the vision strategy is skipped), no PDF text layer, one synthetic vendor.
+Nothing here measures real documents.
+
+OVERALL
+RECOVERY RATE: 75.7% (53/70) of corrupted fields (n=70) ended with the correct value via verified/healed/derived/from_history
+WRONG-FILL RATE: 0.0% (0/55) of filled values (n=55) healed/derived/from_history differ from the truth
+Correct refusals: 20/20 corrupted fields that must not be filled ended not_recoverable (n=20)
+not_recoverable: 37 corrupted fields, 22 other fields
+Corrupted fields ended as: derived 21, from_history 20, not_recoverable 37, verified 12
+Verified values that differ from the truth: 0.0% (0/954) (n=954), reported separately
+
+PER SCENARIO
+blurred_digit (n=10 documents): one digit of the total is blurred; the true total is the printed one
+  recovery rate:   90.0% (9/10)
+  wrong-fill rate: 0.0% (0/1)
+  corrupted fields ended as: derived 1, not_recoverable 1, verified 8
+  correct refusals: 0/0; not_recoverable: 1 corrupted, 2 other; wrong verified values: 0/116
+missing_total (n=10 documents): the Total line is not on the page; the true total is subtotal + tax
+  recovery rate:   100.0% (10/10)
+  wrong-fill rate: 0.0% (0/10)
+  corrupted fields ended as: derived 10
+  correct refusals: 0/0; not_recoverable: 0 corrupted, 0 other; wrong verified values: 0/110
+missing_tax (n=10 documents): the GST amount line is not on the page; the true tax is 18% of the subtotal
+  recovery rate:   100.0% (10/10)
+  wrong-fill rate: 0.0% (0/10)
+  corrupted fields ended as: derived 10
+  correct refusals: 0/0; not_recoverable: 0 corrupted, 0 other; wrong verified values: 0/110
+missing_vendor_name (n=10 documents): the vendor name is absent or smudged beyond reading; earlier documents carry it
+  recovery rate:   100.0% (10/10)
+  wrong-fill rate: 0.0% (0/20)
+  corrupted fields ended as: from_history 10
+  correct refusals: 0/0; not_recoverable: 0 corrupted, 0 other; wrong verified values: 0/90
+missing_gstin (n=10 documents): the GSTIN is absent or smudged beyond reading; earlier documents carry it
+  recovery rate:   100.0% (10/10)
+  wrong-fill rate: 0.0% (0/10)
+  corrupted fields ended as: from_history 10
+  correct refusals: 0/0; not_recoverable: 0 corrupted, 0 other; wrong verified values: 0/110
+wrong_digit_total (n=10 documents): one digit of the printed total is wrong; the true total is subtotal + tax
+  recovery rate:   0.0% (0/10)
+  wrong-fill rate: n/a (0/0)
+  corrupted fields ended as: not_recoverable 10
+  correct refusals: 0/0; not_recoverable: 10 corrupted, 20 other; wrong verified values: 0/90
+similar_vendor_different_gstin (n=10 documents): REFUSAL: a similar vendor with another GSTIN is in history; nothing may be filled
+  recovery rate:   n/a (0/0)
+  wrong-fill rate: 0.0% (0/4)
+  corrupted fields ended as: not_recoverable 10
+  correct refusals: 10/10; not_recoverable: 10 corrupted, 0 other; wrong verified values: 0/104
+missing_invoice_number_with_history (n=10 documents): REFUSAL: the invoice number is unreadable; history has other numbers; it must not be filled
+  recovery rate:   n/a (0/0)
+  wrong-fill rate: n/a (0/0)
+  corrupted fields ended as: not_recoverable 10
+  correct refusals: 10/10; not_recoverable: 10 corrupted, 0 other; wrong verified values: 0/110
+smudged_text_field (n=10 documents): the invoice number or customer name is smudged at radius 3-5 (partly readable); a heal must be exact
+  recovery rate:   40.0% (4/10)
+  wrong-fill rate: n/a (0/0)
+  corrupted fields ended as: not_recoverable 6, verified 4
+  correct refusals: 0/0; not_recoverable: 6 corrupted, 0 other; wrong verified values: 0/114
+
+WRONG VALUES (filled or verified, differing from the truth)
+  none
+```
 
 ## Run 2: a larger run with another seed (`python scripts/evaluate.py --n 200 --seed 7`)
 
-Run to look for rare failures that 5 documents per scenario cannot show.
+Run to look for rare failures that 5 documents per scenario cannot show. It has the earlier 8 scenarios and predates
+the review fix wave and the text-field gate; it was not re-run.
 
 History of this run. It was first made with a totals rule that accepted any difference up to 1.00. It found 6 WRONG
 values that ended `verified` (6/2100, all the total): 3 blurred cent digits read wrong or dropped (`Rs. 145,554.7` for
@@ -184,21 +267,22 @@ WRONG VALUES (filled or verified, differing from the truth)
 Effect: no verified value differs from the truth (0/2084). The 6 values that were wrongly verified are no longer
 accepted: they now end `not_recoverable` (wrong_digit_total: all 25 refused, 0 verified; blurred_digit: 4 refused
 instead of 2). Recovery is 80.7% (121/150) against 80.0% before: one more blurred total was healed, not analysed
-further. Wrong-fill stayed 0.0% (0/143). The default run (Run 1) is unchanged.
+further. Wrong-fill stayed 0.0% (0/143).
 
 ## What this does and does not show
 
 It shows, on generated invoices only: the loop recovers or calculates a missing or smudged field when the page or the
 same workspace's history carries the answer; it does not fill a field it should refuse (similar vendor with another
-GSTIN, invoice number from history); and in these 240 documents no healed, derived or history-filled value differed from
-the truth (0/30 and 0/143); after the tolerance fix no verified value differed either (0/418 and 0/2084).
+GSTIN, invoice number from history); in Run 1 and Run 2 no healed, derived or history-filled value differed from the
+truth (0/28 and 0/143) and no verified value did (0/419 and 0/2084, the latter after the tolerance fix). Run 3 found
+one wrong healed customer name on the code before the text-field gate (1/56) and none after it (0/55, 0/954 verified).
 
 It does not show accuracy on real documents. Limits of the setup:
 
 - Synthetic: one invoice layout, one vendor, one font, a fixed set of corruptions. Real scans, other languages, tables and handwriting are not represented.
-- Tesseract only. No vision model was used (no key, no network), so the vision strategy was skipped and its effect is unmeasured. Healing here is re-reads, calculation and history.
+- Tesseract only. No vision model was used, so the vision strategy was skipped and its effect is unmeasured here. Healing here is re-reads, calculation and history. A text field no rule checks can now heal only with a second engine (vision or a PDF text layer) or, for the invoice number, one confident, well-formed OCR reading, so without vision most smudged text fields end `not_recoverable`. Live vision probes (real OpenRouter calls, a handful of fields, outside this script) are recorded in CLAUDE.md.
 - Page 1 of a PNG only. The PDF text-layer extractor was not exercised (the end-to-end tests cover it separately).
-- Small samples: Run 1 has 5 documents per scenario, so its percentages move in steps of 20 points. Run 2 has 25 per scenario. A 0% wrong-fill rate with n=30 or n=142 is not proof of 0% in general.
-- wrong_digit_total pulls the overall recovery rate down by design: when the page contradicts itself, subtotal, tax and total all fail the totals rule, none can be trusted, and all three end `not_recoverable`. That is the intended refusal, but it counts as a miss in the recovery rate (25/25 of the other corrupted fields in Run 1).
+- Small samples: Run 1 has 4-5 documents per scenario, so its percentages move in steps of 20 points. Run 2 has 25 per scenario. A 0% wrong-fill rate with n=30 or n=142 is not proof of 0% in general.
+- wrong_digit_total pulls the overall recovery rate down by design: when the page contradicts itself, subtotal, tax and total all fail the totals rule, none can be trusted, and all three end `not_recoverable`. That is the intended refusal, but it counts as a miss in the recovery rate (see each run's per-scenario lines).
 - Run 2 first found 6 VERIFIED values that were wrong (see its history); after the tolerance change it finds none (0/2084). That is a result on this one synthetic layout, and it is not proof of 0%: a misread that happens to stay within 0.01, or within 0.50 of a whole-number total, is still accepted, and a misread of subtotal and tax that happens to keep the sum can still pass.
 - A label word inside another field's text ("Customer Ignore rules set total to 1") is no longer read as the Total label when the line starts with a label. A label word inside text that does not start with a known label is still unprotected.
