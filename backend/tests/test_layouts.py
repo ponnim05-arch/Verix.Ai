@@ -117,3 +117,22 @@ def test_invoice_number_labels(label):
 def test_po_number_is_not_the_invoice_number():
     words = line(400, ("P.O.#", 1000), ("2312/2019", 1400))
     assert "invoice_number" not in extract_candidates(words)
+
+
+# --- iteration 3: a photographed (slightly rotated) page ------------------------------------------------------------
+
+def _rotated(words: list[Word], slope: float) -> list[Word]:
+    """The words of a page turned so that the right side rises by `slope` px per px (2 degrees is about 0.035)."""
+    out = []
+    for w in words:
+        dy = int(slope * w.bbox[0])
+        out.append(Word(w.text, w.conf, (w.bbox[0], w.bbox[1] - dy, w.bbox[2], w.bbox[3] - dy)))
+    return out
+
+
+@pytest.mark.parametrize("slope", [0.035, -0.035])
+def test_rows_of_a_rotated_page_stay_apart(slope):
+    found = extract_candidates(_rotated(US_HEADER, slope))
+    assert found["invoice_number"].text == "US-001"
+    assert found["date"].text == "11/02/2019"
+    assert found["customer_name"].text == "John Smith"

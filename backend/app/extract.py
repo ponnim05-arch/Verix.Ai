@@ -97,17 +97,25 @@ def _center(word: Word) -> float:
     return (word.bbox[1] + word.bbox[3]) / 2
 
 
+def _height(word: Word) -> int:
+    return word.bbox[3] - word.bbox[1]
+
+
 def _group_lines(words: list[Word]) -> list[list[Word]]:
+    """Words into text lines, top to bottom, each left to right. A word joins the line whose LAST word (to its left)
+    is level with it, so a line follows a slightly rotated page (a photo) instead of merging the rows it crosses."""
     lines: list[list[Word]] = []
-    for word in sorted(words, key=_center):
-        height = word.bbox[3] - word.bbox[1]
-        if lines and abs(_center(word) - _center(lines[-1][-1])) <= 0.6 * height:
-            lines[-1].append(word)
+    for word in sorted(words, key=lambda w: (w.bbox[0], _center(w))):
+        level = [
+            line for line in lines
+            if abs(_center(word) - _center(line[-1])) <= 0.6 * max(_height(word), _height(line[-1]))
+            and line[-1].bbox[2] <= word.bbox[0] + 0.5 * _height(word)
+        ]
+        if level:
+            min(level, key=lambda line: abs(_center(word) - _center(line[-1]))).append(word)
         else:
             lines.append([word])
-    for line in lines:
-        line.sort(key=lambda w: w.bbox[0])
-    return lines
+    return sorted(lines, key=lambda line: _center(line[0]))
 
 
 def parse_rate(text: str | None) -> float | None:

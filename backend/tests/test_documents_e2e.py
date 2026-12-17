@@ -90,12 +90,11 @@ def test_blurred_photo(client):
     body = upload(client, samples.make_blurred_photo("clean"), "photo.png")
     truth = SAMPLE_TRUTH["clean"]
     assert wrong_fills(body, truth) == {}
-    # The phone line merges with the e-mail line on a skewed page: it is printed (truth exists) but unreadable.
-    # It must be refused, never guessed.
-    assert_statuses(body, {**ALL_VERIFIED, "vendor_phone": "not_recoverable"})
-    phone = by_field(body)["vendor_phone"]
-    assert phone["final_value"] is None and phone["reason"]
-    assert body["outcome"] == "partial"
+    # Text lines follow the 2-degree rotation (extract._group_lines), so the phone line no longer merges with the
+    # e-mail line: every field is read and verified with its printed value.
+    assert_statuses(body, ALL_VERIFIED)
+    assert {f: by_field(body)[f]["final_value"] for f in truth} == truth
+    assert body["outcome"] == "complete"
 
 
 def test_receipt(client):
