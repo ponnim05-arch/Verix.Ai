@@ -246,3 +246,57 @@ def test_a_bill_to_line_read_as_one_word_ends_the_vendor_address():
                                + line(490, ("John", 119), ("Smith", 189)))
     assert found["vendor_address"].text == "1912 Harvest Lane, New York, NY 12210"
     assert found["customer_name"].text == "John Smith"
+
+
+# --- the corpus through the real pipeline (no vision, no network): run once per module ------------------------------
+
+import importlib.util  # noqa: E402
+import sys  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+from app.layout_samples import CORPUS  # noqa: E402
+
+_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "evaluate_layouts.py"
+_spec = importlib.util.spec_from_file_location("verix_evaluate_layouts", _SCRIPT)
+evl = importlib.util.module_from_spec(_spec)
+sys.modules["verix_evaluate_layouts"] = evl
+_spec.loader.exec_module(evl)
+
+
+@pytest.fixture(scope="module")
+def corpus_run():
+    runs = evl.run(None, None)
+    return {name: (result, truth) for name, result, truth in runs}, evl.report(runs)[1]
+
+
+@pytest.mark.parametrize("name", [v.name for v in CORPUS])
+def test_no_wrong_value_on_the_corpus(corpus_run, name):
+    result, truth = corpus_run[0][name]
+    for record in result.fields:
+        if record.final_value is None:
+            continue
+        assert record.field in truth, f"{record.field}: a value for a field the page does not print"
+        assert evl.same_value(record.field, record.final_value, truth[record.field]), (
+            record.field, record.status.value, record.final_value, truth[record.field])
+    assert "gstin" not in {r.field for r in result.fields} or "GST" in name.upper()
+
+
+def test_corpus_targets(corpus_run):
+    overall = corpus_run[1]["overall"]
+    assert overall["wrong"] == 0 and overall["wrong_verified"] == 0 and overall["wrong_fill"] == 0
+    assert overall["correct"] / overall["present"] >= 0.95
+    assert overall["correct_high"] / overall["correct_with_conf"] >= 0.90
+
+
+def test_the_owner_invoice_is_complete_and_correct(corpus_run):
+    result, truth = corpus_run[0]["us_invoice"]
+    assert result.outcome == "complete"
+    assert {r.field: r.final_value for r in result.fields} == {**truth, "total": "$154.06"}
+    assert all(r.confidence.level == "high" for r in result.fields)
+
+
+def test_a_total_tax_line_is_the_tax_not_the_total():
+    words = line(1100, ("Subtotal", 700), ("145.00", 1400)) + line(1170, ("Total", 700), ("Tax", 860), ("9.06", 1400)) \
+        + line(1240, ("Total", 700), ("$154.06", 1400))
+    found = extract_candidates(words)
+    assert found["tax"].text == "9.06" and found["total"].text == "$154.06"

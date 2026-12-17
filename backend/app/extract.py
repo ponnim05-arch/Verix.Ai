@@ -75,6 +75,7 @@ NOT_BEFORE: dict[str, frozenset[str]] = {
 # Token that, directly after a label, makes it something else ("Tax Invoice", "Tax ID", "VAT No" are not the tax).
 NOT_AFTER: dict[str, frozenset[str]] = {
     "tax": frozenset({"invoice", "id", "no", "number", "reg", "registration", "exempt"}),
+    "total": frozenset({"tax", "gst", "vat", "qty", "quantity", "items"}),  # "Total Tax 9.06" is the tax line
 }
 # Value region assumed when a label is found but nothing readable follows it.
 ESTIMATED_VALUE_GAP = 10
