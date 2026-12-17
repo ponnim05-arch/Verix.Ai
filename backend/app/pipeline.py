@@ -28,7 +28,7 @@ from app.history import HistoryDoc
 from app.loader import LoadedPage, load_first_page
 from app.ocr import Word, ocr_words
 from app.recovery import VisionProvider
-from app.rules import RULE_INPUTS, run_rule
+from app.rules import RULE_INPUTS, run_rule, text_problem
 from app.schema import Attempt, DocumentResult, Event, FieldRecord, FieldStatus, Source
 from app.textlayer import text_words
 
@@ -73,7 +73,7 @@ def _initial_read(path: Path, loaded: LoadedPage, today: date) -> tuple[Document
         if text is not None:
             if field in RULE_FIELDS:
                 state, notes = judge(field, text, texts, today, inclusive=inclusive, rate=rate)
-            elif cand.conf >= ACCEPT_THRESHOLD:
+            elif cand.conf >= ACCEPT_THRESHOLD and text_problem(field, text) is None:
                 state, notes = "passed", [confident_note(cand.conf, "ocr")]
             else:
                 state, notes = "not_checked", []

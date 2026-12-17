@@ -17,7 +17,7 @@ from datetime import date
 from typing import Literal
 
 from app.config import RULE_NAMES, required_fields_from_env, rules_from_env
-from app.rules import RULE_INPUTS, present, rule_inputs, run_rule
+from app.rules import RULE_INPUTS, present, rule_inputs, run_rule, text_problem
 from app.schema import DocumentResult, FieldRecord, FieldStatus, Summary, Validation
 
 _FIELD_LABELS = {
@@ -42,7 +42,7 @@ _META: dict[str, tuple[str, Literal["error", "warning"], str]] = {
         "ending in the correct check character",
     ),
     "required": ("Required fields", "error", "every required field has been read"),
-    "invoice_number": ("Invoice number format", "warning", "3 to 40 characters with at least one digit"),
+    "invoice_number": ("Invoice number format", "warning", "3 to 40 characters with at least one digit; letters, digits, - / . # _ and single spaces only"),
 }
 _HEAL_NOTE = "The agent re-reads the region and tries its other strategies on its own; a value is only filled when it passes the verification gate."
 _FAILED_ADVICE = {
@@ -205,20 +205,16 @@ def _invoice_number_validation(read: dict[str, str | None], result: DocumentResu
             "The invoice number could not be read.", _FAILED_ADVICE["invoice_number"], attempted,
             ["invoice_number"],
         )
-    problems = []
-    if not 3 <= len(value) <= 40:
-        problems.append(f"it has {len(value)} characters")
-    if not any(c.isdigit() for c in value):
-        problems.append("it has no digit")
-    if problems:
+    problem = text_problem("invoice_number", value)
+    if problem:
         return _validation(
             "invoice_number", "failed", ["invoice_number"], actual, expected,
-            "The invoice number looks wrong: " + " and ".join(problems) + ".",
+            f"The invoice number looks wrong: {problem}.",
             _FAILED_ADVICE["invoice_number"], attempted, ["invoice_number"],
         )
     return _validation(
         "invoice_number", "passed", ["invoice_number"], actual, expected,
-        "The invoice number has a plausible length and contains a digit.", "The check passed, so the agent did nothing further.", attempted,
+        "The invoice number is well formed: a plausible length, a digit and no stray characters.", "The check passed, so the agent did nothing further.", attempted,
     )
 
 

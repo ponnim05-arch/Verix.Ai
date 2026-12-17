@@ -351,7 +351,36 @@ def test_vision_reading_has_no_ocr_confidence_and_is_not_scored_high():
 def test_score_signals_renormalises_over_existing_signals():
     assert score_signals(0.9, None, None) == pytest.approx(0.9)
     assert score_signals(1.0, 1.0, 1.0) == pytest.approx(1.0)
-    assert score_signals(None, 1.0, None) == pytest.approx(0.3 / 0.8)
+    # a missing OCR term (a vision reading) is left out like any other missing signal, not counted as 0: the old
+    # 0.3 / 0.8 scored a correct, rule-confirmed vision reading LOW (live run: 0.3667). field_confidence always adds
+    # an agreement term for such a reading, so it cannot reach this score alone.
+    assert score_signals(None, 1.0, 0.0) == pytest.approx(0.6)
+    assert score_signals(None, 1.0, 1.0) == pytest.approx(1.0)
+
+
+def _vision_healed_total(*extra):
+    history = [Attempt(attempt=1, method="ocr", result=None, confidence=None),
+               Attempt(attempt=2, method="enhance_reocr", result="Rs. 1?8.00", confidence=0.3), *extra,
+               Attempt(attempt=3 + len(extra), method="vision_model", result="Rs. 118.00", confidence=None)]
+    rec = _rec(original_value=None, final_value="Rs. 118.00", recovery_history=history,
+               status=FieldStatus.HEALED, method="vision_model", checks_passed=["totals: ok"])
+    texts = {"subtotal": "Rs. 100.00", "tax": "Rs. 18.00", "total": "Rs. 118.00"}
+    return field_confidence(rec, None, texts, _date(2026, 1, 1))
+
+
+def test_a_lone_vision_reading_confirmed_by_a_rule_is_medium_not_low_and_not_high():
+    c = _vision_healed_total()
+    assert c.level == "medium" and c.score == pytest.approx(0.6)
+    assert _sig(c, "ocr").value is None and "left out" in _sig(c, "ocr").note
+    assert _sig(c, "rules").value == 1.0
+    assert _sig(c, "agreement").value == 0.0 and "uncorroborated" in _sig(c, "agreement").note
+
+
+def test_a_vision_reading_an_ocr_re_read_corroborates_is_high():
+    c = _vision_healed_total(Attempt(attempt=3, method="alt_ocr", result="Rs. 118.00", confidence=0.9))
+    assert c.level == "high"
+    assert _sig(c, "ocr").value == pytest.approx(0.9)
+    assert _sig(c, "agreement").value > 0 and "vision_model" in _sig(c, "agreement").note
 
 
 # --- Task 3: discount, shipping, inclusive prices, tax rate, receipt ---

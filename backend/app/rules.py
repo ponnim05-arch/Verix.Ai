@@ -328,3 +328,31 @@ def rate_consistency_rule(
     return check_rate_consistency(
         Decimal(f"{number:g}"), discount=amount("discount"), shipping=amount("shipping"), inclusive=inclusive, **pair,
     )
+
+
+# --- the text fields no cross-field rule checks ------------------------------------------------------------------
+# Characters OCR prints for a glyph it could not read (and stray marks no invoice text holds): a reading with one is
+# not a reading of the field. A name may hold . , & ( ) - ' / and the like; never these.
+UNREAD_GLYPHS = frozenset("?|~`^{}[]\\<>")
+# The invoice number is the one such field with a real format: letters, digits and - / . # _ in tokens separated by
+# single spaces (never next to a separator), 3 to 40 characters, at least one digit.
+_INVOICE_TOKEN = r"[A-Za-z0-9#/._-]+"
+_INVOICE_NUMBER = re.compile(rf"{_INVOICE_TOKEN}(?: {_INVOICE_TOKEN})*", re.ASCII)
+FORMAT_FIELDS = frozenset({"invoice_number"})
+
+
+def text_problem(field: str, value: str) -> str | None:
+    """Why `value` cannot be a reading of the text field `field` (an unread glyph, a control character, or for the
+    invoice number a broken format), or None when it is well formed."""
+    bad = sorted({c for c in value if c in UNREAD_GLYPHS or ord(c) < 32 or ord(c) == 127})
+    if bad:
+        return "it holds an unread glyph (" + " ".join(repr(c) for c in bad) + ")"
+    if field != "invoice_number":
+        return None
+    if not 3 <= len(value) <= 40:
+        return f"it has {len(value)} characters (3 to 40 expected)"
+    if not any(c.isdigit() for c in value):
+        return "it has no digit"
+    if not _INVOICE_NUMBER.fullmatch(value) or re.search(r"[-/.] | [-/.]", value):
+        return "it holds characters an invoice number does not (letters, digits, - / . # _ and single spaces only)"
+    return None

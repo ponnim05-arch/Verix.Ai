@@ -604,8 +604,14 @@ def test_history_never_overrides_a_text_layer_conflict(clean_read):
 
 # ------------------------------------------------------------------- the live steps say what really happened
 
+def _steps(events):
+    """The per-attempt step lines (the closing per-field summary line "<Field>: initial ..." is tested apart)."""
+    return [e for e in events if ": initial " not in e.message]
+
+
 def test_live_steps_never_describe_a_skip_or_a_calculation_as_a_reading(tmp_path):
     result, events = run(sample(tmp_path, "blurred_total"), vision=None)
+    events = _steps(events)
     vision = [e.message for e in events if e.field == "total" and "vision model" in e.message]
     assert vision and all("skipped (no vision provider)" in m for m in vision)
     assert not any("nothing read" in m or "no reading" in m for m in vision)
@@ -620,11 +626,11 @@ def test_live_steps_name_the_history_outcome(clean_read):
     stranger = HistoryDoc("doc-z", {"gstin": "29ABCDE1234F1Z5", "vendor_name": "Someone Else"})
     heal_document(_without(result, "vendor_name"), image, vision=None, history=[stranger], limits=LIMITS, today=TODAY,
                   progress=steps.append)
-    missed = [e.message for e in steps if e.field == "vendor_name" and "earlier verified documents" in e.message]
+    missed = [e.message for e in _steps(steps) if e.field == "vendor_name" and "earlier verified documents" in e.message]
     assert missed and all("-> no match ->" in m for m in missed), missed
     same = HistoryDoc("doc-a", {"gstin": VALID_GSTIN, "vendor_name": VENDOR_NAME})
     steps = []
     heal_document(_without(result, "vendor_name"), image, vision=None, history=[same], limits=LIMITS, today=TODAY,
                   progress=steps.append)
-    filled = [e.message for e in steps if e.field == "vendor_name" and "earlier verified documents" in e.message]
+    filled = [e.message for e in _steps(steps) if e.field == "vendor_name" and "earlier verified documents" in e.message]
     assert filled and "filled from 1 earlier document" in filled[-1] and "nothing read" not in filled[-1]

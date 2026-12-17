@@ -245,7 +245,7 @@ def test_required_fields_are_configurable(monkeypatch):
 
 @pytest.mark.parametrize("value,ok", [
     ("INV-2025-0042", True), ("AB1", True), ("AB", False), ("INVOICE", False),
-    ("1" * 41, False), ("1" * 40, True),
+    ("1" * 41, False), ("1" * 40, True), ("INV-2025-004?", False), ("INV- 2025-0042", False), ("INV|2025", False),
 ])
 def test_invoice_number_validation(value, ok):
     out = ensure_derived(doc([verified("invoice_number", value)]), TODAY)

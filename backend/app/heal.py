@@ -7,10 +7,15 @@ THE VERIFICATION GATE (`judge`, `_Healer._gate`), the only way a value is stored
   check, or `rate_consistency` (rules.py: the printed, verified rate links two printed amounts; used only where the
   totals check cannot run and never against a totals check that fails). The OCR word confidence plays no part.
   The gst_rate hint can fail a reading, never pass one.
-- A field no rule checks (invoice number, vendor name/address/phone/email, customer name) passes only with an OCR
-  (or PDF text layer) confidence >= 0.85 and no conflicting reading: another reading of the field at >= 0.85 that
-  says something else. A vision model reports no confidence, so its reading of such a field can never pass: a
-  model's own confidence is never proof.
+- A field no rule checks (invoice number, vendor name/address/phone/email, customer name), `_Healer._text_gate`:
+  a reading with an unread glyph ('?', '|', ...) or, for the invoice number, a broken format (`rules.text_problem`)
+  fails. Otherwise it passes when a reading of the field by an INDEPENDENT engine agrees with it exactly (spaces
+  collapsed; OCR, PDF text layer and vision model are the engines, every Tesseract re-read is the same OCR engine; an
+  OCR reading takes part at >= 0.6, a vision or text-layer reading as it is), or, for the invoice number only (the
+  one such field with a real format), when its OCR / text-layer confidence is >= 0.85 and the format fully
+  validates. Either way no confident reading by another method may say something else (OCR >= 0.85, text layer,
+  vision): then it fails and the reason names both readings. A lone vision reading never passes: a model's answer
+  is never proof by itself. (The first read is judged in `pipeline`: OCR >= 0.85, well formed.)
 
 STATUSES: `verified` = the first read passed the gate (now or once a related field was settled); `healed` = the
 first read failed, a later, different strategy re-read the source region and the gate passed; `derived` = a
@@ -58,7 +63,8 @@ from app.ocr import Word
 from app.recovery import NullVisionProvider, VisionProvider, read_step, skewed
 from app.recovery_log import event_id
 from app.rules import (
-    AMOUNT_FIELDS, RULE_INPUTS, check_tax_rate, present, rate_consistency_rule, rule_inputs, run_rule,
+    AMOUNT_FIELDS, FORMAT_FIELDS, RULE_INPUTS, check_tax_rate, present, rate_consistency_rule, rule_inputs, run_rule,
+    text_problem,
 )
 from app.schema import (
     Attempt, Confidence, DocumentResult, Event, Evidence, FieldRecord, FieldStatus, RecoveryEvent, Signal, Source,
@@ -158,15 +164,18 @@ def field_confidence(
     The reading is the final value, else the original reading. With no reading there is no signal at
     all, so the result is None (a missing field never gets a made-up score). Signals:
 
-    - `ocr`: the OCR word confidence (0..1) of the attempt that produced the reading: the latest
-      attempt in `recovery_history` whose result equals the reading, else (no history) the extractor's
-      `candidate_conf`. A reading with no OCR confidence (a vision-model reading) gets value None.
+    - `ocr`: the OCR word confidence (0..1) of the latest attempt in `recovery_history` whose result equals the
+      reading (so an OCR re-read that read the same value as a vision model lends it its confidence), else (no
+      history) the extractor's `candidate_conf`. A reading no OCR attempt produced (a vision-model reading) has
+      value None and the term is LEFT OUT: a model reports no comparable confidence, and 0 would be a made-up score.
     - `rules`: only when a confirming rule (totals, date, gstin; rate_consistency where the totals check cannot
       run and `rate` is the verified printed rate) covers the field: 1.0 if every such rule passed on the
       readings, 0.0 if any failed or could not be evaluated (a missing input never confirms). Absent for a field
       no confirming rule covers (invoice number, customer name). gst_rate is a hint and never counts.
-    - `agreement`: only when `recovery_history` holds more than one reading: the share of readings
-      (spaces ignored) equal to the final reading. Absent for a single reading.
+    - `agreement`: when `recovery_history` holds more than one reading (vision readings included): the share of
+      readings (spaces ignored) equal to the final reading. When there is no OCR term and only ONE method read the
+      value, it is 0.0 (uncorroborated) instead: a lone vision answer confirmed only by a rule shows medium at most,
+      one an independent method also read can show high. Absent for a single OCR reading.
 
     The score is `confidence.score_signals` (0.5 ocr + 0.3 rules + 0.2 agreement, renormalised over
     the signals that exist). It is always `estimated`: a rough indicator, never a probability.
@@ -187,7 +196,8 @@ def field_confidence(
     if ocr_value is not None:
         ocr_note = f"OCR word confidence {ocr_value:.2f} of the {'final' if record.final_value else 'unverified'} reading"
     else:
-        ocr_note = "no OCR confidence exists for this reading (vision model or unmatched); the OCR term counts as 0"
+        ocr_note = ("no OCR engine read this value (a vision-model reading has no comparable confidence); "
+                    "the OCR term is left out, not counted")
     signals = [Signal(name="ocr", value=ocr_value, note=ocr_note)]
 
     rules_value: float | None = None
@@ -210,12 +220,19 @@ def field_confidence(
         signals.append(Signal(name="rules", value=rules_value, note="; ".join(notes)))
 
     agreement_value: float | None = None
-    readings = [_norm(a.result) for a in record.recovery_history if a.result]
-    if len(readings) > 1:
+    attempts = [a for a in record.recovery_history if a.result and a.method not in ("derive", "history")]
+    readings = [_norm(a.result) for a in attempts]
+    methods = list(dict.fromkeys(a.method for a in attempts if _norm(a.result) == target))
+    if ocr_value is None and len(methods) <= 1:
+        agreement_value = 0.0
+        signals.append(Signal(name="agreement", value=0.0, note=(
+            f"uncorroborated: only the {methods[0] if methods else 'one'} reading has this value; "
+            "no second method read it")))
+    elif len(readings) > 1:
         agreement_value = readings.count(target) / len(readings)
         signals.append(Signal(
             name="agreement", value=agreement_value,
-            note=f"{readings.count(target)} of {len(readings)} independent readings equal this value",
+            note=f"{readings.count(target)} of {len(readings)} readings equal this value ({', '.join(methods)})",
         ))
 
     score = score_signals(ocr_value, rules_value, agreement_value)
@@ -255,6 +272,40 @@ def _short(text: str) -> str:
 
 def _same(a: str, b: str) -> bool:
     return " ".join(a.split()).casefold() == " ".join(b.split()).casefold()
+
+
+def _agree(a: str, b: str) -> bool:
+    """Two readings say the same thing: equal once runs of spaces are collapsed (case counts)."""
+    return " ".join(a.split()) == " ".join(b.split())
+
+
+def _family(reading: "_Reading") -> str:
+    """The engine behind a reading. Every Tesseract read (the first read and each clean-up re-read) is ONE engine
+    looking at the same pixels: on a smudged line two of them agreed on 'Pvt Lid' for 'Pvt Ltd' (live run), so only
+    readings of different engines (OCR, PDF text layer, vision model) are independent."""
+    return "ocr" if reading.method == "ocr" or reading.method in REREAD_STEPS else reading.method
+
+
+def _clear(reading: "_Reading") -> bool:
+    """A reading that may take part in an agreement: OCR at >= CLEAR_READING; vision and text layer as they are."""
+    return reading.conf is None or reading.conf >= CLEAR_READING
+
+
+def _confident(reading: "_Reading") -> bool:
+    """A reading whose disagreement blocks a field: OCR / text layer at >= 0.85, or a vision model's answer."""
+    return reading.conf is None or reading.conf >= ACCEPT_THRESHOLD
+
+
+_READER = {
+    "ocr": "first read", "enhance_reocr": "enhanced re-read", "alt_ocr": "enlarged re-read",
+    "preprocess_contrast": "contrast re-read", "preprocess_deskew": "straightened re-read",
+    "preprocess_binarize": "black-and-white re-read", "text_layer": "PDF text layer", "vision_model": "vision model",
+    "constrained": "constrained re-read",
+}
+
+
+def _described(reading: "_Reading") -> str:
+    return f"{_READER.get(reading.method, reading.method)} '{_short(reading.text or '')}'"
 
 
 _AMOUNT_PREFIX = re.compile(r"^\s*(?:rs\.?|inr|₹)?\s*", re.IGNORECASE)
@@ -350,15 +401,25 @@ class _Healer:
             return "not_checked", []
         if field in RULE_FIELDS:
             return judge(field, reading.text, self.texts(), self.today, inclusive=self.inclusive, rate=self.rate())
-        if reading.conf is None or reading.conf < ACCEPT_THRESHOLD:
-            return "not_checked", []  # no (or too low an) OCR confidence: a model's answer is never proof by itself
-        others = [
-            r for r in self.tracks[field].readings
-            if r is not reading and r.text and r.conf is not None and r.conf >= ACCEPT_THRESHOLD and not _same(r.text, reading.text)
-        ]
-        if others:
-            return "failed", [f"conflicts with the {_STEP[others[0].method] if others[0].method in _STEP else 'first'} reading"]
-        return "passed", [confident_note(reading.conf, reading.method)]
+        return self._text_gate(field, reading)
+
+    def _text_gate(self, field: str, reading: _Reading) -> tuple[ValidationState, list[str]]:
+        """The gate for a field no cross-field rule checks (see the module docstring)."""
+        problem = text_problem(field, reading.text)
+        if problem:
+            return "failed", [f"format: {problem}"]
+        others = [r for r in self.tracks[field].readings
+                  if r is not reading and r.text and r.method != reading.method and not text_problem(field, r.text)]
+        conflict = next((r for r in others if _confident(r) and not _agree(r.text, reading.text)), None)
+        if conflict is not None:
+            return "failed", [f"readings disagree: {_described(conflict)} vs {_described(reading)}"]
+        agreeing = next((r for r in others if _clear(r) and _family(r) != _family(reading) and _agree(r.text, reading.text)),
+                        None)
+        if agreeing is not None and _clear(reading):
+            return "passed", [f"agreement: {_described(agreeing)} and {_described(reading)} agree"]
+        if field in FORMAT_FIELDS and reading.conf is not None and reading.conf >= ACCEPT_THRESHOLD:
+            return "passed", [confident_note(reading.conf, reading.method) + "; format: well formed"]
+        return "not_checked", []  # one method alone (or a weak reading): never proof by itself
 
     # --- logging
 
@@ -418,7 +479,8 @@ class _Healer:
                     state, notes = self.gate(name, reading)
                     if state != "passed":
                         continue
-                    status = FieldStatus.VERIFIED if reading.method == "ocr" else FieldStatus.HEALED
+                    agreed = any(n.startswith("agreement") for n in notes)  # a later reading confirmed it
+                    status = FieldStatus.VERIFIED if reading.method == "ocr" and not agreed else FieldStatus.HEALED
                     track.record = self.accept(name, reading, notes, status)
                     label = field_label(name)
                     self.say(name, "recovery", f"{label[0].upper()}{label[1:]} re-checked after the {field_label(cause)} "
@@ -437,8 +499,8 @@ class _Healer:
                 continue
             if method == "text_layer" and self.layer is None:
                 continue
-            if method == "vision_model" and (bbox is None or field not in RULE_FIELDS):
-                continue  # a vision reading of a field no rule checks could never pass the gate
+            if method == "vision_model" and bbox is None:
+                continue  # a field no rule checks may ask vision too: its reading can be the second, independent one
             if method == "constrained" and (bbox is None or field not in AMOUNT_FIELDS):
                 continue
             if (method == "derive" and field not in DERIVABLE) or (method == "history" and field not in FILLABLE):
@@ -747,6 +809,8 @@ class _Healer:
         parts = [base]
         if tried:
             parts.append(f"Tried {', '.join(tried)}; no reading passed the verification gate")
+        if track.record.field not in RULE_FIELDS and (verdict := self.text_verdict(track)):
+            parts.append(verdict)
         elif not track.notes:
             parts.append("It has no region to re-read and is never calculated or taken from earlier documents"
                          if track.record.source is None else "No healing strategy applies to it")
@@ -754,6 +818,48 @@ class _Healer:
         if self.timed_out:
             parts.append(f"healing stopped at the time limit ({self.limits.max_seconds:g} s)")
         return ". ".join(p[0].upper() + p[1:] for p in parts) + "."
+
+    def text_verdict(self, track: _Track) -> str | None:
+        """Why the readings of a field no rule checks did not settle it: they disagree, or the only well-formed
+        reading came from a vision model alone. None when neither applies."""
+        field = track.record.field
+        clean = [r for r in track.readings if r.text and not text_problem(field, r.text)]
+        distinct: list[_Reading] = []
+        for r in clean:
+            if _confident(r) and not any(_agree(r.text, d.text) for d in distinct):
+                distinct.append(r)
+        if len(distinct) >= 2:
+            return f"Readings disagree: {_described(distinct[0])} vs {_described(distinct[1])}"
+        lone = next((r for r in clean if r.method == "vision_model"), None)
+        if lone is not None:
+            return f"The {_described(lone)} was not corroborated by a second, independent method"
+        return None
+
+    def summary_line(self, record: FieldRecord) -> str:
+        """One line per field healing touched: the initial reading, each method's reading, the validation result,
+        the final value and the final status (short, sanitised readings only)."""
+        track = self.tracks[record.field]
+        history = track.history
+        first = history[0] if history and history[0].method == "ocr" else None
+        quoted = lambda text: f"'{_short(text)}'" if text else "none"  # noqa: E731
+        parts = [f"initial {quoted(first.result if first else None)}"]
+        for attempt in history[1:] if first else history:
+            if attempt.result is None and attempt.method in track.skipped:
+                got = f"skipped ({track.skipped[attempt.method]})"
+            else:
+                got = quoted(attempt.result) + (f" ({attempt.confidence:.2f})" if attempt.confidence is not None else "")
+            parts.append(f"{_READER.get(attempt.method, _STEP.get(attempt.method, attempt.method))} {got}")
+        if record.status == FieldStatus.NOT_RECOVERABLE:
+            verdict = (self.text_verdict(track) if record.field not in RULE_FIELDS else None) \
+                or "no reading passed the verification gate"
+            validation = verdict[0].lower() + verdict[1:]
+        elif record.status in (FieldStatus.DERIVED, FieldStatus.FROM_HISTORY):
+            validation = record.evidence.formula or record.evidence.note or "not checked" if record.evidence else "not checked"
+        else:
+            validation = f"{_rules(record.checks_passed)} passed"
+        parts += [f"validation: {validation}", f"final value {quoted(record.final_value)}", record.status.value]
+        label = field_label(record.field)
+        return f"{label[0].upper()}{label[1:]}: " + " -> ".join(parts)
 
     def finish(self, before: dict) -> DocumentResult:
         rate = self.rate()
@@ -766,6 +872,8 @@ class _Healer:
             if record.status == FieldStatus.NOT_RECOVERABLE:
                 record = record.model_copy(update={"reason": self.reason(track), "recovery_history": list(track.history)})
             fields.append(record)
+            if before.get(name, (None, 0))[1] != len(track.history):  # healing worked on it in this run
+                self.say(name, "recovery", self.summary_line(record))
         read_texts = {r.field: r.final_value if r.final_value is not None else r.original_value for r in fields}
         updated = []
         for record in fields:
