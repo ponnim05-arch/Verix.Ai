@@ -30,7 +30,7 @@ ALIASES: dict[str, tuple[tuple[str, ...], ...]] = {
 # Labels of a block whose value is the line UNDER the label, in the label's column (or right after it on its line):
 # "BILL TO" / "John Smith" next to a "SHIP TO" block. Never a leading label of its line.
 BLOCK_LABELS: dict[str, tuple[tuple[str, ...], ...]] = {
-    "customer_name": (("bill", "to"), ("billed", "to"), ("sold", "to")),
+    "customer_name": (("bill", "to"), ("billto",), ("billed", "to"), ("sold", "to")),
 }
 BLOCK_GAP = 2  # in label heights: a wider gap ends the value (the next column) or separates the line under it
 # Words dropped from the front of a value: "Shipping Charges Rs. 50", "Discount (10%) Rs. 100", "Mobile No 98..."
@@ -282,10 +282,10 @@ def _block_candidates(lines: list[list[Word]], found: dict[str, Candidate]) -> N
 def _vendor_header(lines: list[list[Word]]) -> dict[str, Candidate]:
     """The vendor name is the first text line of the page that is not a title, a mark or a labelled line; the address
     is the unlabelled lines right under it (at most MAX_ADDRESS_LINES, no big gap). A mark is a line with no word of
-    two letters (a logo or a big title OCR read as 'S', ':' or a symbol). Only the first run of words of a line counts:
-    a word past a column gap (the bottom of a round logo read as a symbol) is not part of the name or address."""
+    two letters (a logo or a big title OCR read as 'S', ':' or a symbol). The checks read the whole line, but only its
+    first run of words is the value: a word past a column gap (the bottom of a round logo read as a symbol) is not
+    part of the name or address."""
     out: dict[str, Candidate] = {}
-    lines = [_run(line, _height(line[0])) for line in lines]
     index = 0
     while index < len(lines):
         tokens = [_token(w) for w in lines[index]]
@@ -297,12 +297,12 @@ def _vendor_header(lines: list[list[Word]]) -> dict[str, Candidate]:
         return out
     if _line_has_label(lines[index], [_token(w) for w in lines[index]]):
         return out
-    name = lines[index]
+    name = _run(lines[index], _height(lines[index][0]))
     if not _looks_like_name(name):
         return out  # unreadable or absent name line: the next line is the address, not the name
     out["vendor_name"] = _candidate("vendor_name", name)
     address: list[list[Word]] = []
-    previous = name
+    previous = lines[index]
     for line in lines[index + 1 :]:
         tokens = [_token(w) for w in line]
         height = max(w.bbox[3] - w.bbox[1] for w in line)
@@ -312,7 +312,7 @@ def _vendor_header(lines: list[list[Word]]) -> dict[str, Candidate]:
             or _line_has_label(line, tokens) or _not_address(line, tokens) or gap > 1.5 * height
         ):
             break
-        address.append(line)
+        address.append(_run(line, _height(line[0])))
         previous = line
     if address:
         texts = [" ".join(w.text for w in line) for line in address]

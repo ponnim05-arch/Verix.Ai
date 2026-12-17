@@ -238,3 +238,11 @@ def test_a_gst_page_without_a_readable_gstin_still_records_it(tmp_path):
     path.write_bytes(png)
     gstin = next(f for f in process_document(path, today=TODAY).fields if f.field == "gstin")
     assert gstin.status == "not_recoverable"
+
+
+def test_a_bill_to_line_read_as_one_word_ends_the_vendor_address():
+    # the owner's page at 2x: 'BILL TO' read as 'BILLTO', with the INVOICE # block far to its right
+    found = extract_candidates(VENDOR_BLOCK + line(440, ("BILLTO", 122), ("INVOICE", 1019), ("#", 1154), ("US-001", 1438))
+                               + line(490, ("John", 119), ("Smith", 189)))
+    assert found["vendor_address"].text == "1912 Harvest Lane, New York, NY 12210"
+    assert found["customer_name"].text == "John Smith"
