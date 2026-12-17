@@ -101,9 +101,11 @@ def check_gst_rate(
     tax: Decimal | None,
     discount: Decimal | None = None,
     inclusive: bool = False,
+    printed: Decimal | None = None,
 ) -> RuleResult:
-    """Plausibility hint: tax over the taxable base is a standard slab. The base is the subtotal less any
-    discount (and, when prices include tax, less the tax itself)."""
+    """Plausibility hint: tax over the taxable base is a standard GST slab or, when the page prints a rate
+    (`printed`: 'Sales Tax 6.25%', 'VAT 20%'), that printed rate. The base is the subtotal less any discount (and,
+    when prices include tax, less the tax itself). It can only fail a reading, never confirm one."""
     fields = ["subtotal", "tax"]
     absent = _missing("gst_rate", fields, subtotal=subtotal, tax=tax)
     if absent:
@@ -114,6 +116,11 @@ def check_gst_rate(
             name="gst_rate", passed=False, detail="subtotal is zero", fields=fields
         )
     rate = tax / base * 100
+    if printed is not None and printed > 0 and abs(rate - printed) <= _GST_TOLERANCE_POINTS:
+        return RuleResult(
+            name="gst_rate", passed=True, detail=f"tax is {rate:.2f}% of subtotal (matches the printed {printed:g}%)",
+            fields=fields,
+        )
     nearest = min(_GST_RATES, key=lambda r: abs(rate - r))
     if nearest == 0:
         passed = tax == 0  # a small non-zero tax is a misread, not a 0% invoice
@@ -227,7 +234,10 @@ def run_rule(
             return RuleResult(
                 name="gst_rate", passed=False, detail="missing input: discount", fields=["subtotal", "tax"]
             )
-        return check_gst_rate(amount("subtotal"), amount("tax"), discount, inclusive)
+        printed = parse_rate(texts.get("tax_rate"))
+        return check_gst_rate(
+            amount("subtotal"), amount("tax"), discount, inclusive, Decimal(f"{printed:g}") if printed is not None else None,
+        )
     if name == "date":
         return check_date(texts.get("date") or None, today)
     return check_gstin(texts.get("gstin") or None)

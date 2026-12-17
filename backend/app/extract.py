@@ -21,18 +21,21 @@ LABELS: dict[str, tuple[str, ...]] = {
 # Extra spellings of a label ("Sub Total" is the subtotal, never the total).
 ALIASES: dict[str, tuple[tuple[str, ...], ...]] = {
     "subtotal": (("sub", "total"),),
+    "tax": (("igst",), ("vat",), ("tax",)),
+    "total": (("amount", "due"), ("balance", "due")),
     "shipping": (("freight",), ("delivery",)),
     "vendor_phone": (("tel",), ("telephone",), ("mobile",), ("ph",)),
 }
 # Words dropped from the front of a value: "Shipping Charges Rs. 50", "Discount (10%) Rs. 100", "Mobile No 98..."
 FILLER: dict[str, frozenset[str]] = {
+    "total": frozenset({"due", "amount", "payable"}),
     "discount": frozenset({"charges", "charge", "amount"}),
     "shipping": frozenset({"charges", "charge", "fee", "fees"}),
     "vendor_phone": frozenset({"no", "number"}),
 }
 PERCENT_FIELDS = frozenset({"discount", "shipping"})  # a leading "(10%)" is the basis, not the amount
-# Tax-rate lines: GST 18%, IGST 18%, CGST 9% SGST 9% (summed).
-RATE_LABELS = frozenset({"gst", "igst", "cgst", "sgst", "utgst"})
+# Tax-rate lines: GST 18%, IGST 18%, CGST 9% SGST 9% (summed), VAT 20%, Sales Tax 6.25%, Tax 6.25%.
+RATE_LABELS = frozenset({"gst", "igst", "cgst", "sgst", "utgst", "vat", "tax"})
 _PERCENT = re.compile(r"^[(@]*(\d+(?:\.\d+)?)\s*%[)]*$")
 _PHONE = re.compile(r"^\+?[\d\s().\-/]+$")  # digits and phone punctuation only
 _EMAIL = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$")
@@ -59,6 +62,10 @@ MIN_LETTER_SHARE = 0.7
 NOT_BEFORE: dict[str, frozenset[str]] = {
     "date": frozenset({"due"}),
     "total": frozenset({"sub"}),
+}
+# Token that, directly after a label, makes it something else ("Tax Invoice", "Tax ID", "VAT No" are not the tax).
+NOT_AFTER: dict[str, frozenset[str]] = {
+    "tax": frozenset({"invoice", "id", "no", "number", "reg", "registration", "exempt"}),
 }
 # Value region assumed when a label is found but nothing readable follows it.
 ESTIMATED_VALUE_GAP = 10
@@ -151,6 +158,11 @@ def _rate_line(line: list[Word], tokens: list[str]) -> tuple[Candidate, list[Wor
         last = percents[-1].bbox[2]
         return rate, [w for w in rest if w.bbox[0] >= last]
     return None
+
+
+def _followed(tokens: list[str], end: int, field: str) -> bool:
+    """The token after a label (at `end`) turns it into another label ("Tax Invoice", "VAT No")."""
+    return end < len(tokens) and tokens[end] in NOT_AFTER.get(field, frozenset())
 
 
 def _plausible_phone(text: str) -> bool:
@@ -251,6 +263,8 @@ def extract_candidates(words: list[Word]) -> dict[str, Candidate]:
                 found["vendor_email"] = Candidate("vendor_email", email, word.conf, word.bbox)
     for line in lines:
         tokens = [_token(w) for w in line]
+        if _is_title(tokens):
+            continue  # "TAX INVOICE" is the page title, not the tax line
         rate_line = _rate_line(line, tokens)
         if rate_line:
             if "tax_rate" not in found:
@@ -263,7 +277,8 @@ def extract_candidates(words: list[Word]) -> dict[str, Candidate]:
         spellings += [(field, alias) for field, aliases in ALIASES.items() for alias in aliases]
         # A line that starts with a label is that label's line: the rest is its value, so a label word inside the
         # value ("Customer Ignore rules set total to 1") is text, never another field's label.
-        leads = any(tuple(tokens[: len(label)]) == label for _, label in spellings)
+        leads = any(tuple(tokens[: len(label)]) == label and not _followed(tokens, len(label), field)
+                    for field, label in spellings)
         for field, label in spellings:
             if field in found:
                 continue
@@ -273,6 +288,8 @@ def extract_candidates(words: list[Word]) -> dict[str, Candidate]:
                 if start > 0 and leads:
                     continue
                 if start > 0 and tokens[start - 1] in NOT_BEFORE.get(field, frozenset()):
+                    continue
+                if _followed(tokens, start + len(label), field):
                     continue
                 label_words = line[start : start + len(label)]
                 right = max(w.bbox[2] for w in label_words)

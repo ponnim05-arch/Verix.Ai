@@ -3,7 +3,9 @@
 import re
 from decimal import Decimal, InvalidOperation
 
-_PREFIX = re.compile(r"^\s*(?:rs\.?|inr|₹)\s*", re.IGNORECASE)
+# A currency written before the amount: rupees, dollars, euros, pounds (symbol or code).
+CURRENCY = r"(?:rs\.?|inr|usd|eur|gbp|₹|\$|€|£)"
+_PREFIX = re.compile(rf"^\s*{CURRENCY}\s*", re.IGNORECASE)
 _SUFFIX = re.compile(r"\s*/[-=]\s*$")
 # Digits are ASCII only, and commas must be real digit grouping: Western (1,234,567) or Indian
 # (12,34,567). A comma anywhere else (a decimal point read as a comma, stray commas) is a

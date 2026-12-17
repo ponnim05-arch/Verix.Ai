@@ -295,10 +295,15 @@ def make_scanned_pdf(name: str) -> bytes:
 def make_blurred_photo(name: str) -> bytes:
     """A photographed page: slight rotation, a soft blur, grey background and noise (seeded, so repeatable)."""
     with Image.open(io.BytesIO(render_sample(name))) as page:
-        photo = page.convert("RGB").rotate(2.0, resample=Image.Resampling.BICUBIC, fillcolor=(235, 235, 235))
-    photo = photo.filter(ImageFilter.GaussianBlur(1.3))
-    noise = Image.effect_noise(photo.size, 14).convert("RGB")
-    return _png(Image.blend(photo, noise, 0.06))
+        return _png(photo(page.convert("RGB")))
+
+
+def photo(page: Image.Image, angle: float = 2.0) -> Image.Image:
+    """`page` as a photograph: rotated by `angle` degrees, a soft blur, grey background and noise."""
+    shot = page.rotate(angle, resample=Image.Resampling.BICUBIC, fillcolor=(235, 235, 235))
+    shot = shot.filter(ImageFilter.GaussianBlur(1.3))
+    noise = Image.effect_noise(shot.size, 14).convert("RGB")
+    return Image.blend(shot, noise, 0.06)
 
 
 def make_variant(

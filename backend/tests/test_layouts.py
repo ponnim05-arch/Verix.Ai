@@ -1,0 +1,82 @@
+"""The US-style invoice layout family (app.layout_samples): label dictionary, column blocks, currencies, printed
+rates, and the corpus run through the real pipeline with no wrong value."""
+
+from datetime import date
+from decimal import Decimal
+
+import pytest
+
+from app.extract import extract_candidates
+from app.heal import judge
+from app.money import parse_amount
+from app.ocr import Word
+from app.rules import check_gst_rate, run_rule
+
+
+def line(y: int, *texts: tuple[str, int], conf: float = 0.95, h: int = 30) -> list[Word]:
+    """Words of one printed line: (text, x) pairs, each word 20 px per character wide."""
+    return [Word(t, conf, (x, y, x + 20 * len(t), y + h)) for t, x in texts]
+
+
+TODAY = date(2026, 6, 30)
+
+
+# --- iteration 1: amounts ------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("text, expected", [
+    ("$154.06", "154.06"), ("€174.00", "174.00"), ("£174.00", "174.00"), ("₹171.10", "171.10"),
+    ("Rs. 171.10", "171.10"), ("$15,406.25", "15406.25"), ("USD 154.06", "154.06"), ("$ 154.06", "154.06"),
+])
+def test_currency_symbols_parse(text, expected):
+    assert parse_amount(text) == Decimal(expected)
+
+
+@pytest.mark.parametrize("label", ["Sales Tax", "Tax", "VAT", "GST", "IGST"])
+def test_tax_line_with_the_rate_inside_the_label(label):
+    words = line(1170, *[(w, 700 + 120 * i) for i, w in enumerate(label.split())], ("6.25%", 950), ("9.06", 1400))
+    found = extract_candidates(words)
+    assert found["tax_rate"].text == "6.25%"
+    assert found["tax"].text == "9.06"
+
+
+@pytest.mark.parametrize("label", ["TOTAL", "Total Due", "Amount Due", "Balance Due", "Grand Total"])
+def test_total_labels(label):
+    words = line(1100, ("Subtotal", 700), ("145.00", 1400)) + line(
+        1240, *[(w, 700 + 140 * i) for i, w in enumerate(label.split())], ("$154.06", 1400))
+    found = extract_candidates(words)
+    assert found["total"].text == "$154.06"
+    assert found["subtotal"].text == "145.00"
+
+
+def test_due_date_is_not_a_total():
+    words = line(500, ("DUE", 1000), ("DATE", 1080), ("26/02/2019", 1400))
+    assert "total" not in extract_candidates(words)
+
+
+def test_printed_non_gst_rate_is_not_blocked_by_the_gst_hint():
+    texts = {"subtotal": "145.00", "tax": "9.06", "total": "$154.06", "tax_rate": "6.25%"}
+    assert run_rule("gst_rate", texts, TODAY).passed is True
+    assert run_rule("totals", texts, TODAY).passed is True
+    for field in ("subtotal", "tax", "total"):
+        assert judge(field, texts[field], texts, TODAY, rate=None)[0] == "passed", field
+
+
+def test_gst_hint_still_fails_a_rate_that_is_neither_a_slab_nor_printed():
+    assert check_gst_rate(Decimal("145.00"), Decimal("9.06")).passed is False
+    assert run_rule("gst_rate", {"subtotal": "145.00", "tax": "9.06", "tax_rate": "18%"}, TODAY).passed is False
+
+
+def test_non_slab_rate_verifies_only_when_the_amounts_confirm_it():
+    texts = {"subtotal": "145.00", "tax": "9.06", "total": "$154.06"}
+    assert judge("tax_rate", "6.25%", texts, TODAY)[0] == "passed"
+    assert judge("tax_rate", "6.26%", texts, TODAY)[0] != "passed"  # a misread rate: the amounts say otherwise
+    assert judge("tax_rate", "6.25%", {}, TODAY)[0] != "passed"  # nothing to confirm it
+    assert judge("tax_rate", "18%", {}, TODAY)[0] == "passed"  # a GST slab passes on its format, as before
+
+
+def test_tax_id_and_tax_invoice_lines_are_not_the_tax():
+    words = line(100, ("Tax", 100), ("Invoice", 200), ("No", 400), ("INV-7", 500)) + line(
+        200, ("VAT", 100), ("No", 200), ("GB123456", 400))
+    found = extract_candidates(words)
+    assert "tax" not in found
+    assert found["invoice_number"].text == "INV-7"

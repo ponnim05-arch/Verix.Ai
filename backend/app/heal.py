@@ -58,7 +58,7 @@ from app.events import iso_utc
 from app.extract import Candidate, extract_candidates, parse_rate
 from app.history import FILLABLE, HistoryDoc, fits, lookup
 from app.limits import _int_setting
-from app.money import format_amount, parse_amount
+from app.money import CURRENCY, format_amount, parse_amount
 from app.ocr import Word
 from app.recovery import NullVisionProvider, VisionProvider, read_step, skewed
 from app.recovery_log import event_id
@@ -123,7 +123,18 @@ def judge(
     if field == "tax_rate":
         number = parse_rate(value)
         outcome = check_tax_rate(Decimal(f"{number:g}") if number is not None else None)
-        return ("passed" if outcome.passed else "failed"), [f"tax_rate: {outcome.detail}"]
+        notes = [f"tax_rate: {outcome.detail}"]
+        if outcome.passed or number is None:
+            return ("passed" if outcome.passed else "failed"), notes
+        # not a GST slab (Sales Tax 6.25%, VAT 20%): only two printed amounts that agree through it confirm it,
+        # and never against a totals check that fails
+        totals = rule_inputs("totals", texts, inclusive)
+        if all(present(f, texts) for f in totals) and not run_rule("totals", texts, today, inclusive=inclusive).passed:
+            return "failed", notes
+        linked = rate_consistency_rule("tax", texts, value, inclusive) or rate_consistency_rule("subtotal", texts, value, inclusive)
+        if linked is None:
+            return "failed", notes + ["rate_consistency: no two printed amounts to confirm it"]
+        return ("passed" if linked.passed else "failed"), [f"rate_consistency: {linked.detail}"]
     results = []
     for name in RULE_INPUTS:
         inputs = rule_inputs(name, trial, inclusive)
@@ -308,7 +319,7 @@ def _described(reading: "_Reading") -> str:
     return f"{_READER.get(reading.method, reading.method)} '{_short(reading.text or '')}'"
 
 
-_AMOUNT_PREFIX = re.compile(r"^\s*(?:rs\.?|inr|₹)?\s*", re.IGNORECASE)
+_AMOUNT_PREFIX = re.compile(rf"^\s*{CURRENCY}?\s*", re.IGNORECASE)
 
 
 @dataclass
