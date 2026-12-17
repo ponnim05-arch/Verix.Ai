@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from app.ocr import BBox, Word
 
-# field -> label tokens (lowercase letters only), matched as an exact token sequence
+# field -> label tokens (lowercase letters, and a trailing '#': "Invoice #"), matched as an exact token sequence
 LABELS: dict[str, tuple[str, ...]] = {
     "invoice_number": ("invoice", "no"),
     "date": ("date",),
@@ -20,12 +20,19 @@ LABELS: dict[str, tuple[str, ...]] = {
 }
 # Extra spellings of a label ("Sub Total" is the subtotal, never the total).
 ALIASES: dict[str, tuple[tuple[str, ...], ...]] = {
+    "invoice_number": (("invoice", "#"), ("invoice#",), ("invoice", "number"), ("inv", "no"), ("inv", "#"), ("inv#",)),
     "subtotal": (("sub", "total"),),
     "tax": (("igst",), ("vat",), ("tax",)),
     "total": (("amount", "due"), ("balance", "due")),
     "shipping": (("freight",), ("delivery",)),
     "vendor_phone": (("tel",), ("telephone",), ("mobile",), ("ph",)),
 }
+# Labels of a block whose value is the line UNDER the label, in the label's column (or right after it on its line):
+# "BILL TO" / "John Smith" next to a "SHIP TO" block. Never a leading label of its line.
+BLOCK_LABELS: dict[str, tuple[tuple[str, ...], ...]] = {
+    "customer_name": (("bill", "to"), ("billed", "to"), ("sold", "to")),
+}
+BLOCK_GAP = 2  # in label heights: a wider gap ends the value (the next column) or separates the line under it
 # Words dropped from the front of a value: "Shipping Charges Rs. 50", "Discount (10%) Rs. 100", "Mobile No 98..."
 FILLER: dict[str, frozenset[str]] = {
     "total": frozenset({"due", "amount", "payable"}),
@@ -81,7 +88,9 @@ class Candidate:
 
 
 def _token(word: Word) -> str:
-    return re.sub(r"[^a-z]", "", word.text.lower())
+    text = word.text.lower()
+    letters = re.sub(r"[^a-z]", "", text)
+    return letters + "#" if text.endswith("#") else letters
 
 
 def _center(word: Word) -> float:
@@ -178,6 +187,7 @@ def _line_has_label(line: list[Word], tokens: list[str]) -> bool:
     if any(_EMAIL.match(w.text.strip("<>(),;:")) for w in line) or _rate_line(line, tokens):
         return True
     spellings = [label for label in LABELS.values()] + [a for aliases in ALIASES.values() for a in aliases]
+    spellings += [b for blocks in BLOCK_LABELS.values() for b in blocks]
     return any(
         tuple(tokens[i : i + len(label)]) == label for label in spellings for i in range(len(tokens) - len(label) + 1)
     )
@@ -207,6 +217,51 @@ def _not_address(line: list[Word], tokens: list[str]) -> bool:
     """A contact or labelled line that ends the address even without a label the extractor knows."""
     text = " ".join(w.text for w in line)
     return _plausible_phone(text) or any(t in _LABEL_WORDS for t in tokens) or any(_GSTIN.match(w.text) for w in line)
+
+
+def _run(words: list[Word], height: int) -> list[Word]:
+    """The first words of `words` up to a gap wider than BLOCK_GAP heights (the next column)."""
+    out = words[:1]
+    for word in words[1:]:
+        if word.bbox[0] - out[-1].bbox[2] > BLOCK_GAP * height:
+            break
+        out.append(word)
+    return out
+
+
+def _block_value(lines: list[list[Word]], index: int, label: list[Word]) -> list[Word] | None:
+    """The value of a block label on lines[index]: the words right after it on its line, else the line just under
+    it starting in the label's column (no wider gap than BLOCK_GAP heights). None when neither is there."""
+    height = max(w.bbox[3] - w.bbox[1] for w in label)
+    left, right = label[0].bbox[0], max(w.bbox[2] for w in label)
+    after = [w for w in lines[index] if w.bbox[0] >= right]
+    if after and after[0].bbox[0] - right <= BLOCK_GAP * height:
+        return _run(after, height)
+    if index + 1 >= len(lines):
+        return None
+    below = lines[index + 1]
+    if min(w.bbox[1] for w in below) - max(w.bbox[3] for w in label) > BLOCK_GAP * height:
+        return None
+    start = next((w for w in below if left - height <= w.bbox[0] <= right), None)
+    return _run([w for w in below if w.bbox[0] >= start.bbox[0]], height) if start else None
+
+
+def _block_candidates(lines: list[list[Word]], found: dict[str, Candidate]) -> None:
+    for field, labels in BLOCK_LABELS.items():
+        if field in found:
+            continue
+        for index, line in enumerate(lines):
+            tokens = [_token(w) for w in line]
+            at = next(((s, n) for n in (len(b) for b in labels) for s in range(len(tokens) - n + 1)
+                       if tuple(tokens[s : s + n]) in labels), None)
+            if at is None:
+                continue
+            value = _block_value(lines, index, line[at[0] : at[0] + at[1]])
+            if value:
+                found[field] = _candidate(field, value)
+                if not _looks_like_name(value):  # an address or a date where the name should be: never accepted
+                    found[field] = Candidate(field, found[field].text, 0.0, found[field].bbox)
+            break
 
 
 def _vendor_header(lines: list[list[Word]]) -> dict[str, Candidate]:
@@ -316,6 +371,7 @@ def extract_candidates(words: list[Word]) -> dict[str, Candidate]:
                         bbox=(x0, y0, x0 + ESTIMATED_VALUE_WIDTH, y1),
                     )
                 break
+    _block_candidates(lines, found)
     for name, candidate in _vendor_header(lines).items():
         found.setdefault(name, candidate)
     return found

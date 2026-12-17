@@ -80,3 +80,40 @@ def test_tax_id_and_tax_invoice_lines_are_not_the_tax():
     found = extract_candidates(words)
     assert "tax" not in found
     assert found["invoice_number"].text == "INV-7"
+
+
+# --- iteration 2: labels in column blocks ----------------------------------------------------------------------------
+
+US_HEADER = (
+    line(484, ("BILL", 122), ("TO", 195), ("SHIP", 580), ("TO", 660), ("INVOICE", 1019), ("#", 1154), ("US-001", 1438))
+    + line(537, ("John", 119), ("Smith", 189), ("John", 577), ("Smith", 647), ("INVOICE", 1019), ("DATE", 1154),
+           ("11/02/2019", 1381))
+    + line(578, ("2", 122), ("Court", 147), ("Square", 231), ("3787", 580), ("Pineview", 658), ("Drive", 786))
+)
+
+
+def test_customer_is_the_line_under_bill_to_in_its_own_column():
+    found = extract_candidates(US_HEADER)
+    assert found["customer_name"].text == "John Smith"
+    assert found["customer_name"].bbox[0] < 300  # the BILL TO column, not the SHIP TO one
+
+
+def test_customer_on_the_same_line_as_bill_to():
+    found = extract_candidates(line(300, ("Bill", 100), ("To:", 190), ("Acme", 300), ("Traders", 400)))
+    assert found["customer_name"].text == "Acme Traders"
+
+
+def test_invoice_hash_label():
+    assert extract_candidates(US_HEADER)["invoice_number"].text == "US-001"
+    assert extract_candidates(US_HEADER)["date"].text == "11/02/2019"
+
+
+@pytest.mark.parametrize("label", ["Invoice No", "Invoice #", "Inv. No.", "Invoice Number", "INVOICE#", "Inv #"])
+def test_invoice_number_labels(label):
+    words = line(400, *[(w, 1000 + 160 * i) for i, w in enumerate(label.split())], ("US-001", 1400))
+    assert extract_candidates(words)["invoice_number"].text == "US-001"
+
+
+def test_po_number_is_not_the_invoice_number():
+    words = line(400, ("P.O.#", 1000), ("2312/2019", 1400))
+    assert "invoice_number" not in extract_candidates(words)
