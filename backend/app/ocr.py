@@ -23,9 +23,11 @@ class Word:
     bbox: BBox
 
 
-def ocr_words(image: np.ndarray, psm: int = 6) -> list[Word]:
+def ocr_words(image: np.ndarray, psm: int = 6, whitelist: str | None = None) -> list[Word]:
+    """Tesseract words; `whitelist` limits the characters it may read (a field with a known alphabet)."""
     rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-    data = pytesseract.image_to_data(rgb, config=f"--psm {psm}", output_type=Output.DICT)
+    config = f"--psm {psm}" + (f" -c tessedit_char_whitelist={whitelist}" if whitelist else "")
+    data = pytesseract.image_to_data(rgb, config=config, output_type=Output.DICT)
     words = []
     for i, raw in enumerate(data["text"]):
         text = raw.strip()
@@ -37,7 +39,7 @@ def ocr_words(image: np.ndarray, psm: int = 6) -> list[Word]:
     return words
 
 
-def ocr_region(image: np.ndarray, bbox: BBox, psm: int = 7) -> Word | None:
+def ocr_region(image: np.ndarray, bbox: BBox, psm: int = 7, whitelist: str | None = None) -> Word | None:
     """Read one cropped region as a single line; coordinates are returned in page space."""
     height, width = image.shape[:2]
     x0 = max(bbox[0] - REGION_PAD, 0)
@@ -46,7 +48,7 @@ def ocr_region(image: np.ndarray, bbox: BBox, psm: int = 7) -> Word | None:
     y1 = min(bbox[3] + REGION_PAD, height)
     if x1 <= x0 or y1 <= y0:
         return None
-    words = ocr_words(image[y0:y1, x0:x1], psm=psm)
+    words = ocr_words(image[y0:y1, x0:x1], psm=psm, whitelist=whitelist)
     if not words:
         return None
     return Word(

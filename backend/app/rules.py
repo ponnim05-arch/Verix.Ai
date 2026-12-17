@@ -22,7 +22,11 @@ _GST_RATES = (0, 5, 12, 18, 28)
 # Rates an invoice may print (the tax_rate check); 0.25 and 3 are the special precious-goods slabs.
 _PRINTED_RATES = (Decimal("0"), Decimal("0.25"), Decimal("3"), Decimal("5"), Decimal("12"), Decimal("18"), Decimal("28"))
 _GST_TOLERANCE_POINTS = Decimal("0.5")
-_DATE_FORMATS = ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d")
+# Day before month first; month/day/year (US) only when the day-first reading is impossible ("02/26/2019").
+_DATE_FORMATS = (
+    "%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d", "%d %b %Y", "%d %B %Y", "%d-%b-%Y", "%b %d, %Y", "%B %d, %Y",
+    "%m/%d/%Y",
+)
 # ASCII only: \d would also match Devanagari, Arabic-Indic and full-width digits, which are not GSTIN characters.
 _GSTIN = re.compile(r"[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]", re.ASCII)
 _GSTIN_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -150,8 +154,16 @@ def check_date(text: str | None, today: date) -> RuleResult:
             return RuleResult(
                 name="date", passed=False, detail=f"{parsed} is in the future", fields=fields
             )
+        note = ""
+        if fmt == "%d/%m/%Y":
+            try:
+                other = datetime.strptime(candidate, "%m/%d/%Y").date()
+            except ValueError:
+                other = parsed
+            if other != parsed:
+                note = f" (day/month order is ambiguous: read day first; month first would be {other})"
         return RuleResult(
-            name="date", passed=True, detail=f"{parsed} is a valid past date", fields=fields
+            name="date", passed=True, detail=f"{parsed} is a valid past date{note}", fields=fields
         )
     return RuleResult(
         name="date", passed=False, detail=f"{text!r} is not a valid date", fields=fields

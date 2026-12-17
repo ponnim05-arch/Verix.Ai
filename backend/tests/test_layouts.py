@@ -136,3 +136,46 @@ def test_rows_of_a_rotated_page_stay_apart(slope):
     assert found["invoice_number"].text == "US-001"
     assert found["date"].text == "11/02/2019"
     assert found["customer_name"].text == "John Smith"
+
+
+# --- iteration 4: dates ---------------------------------------------------------------------------------------------
+
+from app.rules import check_date, parse_date  # noqa: E402
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("11/02/2019", date(2019, 2, 11)),  # dd/mm first, as before
+    ("02/26/2019", date(2019, 2, 26)),  # mm/dd only when dd/mm is impossible
+    ("12 Mar 2019", date(2019, 3, 12)), ("12 March 2019", date(2019, 3, 12)), ("Mar 12, 2019", date(2019, 3, 12)),
+    ("12-Mar-2019", date(2019, 3, 12)),
+])
+def test_date_formats(text, expected):
+    assert parse_date(text) == expected
+    assert check_date(text, TODAY).passed is True
+
+
+def test_an_ambiguous_day_month_order_says_so():
+    assert "ambiguous" in check_date("11/02/2019", TODAY).detail
+    assert "ambiguous" not in check_date("26/02/2019", TODAY).detail
+
+
+@pytest.mark.parametrize("text", ["1102/2019", "13/13/2019", "12 Foo 2019", "2312/2019"])
+def test_a_date_without_its_separators_is_not_a_date(text):
+    assert parse_date(text) is None and check_date(text, TODAY).passed is False
+
+
+def test_the_enlarged_re_read_of_a_small_date_keeps_its_slashes():
+    import cv2
+    import numpy as np
+    from PIL import Image
+
+    from app.layout_samples import BASE, _page
+    from app.ocr import ocr_words
+    from app.recovery import read_step
+
+    page = _page(BASE)
+    small = page.resize((560, round(page.height * 560 / page.width)), Image.Resampling.LANCZOS)
+    image = cv2.cvtColor(np.array(small), cv2.COLOR_RGB2BGR)
+    found = extract_candidates(ocr_words(image))["date"]
+    assert found.text != "11/02/2019"  # the first read loses the slashes at this size
+    assert read_step("alt_ocr", image, "date", found.bbox, None)[0] == "11/02/2019"
