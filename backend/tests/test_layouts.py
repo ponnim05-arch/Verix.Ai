@@ -212,3 +212,29 @@ def test_bill_to_and_ship_to_are_never_the_vendor():
 def test_an_unreadable_vendor_line_still_never_promotes_the_address():
     found = extract_candidates(line(300, ("S", 122), h=26, conf=0.4) + VENDOR_BLOCK[3:])
     assert "vendor_name" not in found and "vendor_address" not in found
+
+
+# --- iteration 6: a field the layout does not print ----------------------------------------------------------------
+
+def test_a_page_without_gst_has_no_gstin_record_and_can_be_complete(tmp_path):
+    from app.layout_samples import BASE, png_of
+    from app.pipeline import run_document
+
+    path = tmp_path / "us.png"
+    path.write_bytes(png_of(BASE))
+    result, _ = run_document(path, today=TODAY)
+    assert "gstin" not in {f.field for f in result.fields}
+    gstin = next(v for v in result.validations if v.rule == "gstin")
+    assert gstin.status == "not_applicable"
+    assert result.outcome == "complete"
+
+
+def test_a_gst_page_without_a_readable_gstin_still_records_it(tmp_path):
+    from app.pipeline import process_document
+    from app.samples import make_variant
+
+    png, _ = make_variant("clean", omit=("gstin",))
+    path = tmp_path / "in.png"
+    path.write_bytes(png)
+    gstin = next(f for f in process_document(path, today=TODAY).fields if f.field == "gstin")
+    assert gstin.status == "not_recoverable"

@@ -238,6 +238,9 @@ def _validations(
             )
         elif rule == "invoice_number":
             out.append(_invoice_number_validation(read, result))
+        elif rule == "gstin" and "gstin" not in read:
+            out.append(_off(rule, "The page prints no GSTIN and no GST (not a GST invoice), so there is nothing to check.",
+                            ["gstin"]))
         else:
             out.append(_rule_validation(rule, read, today, result))
     # `attempted` was taken over exactly `v.fields`: say what came of each of those attempts

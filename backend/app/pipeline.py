@@ -20,7 +20,7 @@ from app.config import FIELDS, OPTIONAL_FIELDS
 from app.confidence import ACCEPT_THRESHOLD
 from app.derived import ensure_derived
 from app.events import read_events
-from app.extract import detect_tax_inclusive, extract_candidates
+from app.extract import detect_tax_inclusive, extract_candidates, mentions_gst
 from app.heal import (  # noqa: F401  (field_confidence is re-exported for callers of the pipeline)
     AWAITING_HEALING, NOT_FOUND, RULE_FIELDS, HealLimits, confident_note, field_confidence, heal_document, judge, utcnow,
 )
@@ -58,11 +58,14 @@ def _initial_read(path: Path, loaded: LoadedPage, today: date) -> tuple[Document
     words = _safe_ocr(image, warnings)
     candidates = extract_candidates(words)
     inclusive = detect_tax_inclusive(words)
+    # A field the page is expected to carry gets a record even when unread; the GSTIN only on a GST invoice (a US or
+    # EU invoice prints none, and its absence must not make the document partial).
+    expected = [f for f in FIELDS if f not in OPTIONAL_FIELDS and (f != "gstin" or mentions_gst(words))]
     # A key means "the page has this line": an optional line the page does not print has no key, so the
     # totals check does not read it (an unreadable printed discount, by contrast, has a None value).
     texts: Texts = {
         f: (candidates[f].text or None) if f in candidates else None
-        for f in FIELDS if f in candidates or f not in OPTIONAL_FIELDS
+        for f in FIELDS if f in candidates or f in expected
     }
     records: dict[str, FieldRecord] = {}
 
@@ -96,7 +99,7 @@ def _initial_read(path: Path, loaded: LoadedPage, today: date) -> tuple[Document
             continue
         if field in candidates:
             records[field] = record(field, rate)
-        elif field not in OPTIONAL_FIELDS:
+        elif field in expected:
             records[field] = FieldRecord(
                 field=field, original_value=None, final_value=None, status=FieldStatus.NOT_RECOVERABLE, reason=NOT_FOUND,
             )
@@ -116,7 +119,8 @@ def _initial_read(path: Path, loaded: LoadedPage, today: date) -> tuple[Document
         id=uuid.uuid4().hex,
         filename=path.name,
         fields=ordered,
-        rule_results=[run_rule(name, confirmed, today, inclusive=inclusive) for name in RULE_INPUTS],
+        rule_results=[run_rule(name, confirmed, today, inclusive=inclusive) for name in RULE_INPUTS
+                      if name != "gstin" or "gstin" in records],
         tax_inclusive=inclusive,
         warnings=warnings,
         validated_on=today.isoformat(),

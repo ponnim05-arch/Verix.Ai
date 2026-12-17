@@ -138,7 +138,8 @@ def test_blank_page_all_not_recoverable_no_crash(tmp_path):
     path = tmp_path / "blank.png"
     Image.fromarray(np.full((2339, 1654, 3), 255, dtype=np.uint8)).save(path)
     result = process_document(path)
-    assert [f.field for f in result.fields] == PRESENT  # optional fields have no record without a label
+    # optional fields have no record without a label, and a page with no GST word is not expected to carry a GSTIN
+    assert [f.field for f in result.fields] == [f for f in PRESENT if f != "gstin"]
     assert all(f.status == FieldStatus.NOT_RECOVERABLE for f in result.fields)
     assert all(f.reason == "Not found on the document" for f in result.fields)
     assert all(f.final_value is None and f.original_value is None for f in result.fields)

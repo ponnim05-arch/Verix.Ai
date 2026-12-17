@@ -43,6 +43,8 @@ FILLER: dict[str, frozenset[str]] = {
 PERCENT_FIELDS = frozenset({"discount", "shipping"})  # a leading "(10%)" is the basis, not the amount
 # Tax-rate lines: GST 18%, IGST 18%, CGST 9% SGST 9% (summed), VAT 20%, Sales Tax 6.25%, Tax 6.25%.
 RATE_LABELS = frozenset({"gst", "igst", "cgst", "sgst", "utgst", "vat", "tax"})
+# Words that make a page a GST invoice: only such a page is expected to print a GSTIN.
+GST_WORDS = frozenset({"gst", "gstin", "cgst", "sgst", "igst", "utgst"})
 _PERCENT = re.compile(r"^[(@]*(\d+(?:\.\d+)?)\s*%[)]*$")
 _PHONE = re.compile(r"^\+?[\d\s().\-/]+$")  # digits and phone punctuation only
 _EMAIL = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$")
@@ -122,6 +124,11 @@ def parse_rate(text: str | None) -> float | None:
     """The rate a printed percentage text states: "18%" -> 18, "9% 9%" -> 18 (CGST + SGST). None if no percentage."""
     found = [float(m.group(1)) for w in (text or "").split() if (m := _PERCENT.match(w))]
     return sum(found) if found else None
+
+
+def mentions_gst(words: list[Word]) -> bool:
+    """The page prints a GST word (GST, GSTIN, CGST, ...): a GST invoice, which carries a GSTIN."""
+    return any(_token(w) in GST_WORDS for w in words)
 
 
 def detect_tax_inclusive(words: list[Word]) -> bool:

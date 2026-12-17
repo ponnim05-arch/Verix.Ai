@@ -902,7 +902,8 @@ class _Healer:
         confirmed = {
             r.field: r.final_value if r.status in (FieldStatus.VERIFIED, FieldStatus.HEALED) else None for r in updated
         }
-        result.rule_results = [run_rule(name, confirmed, self.today, inclusive=self.inclusive) for name in RULE_INPUTS]
+        result.rule_results = [run_rule(name, confirmed, self.today, inclusive=self.inclusive) for name in RULE_INPUTS
+                               if name != "gstin" or "gstin" in confirmed]  # no GSTIN record: not a GST invoice
         result.recovery_events = list(result.recovery_events) + self.events
         result.validated_on = self.today.isoformat()
         return ensure_derived(result, self.today)
