@@ -17,7 +17,7 @@ ev = importlib.util.module_from_spec(_spec)
 sys.modules["verix_evaluate"] = ev
 _spec.loader.exec_module(ev)
 
-SMALL_N = 8  # one document per scenario
+SMALL_N = 9  # one document per scenario
 
 
 @pytest.fixture(scope="module")
@@ -35,6 +35,15 @@ def observe(case, fields):
 
 
 # --- the harness runs and is deterministic ---
+
+
+def test_a_smudged_text_field_scenario_measures_wrong_healed_text():
+    assert "smudged_text_field" in ev.SCENARIOS
+    cases = [c for c in ev.build_cases(4 * len(ev.SCENARIOS), 1) if c.scenario == "smudged_text_field"]
+    assert {c.corrupted for c in cases} <= {("invoice_number",), ("customer_name",)}
+    for case in cases:  # partly readable: the truth is the printed value, so a wrong heal counts as a wrong fill
+        (field,) = case.corrupted
+        assert case.truth[field] and case.truth[field] is not None
 
 
 def test_every_scenario_runs_on_a_small_n(small_run):

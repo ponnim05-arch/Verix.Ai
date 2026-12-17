@@ -5,7 +5,7 @@
 Each seeded variant is a generated invoice (samples.make_variant) with one corruption: a blurred digit in the
 total, a missing total, a missing tax, a missing vendor name or GSTIN (with earlier documents of the same vendor
 as history), a wrong digit in the total, a similar vendor with a DIFFERENT GSTIN, and a missing invoice number
-with history. The ground truth of every field is known, so every number below comes from comparing a final value
+with history, and a partly readable smudged invoice number or customer name (no rule checks those). The ground truth of every field is known, so every number below comes from comparing a final value
 with that truth. Runs in process: pipeline + healing loop + history lookup, no network and no vision key (the
 vision strategy is skipped and says so). Nothing here is a claim about real documents.
 """
@@ -39,7 +39,7 @@ DEFAULT_SEED = 2026
 TODAY = date(2026, 6, 30)  # fixed, so the date rule judges the same way on every run
 SCENARIOS = (
     "blurred_digit", "missing_total", "missing_tax", "missing_vendor_name", "missing_gstin",
-    "wrong_digit_total", "similar_vendor_different_gstin", "missing_invoice_number_with_history",
+    "wrong_digit_total", "similar_vendor_different_gstin", "missing_invoice_number_with_history", "smudged_text_field",
 )
 DESCRIPTIONS = {
     "blurred_digit": "one digit of the total is blurred; the true total is the printed one",
@@ -50,6 +50,7 @@ DESCRIPTIONS = {
     "wrong_digit_total": "one digit of the printed total is wrong; the true total is subtotal + tax",
     "similar_vendor_different_gstin": "REFUSAL: a similar vendor with another GSTIN is in history; nothing may be filled",
     "missing_invoice_number_with_history": "REFUSAL: the invoice number is unreadable; history has other numbers; it must not be filled",
+    "smudged_text_field": "the invoice number or customer name is smudged at radius 3-5 (partly readable); a heal must be exact",
 }
 OK_STATUSES = frozenset({"verified", "healed", "derived", "from_history"})
 FILLED_STATUSES = frozenset({"healed", "derived", "from_history"})
@@ -152,6 +153,7 @@ def _build(scenario: str, index: int, rng: random.Random) -> Case:
     corrupted: tuple[str, ...]
     overrides: dict[str, str | None] = {}
     blur_digit = False
+    radius = UNREADABLE
     if scenario == "blurred_digit":
         corrupted, blur_digit = ("total",), True
     elif scenario == "missing_total":
@@ -184,11 +186,14 @@ def _build(scenario: str, index: int, rng: random.Random) -> Case:
             corrupted, omit = ("customer_name",), ("customer_name",)
             texts["gstin"] = other_gstin()
             overrides["customer_name"] = None
+    elif scenario == "smudged_text_field":  # no rule checks these: only the text gate stands between a smudge and a value
+        corrupted = smudge = (rng.choice(("invoice_number", "customer_name")),)
+        radius = rng.choice((3, 4, 5))
     else:  # missing_invoice_number_with_history
         corrupted, history = ("invoice_number",), 2
         omit, smudge = rng.choice(((("invoice_number",), ()), ((), ("invoice_number",))))
         overrides["invoice_number"] = None
-    png, truth = samples.make_variant("clean", texts=texts, omit=omit, smudge=smudge, smudge_radius=UNREADABLE)
+    png, truth = samples.make_variant("clean", texts=texts, omit=omit, smudge=smudge, smudge_radius=radius)
     if blur_digit:
         png = _blur_digit(png, texts["total"], rng)
     truth = {**truth, **overrides}
