@@ -20,7 +20,9 @@ strategy is chosen. Strategies: contrast, deskew and binarize clean-ups, enhance
 `constrained` (the amount the totals equation calls for from `verified`/`healed` amounts ONLY, accepted only if it fits
 the region's visible characters (at most 2 unseen characters, at most 1 unseen digit) AND a check other than that
 equation confirms it, i.e. `rate_consistency` with the verified printed rate; otherwise `derive` labels it calculated),
-`derive`, `history`. The derive and history steps are offline and still run in the pass where the time limit hit.
+`derive`, `history`. The enlarged re-read (`alt_ocr`) of a date reads one line of digits and separators only
+(psm 7, Tesseract whitelist `0123456789/.-`, 3x for a crop under 40 px): as one word it dropped the slashes
+('1102/2019'). The derive and history steps are offline and still run in the pass where the time limit hit.
 A pass runs the re-read strategies for every open field (least confident first), then derive, then history; after any change
 every open field is re-checked; at most 3 passes. An identical attempt (same method, region and input) is never
 repeated. Every attempt, successful or not, is stored (`recovery_history`, `RecoveryEvent`s) and streamed as a
@@ -38,7 +40,10 @@ Document `processing`: `queued|running|done|failed`. Document `outcome`: `proces
 - `verified`: read directly AND a confirming rule passes (totals, date, gstin, tax_rate format, or the
   rate-consistency check). Fields with no rule (invoice number, vendor/customer text) need OCR (or text-layer)
   confidence >= 0.85, a well-formed value (`rules.text_problem`) and no conflicting reading. The GST-rate check is a
-  plausibility hint only, never proof.
+  plausibility hint only, never proof: it passes when tax/base is a GST slab OR the rate the page prints
+  ('Sales Tax 6.25%'), and can only fail a reading. A printed rate that is a GST slab passes on its format; any other
+  rate (6.25%, VAT 20%) is verified only when two printed amounts agree through it (`rate_consistency`, never
+  against a failing totals check).
 - `healed`: the first read failed; a different strategy re-read the SOURCE REGION and the gate passed.
 - The gate for a RE-READ of a field no rule checks (`heal._Healer._text_gate`): a reading with an unread glyph
   (`rules.UNREAD_GLYPHS`: ? | ~ backtick ^ braces brackets backslash < >; control characters) or, for the invoice number, a broken format (letters, digits,
@@ -102,13 +107,15 @@ derive formulas and never verifies anything.)
   (error category + `STRATEGIES` order), `recovery` (the re-read step functions), `heal` (the loop, `HealLimits`, the
   gate `judge`), `derive` (pure formulas), `history` (pure matching + `load_history`), `jobs` (`JobRunner`,
   `retry_related`), `pipeline` (the initial read and `run_document`), `recovery_log`, `report` (one report dict behind
-  every export), `pdf_report` (reportlab), `export` (JSON/CSV/PDF, formula-safe), `crypto` (AES-256-GCM `Vault`),
+  every export), `pdf_report` (reportlab), `export` (JSON/CSV/PDF, formula-safe),
+  `layout_samples` (the US-style invoice corpus with ground truth, see Layouts below), `crypto` (AES-256-GCM `Vault`),
   `sqlite_backend` (one encrypted `documents` table, scoped by workspace, idempotent in-place migration), `db`
   (`Store` over a `Backend`; the legacy loader), `storage` (`make_store`), `vision` (OpenRouter + NVIDIA, per-request
   settings, strict header validation), `limits` (in-memory sliding windows, env parsing), `events` (server-built
   timeline), `samples` (generated demo and test invoices, `SAMPLE_TRUTH`), `main` (FastAPI).
-- `backend/scripts`: `evaluate.py` (seeded synthetic evaluation, see `docs/evaluation.md`), `export_schema.py`,
-  `compare_vision_models.py`.
+- `backend/scripts`: `evaluate.py` (seeded synthetic evaluation, see `docs/evaluation.md`), `evaluate_layouts.py`
+  (field accuracy on the layout corpus: correct, wrong, wrong-verified, wrong-fill, not_recoverable, high-confidence
+  share), `export_schema.py`, `compare_vision_models.py`.
 - API (workspace-scoped, fixed-string errors): `GET /api/health`; `POST /api/documents` and `POST /api/samples/{name}`
   answer `202 {id, processing: "queued"}`; the client polls `GET /api/documents/{id}` (the live `DocumentResult`;
   events are appended as the job runs) until `processing` is `done` or `failed`; `GET/DELETE /api/documents`,
@@ -147,6 +154,31 @@ derive formulas and never verifies anything.)
   download and delete. No field is editable, nothing offers review or value entry.
 - `docs/superpowers/specs` and `docs/superpowers/plans` are the design history; the autonomous-healing plan wins.
 
+## Layouts and labels (`extract.py`)
+Two layout families are measured: the generated Indian GST invoice (`samples`) and the common US-style template
+(`layout_samples`: big 'INVOICE' title and a round logo, vendor block, BILL TO / SHIP TO blocks, a right-hand block of
+labels and values in separate columns, a line table, Subtotal / tax / total). Label dictionary (token sequences,
+lowercase letters and a trailing '#'):
+- invoice number: Invoice No, Invoice #, INVOICE#, Invoice Number, Inv. No., Inv #, Inv# (P.O.# is not one);
+  date: Date, Invoice Date (never Due Date); customer: Customer on its line, or the block labels Bill To / BILLTO /
+  Billed To / Sold To, whose value is the words right after the label, else the line UNDER it in its column, up to
+  the next column gap; subtotal: Subtotal, Sub Total;
+- tax: GST, IGST, VAT, Tax, Sales Tax (never Tax Invoice, Tax ID, Tax No, VAT No, Tax Exempt); a percentage right
+  after a tax label ('Sales Tax 6.25%', 'GST 18%', 'CGST 9% SGST 9%' summed) is the tax rate and the amount after it
+  the tax; total: Total, Grand Total, Total Due, Amount Due, Balance Due (Sub Total and Total Tax / GST / VAT / Qty are never the total);
+- currencies: Rs. / INR / the rupee sign, $ / USD, the euro sign / EUR, the pound sign / GBP before the amount; Western
+  or Indian thousands grouping; a comma decimal ('174,00') is not an amount;
+- dates: dd/mm/yyyy, dd-mm-yyyy, yyyy-mm-dd, '12 Mar 2019', '12 March 2019', '12-Mar-2019', 'Mar 12, 2019', and
+  mm/dd/yyyy ONLY when day-first is impossible ('02/26/2019'). A date valid both ways ('11/02/2019') is read day
+  first and its rule detail says the order is ambiguous; the stored value is always the printed text.
+- vendor: the first header line that is not a title ('INVOICE', 'TAX INVOICE'), a mark (no word of two letters: a
+  big title or a logo OCR read as 'S', ':' or a symbol) or a labelled line (BILL TO is a label); its value ends at the
+  first column gap (a logo mark to the right is not part of it), and it must still look like a name.
+- Text lines follow a slightly rotated page: a word joins the line whose last word, to its left, is level with it.
+- The GSTIN is expected (recorded `not_recoverable` when unread) only on a page that prints a GST word (GST, GSTIN,
+  CGST, SGST, IGST, UTGST); elsewhere it has no record and its check is `not_applicable`, so a US or EU invoice can be
+  `complete`.
+
 ## Run and test
 ```
 cd backend && pip install -r requirements.txt -r requirements-dev.txt && python -m pytest -q   # needs Tesseract; ~5 min
@@ -156,6 +188,7 @@ cd backend && set -a && . ./.env && set +a
 uvicorn app.main:create_app --factory --port 8000                    # run from backend/
 cd frontend && npm run dev                                           # proxies /api to :8000
 cd backend && python scripts/evaluate.py --out report.txt            # synthetic evaluation, ~80 s
+cd backend && python scripts/evaluate_layouts.py                     # US-style layout corpus, ~30 s
 ```
 
 ## Configuration (environment)
@@ -197,16 +230,19 @@ as 0.
 ## Status
 Autonomous healing is implemented on `main` (plan tasks 1-8 done; task 9 = these docs, a browser run and a
 whole-branch review, then a fix wave for its C1, I1-I4 and 7 minors; then, 2026-12-17, the text-field gate and the
-confidence fix after the live vision probes). Real test counts from the last full run: backend 883 passed (about
-5.5 minutes); frontend 244 passed in 28 files (`npx tsc -b`, `npm run lint`, `npm run build` clean; not touched by
-the 2026-12-17 fix).
+confidence fix after the live vision probes; then the US-style layout family, 6 measured iterations). Real test
+counts from the last full run: backend 959 passed (about 6 minutes); frontend 244 passed in 28 files (`npx tsc -b`,
+`npm run lint`, `npm run build` clean; not touched since).
+Layout corpus (`scripts/evaluate_layouts.py`, 16 synthetic US-style pages, no vision): correct 37.5% (54/144) ->
+98.6% (142/144), wrong 0 -> 0, high confidence 96.5% of correct values; the 40-invoice run below prints the same
+report as before.
 Evaluation on SYNTHETIC data only (`docs/evaluation.md`, 9 scenarios incl. `smudged_text_field`): default run (40
 invoices, seed 2026) recovery 75.0% (24/32), wrong-fill 0.0% (0/28), wrong-verified 0.0% (0/419), refusals 8/8 (the
 new scenario changed the seeded documents, so this is not comparable with the earlier 83.3% (25/30); the code before
 the fix prints the identical report on these 40). Run 3 (90 invoices, seed 7): before the fix wrong-fill 1.8% (1/56,
 a customer name healed as 'Pvt Lid'), after it 0.0% (0/55), recovery 75.7% (53/70) both, wrong-verified 0/954. The
 older n=200 run (recovery 80.7%, wrong-fill 0/143, wrong-verified 0/2084) predates both fixes and was not re-run.
-This is one synthetic layout without vision and says nothing about real documents.
+These are synthetic layouts without vision and say nothing about real documents.
 
 ## Known limitations
 - Vision, live check (2026-12-17, OpenRouter default model, real calls through the environment proxy, a handful of
@@ -223,9 +259,14 @@ This is one synthetic layout without vision and says nothing about real document
   number, one OCR reading >= 0.85 with a valid format; without vision most smudged names end `not_recoverable`
   (synthetic: 6 of 10 smudged text fields in Run 3 of `docs/evaluation.md`). Vision for these fields shares the
   per-document vision budget (default 3) with the amounts; the least confident field asks first.
-- Only page 1 of a document is read. Line items are not extracted. Single currency (Rs.), invoice layouts like the
-  generated samples; real scans, other languages, tables and handwriting are untested. The evaluation is synthetic
-  (one layout, one vendor, Tesseract only).
+- Only page 1 of a document is read. Line items are not extracted. Two layout families (the generated Indian GST
+  invoice and the US-style template of `layout_samples`); real scans of other templates, other languages, tables and
+  handwriting are untested. The evaluations are synthetic (Tesseract only). There is no trained model and no loss
+  value: accuracy is measured against known truth and the heuristics are tuned (docs/evaluation.md, layout corpus:
+  37.5% -> 98.6% correct, 0 wrong). Not handled: a non-GST invoice that prints a tax amount but NO rate (the gst_rate
+  hint expects a GST slab and fails its subtotal and tax), CGST + SGST as two amounts, comma decimals. Tesseract
+  cannot read the rupee sign (it reads '7', '%' or '$'); an amount is judged by its number, so a healed amount's text
+  can show another currency symbol than the page prints.
 - Jobs run on daemon threads in ONE process: the claim set, rate limits and startup resubmission are per process, and
   two workers on one database can both resubmit an interrupted row (duplicate work, last write wins). SQLite on
   Vercel (or any ephemeral disk) is lost whenever the instance is replaced, and a serverless function is frozen once
@@ -237,8 +278,8 @@ This is one synthetic layout without vision and says nothing about real document
 - A misread within 0.01 (or 0.50 of a whole-number total) is still accepted, and a misread of subtotal and tax that
   keeps the sum can pass; an invoice whose tax is rounded more than 0.50 off now refuses to verify (safe).
 - A label word inside text that does not start with a known label is still unprotected from being read as a label.
-- A blurred or skewed page can merge two close lines (a phone merged with the e-mail line): that field is then
-  `not_recoverable`, never accepted.
+- A blurred or more strongly skewed page can still merge two close lines (the generated 2-degree photo no longer
+  does): such a field is then `not_recoverable`, never accepted.
 - No duplicate-invoice detection. PDF text uses core fonts (Windows-1252): other characters print as `?` in the PDF only.
   The library PDF is built synchronously. The Library list does not refresh a document still processing.
 - A related-document retry skips a document whose own job is running; the next arrival retries it.

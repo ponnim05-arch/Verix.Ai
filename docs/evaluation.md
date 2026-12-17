@@ -269,6 +269,116 @@ accepted: they now end `not_recoverable` (wrong_digit_total: all 25 refused, 0 v
 instead of 2). Recovery is 80.7% (121/150) against 80.0% before: one more blurred total was healed, not analysed
 further. Wrong-fill stayed 0.0% (0/143).
 
+## Layout corpus: the US-style invoice (`python scripts/evaluate_layouts.py`)
+
+Added 2026-12-17 after an owner uploaded a generic US-style invoice ('INVOICE' title and a round logo, vendor 'East
+Repair Inc.', BILL TO / SHIP TO blocks, a right-hand INVOICE # / INVOICE DATE / P.O.# / DUE DATE block with labels
+and values in separate columns, 'Subtotal 145.00', 'Sales Tax 6.25% 9.06', 'TOTAL $154.06'). VERIX read the subtotal
+and total but left them `not_recoverable` at low confidence, did not find the invoice number, read the date as
+'1102/2019' and the vendor as 'S'.
+
+There is no trained model in VERIX (Tesseract OCR, rules and an optional vision API), so there is no loss value to
+lower. What was done instead: measure field accuracy against known truth, then fix the extraction and re-read
+heuristics in a bounded loop (6 iterations, each: the worst field, a failing test, the smallest root-cause fix,
+re-measure, commit). No gate or rule was loosened.
+
+**The corpus** (`backend/app/layout_samples.py`): a rebuild of that page drawn with PIL, 16 pages with ground truth
+per field: the page at four qualities (A4 1654 px, 1240 px, 800 px, and a 'photo': rotated 2 degrees, blurred, noisy),
+and variants for the tax label (Sales Tax, Tax, VAT, GST, IGST), currency ($, EUR, GBP, INR symbol, Rs.), total label
+(TOTAL, Total Due, Balance Due, Amount Due), dates (dd/mm/yyyy, mm/dd/yyyy, '12 Mar 2019'), invoice labels
+(INVOICE #, Invoice No, Inv. No.) and a thousands separator. Fields the page does not print (GSTIN, phone, e-mail,
+discount, shipping) are not counted, except that any value for one is a wrong value.
+
+**The measurement**: the real pipeline (`pipeline.run_document`), no history, no network, no vision. Correct = the
+final value equals the truth (amounts and the rate by number, text exactly); wrong = a final value that differs (any
+status: wrong-verified or wrong-fill); NR = no value; high-conf = of the correct values with a confidence, the share
+at level `high`. About 30 seconds. `tests/test_layouts.py` runs the same corpus and asserts no wrong value and the
+targets below.
+
+### Baseline (code before this work, `fa75287`, on the same 16 pages)
+
+```text
+VERIX layout evaluation: US-style invoice corpus (app.layout_samples), SYNTHETIC pages
+16 documents; outcomes: partial 16
+
+field                     correct        wrong w-verified  w-fill   NR        high-conf
+invoice_number        6.2% (1/16)  0.0% (0/16)          0       0   15     100.0% (1/1)
+date                81.2% (13/16)  0.0% (0/16)          0       0    3   100.0% (13/13)
+vendor_name        100.0% (16/16)  0.0% (0/16)          0       0    0   100.0% (16/16)
+vendor_address     100.0% (16/16)  0.0% (0/16)          0       0    0   100.0% (16/16)
+customer_name         0.0% (0/16)  0.0% (0/16)          0       0   16        n/a (0/0)
+subtotal             12.5% (2/16)  0.0% (0/16)          0       0   14     100.0% (2/2)
+tax_rate             12.5% (2/16)  0.0% (0/16)          0       0   14     100.0% (2/2)
+tax                  12.5% (2/16)  0.0% (0/16)          0       0   14     100.0% (2/2)
+total                12.5% (2/16)  0.0% (0/16)          0       0   14       0.0% (0/1)
+OVERALL            37.5% (54/144) 0.0% (0/144)          0       0   90    98.1% (52/53)
+```
+
+### Per iteration (overall, 144 present fields)
+
+| iteration | root cause fixed | correct | wrong (verified / fill) | NR | high-conf | complete docs |
+|---|---|---|---|---|---|---|
+| baseline | | 37.5% (54/144) | 0 (0 / 0) | 90 | 98.1% (52/53) | 0/16 |
+| 1 amounts | `$`, EUR, GBP, USD not currencies; Tax / VAT / Sales Tax not tax labels; a rate inside the label ignored; Amount / Balance / Total Due not totals; a non-GST rate (6.25%) failed the GST slab check and the gst_rate hint failed the subtotal and tax | 76.4% (110/144) | 0 (0 / 0) | 34 | 97.3% | 0/16 |
+| 2 labels | 'Invoice #', 'Inv. No.' not labels; the customer is UNDER 'BILL TO', in its column | 93.8% (135/144) | 0 | 9 | 97.8% | 0/16 |
+| 3 photo | text lines chained by centre merged the rows of a 2-degree photo ('11/02/2019 2312/2019 US-001' as the date) | 97.9% (141/144) | 0 | 3 | 97.2% | 0/16 |
+| 4 dates | '12 Mar 2019' and US-order dates not accepted; the enlarged date re-read (psm 8) dropped the slashes | 98.6% (142/144) | 0 | 2 | 97.2% | 0/16 |
+| 5 vendor | a title or logo read as one glyph ('S', ':') taken as the vendor; a logo mark glued to the vendor line | 98.6% (142/144) | 0 | 2 | 96.5% | 0/16 |
+| 6 absent GSTIN | a GSTIN 'Not found' record on every non-GST page made every document partial | 98.6% (142/144) | 0 | 2 | 96.5% | 12/16 |
+
+Iteration 5 also moved the rebuilt logo down so that it reaches the vendor line as on the owner's page (the photo
+then reads the title as ':'); the baseline above is re-run on that final corpus (37.5% either way).
+
+### Final
+
+```text
+VERIX layout evaluation: US-style invoice corpus (app.layout_samples), SYNTHETIC pages
+16 documents; outcomes: complete 12, partial 4
+
+field                     correct        wrong w-verified  w-fill   NR        high-conf
+invoice_number      87.5% (14/16)  0.0% (0/16)          0       0    2    92.9% (13/14)
+date               100.0% (16/16)  0.0% (0/16)          0       0    0   100.0% (16/16)
+vendor_name        100.0% (16/16)  0.0% (0/16)          0       0    0   100.0% (16/16)
+vendor_address     100.0% (16/16)  0.0% (0/16)          0       0    0   100.0% (16/16)
+customer_name      100.0% (16/16)  0.0% (0/16)          0       0    0   100.0% (16/16)
+subtotal           100.0% (16/16)  0.0% (0/16)          0       0    0   100.0% (16/16)
+tax_rate           100.0% (16/16)  0.0% (0/16)          0       0    0   100.0% (16/16)
+tax                100.0% (16/16)  0.0% (0/16)          0       0    0   100.0% (16/16)
+total              100.0% (16/16)  0.0% (0/16)          0       0    0    75.0% (12/16)
+OVERALL           98.6% (142/144) 0.0% (0/144)          0       0    2  96.5% (137/142)
+```
+
+The two NR are the invoice number of the two 800 px pages: every OCR reading says 'Us-001' / 'us-001' / 'US-001' at
+0.56-0.77, none reaches 0.85 and no second engine agrees, so the gate refuses it (with vision it can heal; see below).
+The four `partial` documents are those two and the two GST variants, which print 'GST 18%' but no GSTIN: a GST
+invoice without a GSTIN is genuinely incomplete. The 5 correct values below `high` are totals whose currency glyph
+Tesseract reads poorly (EUR in the condensed bold face at 0.56; the INR symbol read as '7', '%' or '$'); their OCR
+term is the real word confidence and was not changed.
+
+Targets (no-vision run): correct >= 95% over present fields: met (98.6%); wrong-verified 0: met; wrong-fill 0: met;
+>= 90% of correct values at high confidence: met (96.5%). The existing synthetic evaluation (Run 1 above) prints
+exactly the same report after these changes.
+
+### The owner's own page and a live vision spot check
+
+- The owner's screenshot of the page (539 px wide, enlarged 2x and 3x, not committed): before, invoice number,
+  customer, subtotal, tax and total ended `not_recoverable`; after, every field is correct and the document is
+  `complete` (the subtotal is `derived` because the screenshot's UI highlight covers the printed 145.00). This check
+  found one wrong verified address ('..., NY 12210, BILLTO') in an intermediate version, fixed before the final run.
+- Live vision (OpenRouter, default model `qwen/qwen4-35b-a3b`, real calls through the environment proxy) on
+  us_photo, us_low and low_vat_eur, three runs: 26/27, 25/27 and 27/27 correct, 0 wrong (no vision on the same three:
+  25/27). Vision is only asked for fields still open: here the invoice number of the 800 px pages, which healed when
+  the model answered 'US-001' (agreeing with the binarized OCR reading) and stayed `not_recoverable` when it gave no
+  answer; the model's answers vary between runs. The code before this work with vision on the same three pages:
+  33.3% (9/27): vision cannot help a field whose label is never found.
+
+### Limits
+
+Synthetic pages of one template, one font family, Tesseract 5.3.4 only. Not measured: real scans of other US/EU
+templates, multi-page invoices (page 1 only), line items (not extracted), CGST + SGST printed as two amounts, a
+non-GST invoice that prints a tax amount but no rate (the gst_rate hint then still expects a GST slab and fails the
+subtotal and tax), and comma decimals ('174,00' is not an amount).
+
 ## What this does and does not show
 
 It shows, on generated invoices only: the loop recovers or calculates a missing or smudged field when the page or the
