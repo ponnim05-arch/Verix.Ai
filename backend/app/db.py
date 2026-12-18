@@ -209,7 +209,7 @@ class Store:
 
         if not self.backend.mutate_result(workspace, doc_id, transform):
             return None
-        return changed[0]
+        return changed[-1]  # a backend may retry `change`; the last call is the one that was written
 
     def mark_processing(self, workspace: str, doc_id: str, state: ProcessingState) -> bool:
         """Set a document's job state (the plaintext `processing` column follows the stored result)."""

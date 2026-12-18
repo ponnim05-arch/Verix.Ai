@@ -1,0 +1,225 @@
+"""Encrypted storage in a hosted Turso (libSQL) database, so documents survive a restart of this server.
+
+Same table, same AES-256-GCM encryption and same SQL as `sqlite_backend`; only the transport differs: each call is
+one HTTP request to Turso's SQL-over-HTTP API (`POST /v2/pipeline`). Turso only ever sees ciphertext, ids, the
+workspace hash, counts and the job state. The token is sent as a Bearer header and is never logged or put in a
+message; errors are fixed strings.
+
+There is no transaction across requests, so `mutate_result` is optimistic: it writes only if the row still holds
+the value it read (the stored result is compared as a whole), and otherwise reads and changes again.
+"""
+
+import base64
+import json
+import logging
+from collections.abc import Callable, Sequence
+from contextlib import contextmanager
+
+import httpx
+
+from app.crypto import DecryptionError, Vault
+from app.db import StorageUnavailable
+from app.sqlite_backend import _SCHEMA, _UPDATE, _aad
+
+log = logging.getLogger("verix.storage")
+_TRIES = 5  # how often a change is recomputed when another writer got in first
+
+
+def _arg(value) -> dict:
+    if value is None:
+        return {"type": "null"}
+    if isinstance(value, (bytes, bytearray)):
+        return {"type": "blob", "base64": base64.b64encode(bytes(value)).decode()}
+    if isinstance(value, int):
+        return {"type": "integer", "value": str(value)}
+    return {"type": "text", "value": str(value)}
+
+
+def _val(cell: dict):
+    kind = cell["type"]
+    if kind == "null":
+        return None
+    if kind == "integer":
+        return int(cell["value"])
+    if kind == "blob":
+        data = cell["base64"]
+        return base64.b64decode(data + "=" * (-len(data) % 4))
+    return cell["value"]
+
+
+class _SqlError(Exception):
+    """Turso answered a statement with an error (its text is never kept: it can name the table or the host)."""
+
+
+class TursoBackend:
+    def __init__(self, url: str, token: str, vault: Vault, transport: httpx.BaseTransport | None = None):
+        self._vault = vault
+        self._client = httpx.Client(
+            base_url=url.rstrip("/"),
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=httpx.Timeout(30.0),
+            transport=transport or httpx.HTTPTransport(retries=2),
+            follow_redirects=False,
+        )
+        self._send("open", [(sql.strip(), ()) for sql in _SCHEMA.split(";") if sql.strip()])
+
+    def close(self) -> None:
+        self._client.close()
+
+    def _send(self, operation: str, statements: Sequence[tuple[str, tuple]]) -> list[dict]:
+        """Run the statements in order in one request; one result dict per statement."""
+        body = {
+            "requests": [
+                {"type": "execute", "stmt": {"sql": sql, "args": [_arg(a) for a in args]}} for sql, args in statements
+            ]
+            + [{"type": "close"}]
+        }
+        try:
+            response = self._client.post("/v2/pipeline", json=body)
+            response.raise_for_status()
+            results = response.json()["results"][: len(statements)]
+            if len(results) != len(statements) or any(r["type"] != "ok" for r in results):
+                raise _SqlError
+            return [r["response"]["result"] for r in results]
+        except (httpx.HTTPError, _SqlError, ValueError, KeyError, TypeError) as exc:
+            log.error("storage operation %s failed: %s", operation, type(exc).__name__)
+            raise StorageUnavailable(f"Storage request failed: {operation}") from None
+
+    @contextmanager
+    def _guard(self, operation: str):
+        try:
+            yield
+        except DecryptionError as exc:
+            log.error("storage operation %s failed: %s", operation, type(exc).__name__)
+            raise StorageUnavailable(f"Storage request failed: {operation}") from None
+
+    def _enc(self, column: str, doc_id: str, data: bytes) -> bytes:
+        return self._vault.encrypt(data, _aad(column, doc_id))
+
+    def _dec(self, column: str, doc_id: str, blob: bytes) -> bytes:
+        return self._vault.decrypt(blob, _aad(column, doc_id))
+
+    def _one(self, operation: str, sql: str, *args) -> dict:
+        return self._send(operation, [(sql, args)])[0]
+
+    def insert_document(self, workspace: str, row: dict) -> None:
+        doc_id = row["id"]
+        self._one(
+            "insert_document",
+            "INSERT INTO documents"
+            " (id, workspace, filename, result, image, verified, healed, filled, not_recoverable, processing)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            doc_id, workspace,
+            self._enc("filename", doc_id, row["filename"].encode()),
+            self._enc("result", doc_id, json.dumps(row["result"]).encode()),
+            self._enc("image", doc_id, row["image"]),
+            int(row["verified"]), int(row["healed"]), int(row["filled"]), int(row["not_recoverable"]),
+            row.get("processing", "done"),
+        )
+
+    def get_document(self, workspace: str, doc_id: str) -> dict | None:
+        rows = self._one(
+            "get_document", "SELECT result FROM documents WHERE workspace = ? AND id = ?", workspace, doc_id
+        )["rows"]
+        if not rows:
+            return None
+        with self._guard("get_document"):
+            return json.loads(self._dec("result", doc_id, _val(rows[0][0])))
+
+    def get_image(self, workspace: str, doc_id: str) -> bytes | None:
+        rows = self._one(
+            "get_image", "SELECT image FROM documents WHERE workspace = ? AND id = ?", workspace, doc_id
+        )["rows"]
+        if not rows:
+            return None
+        with self._guard("get_image"):
+            return self._dec("image", doc_id, _val(rows[0][0]))
+
+    def list_documents(self, workspace: str) -> list[dict]:
+        rows = self._one(
+            "list_documents",
+            "SELECT id, filename, created_at, verified, healed, filled, not_recoverable, processing FROM documents"
+            " WHERE workspace = ? ORDER BY created_at DESC, id DESC",
+            workspace,
+        )["rows"]
+        listed = []
+        for cells in rows:
+            r = [_val(c) for c in cells]
+            try:
+                filename = self._dec("filename", r[0], r[1]).decode()
+            except (DecryptionError, UnicodeDecodeError) as exc:
+                # One damaged row must not lock the whole library; log the class only, never the row.
+                log.error("skipping an unreadable document row: %s", type(exc).__name__)
+                continue
+            listed.append(dict(zip(
+                ("id", "filename", "created_at", "verified", "healed", "filled", "not_recoverable", "processing"),
+                (r[0], filename, *r[2:]),
+            )))
+        return listed
+
+    def update_result(
+        self, workspace: str, doc_id: str, result: dict,
+        verified: int, healed: int, filled: int, not_recoverable: int, processing: str,
+    ) -> bool:
+        done = self._one(
+            "update_result", _UPDATE,
+            self._enc("result", doc_id, json.dumps(result).encode()),
+            int(verified), int(healed), int(filled), int(not_recoverable), processing, workspace, doc_id,
+        )
+        return done["affected_row_count"] > 0
+
+    def mutate_result(
+        self, workspace: str, doc_id: str, change: Callable[[dict], tuple[dict, int, int, int, int, str]]
+    ) -> bool:
+        """Read, change and write one row; if another writer changed it meanwhile, read and change again.
+
+        `change` can therefore run more than once. The write only matches the exact stored value that was read.
+        """
+        for _ in range(_TRIES):
+            rows = self._one(
+                "mutate_result", "SELECT result FROM documents WHERE workspace = ? AND id = ?", workspace, doc_id
+            )["rows"]
+            if not rows:
+                return False
+            old = _val(rows[0][0])
+            with self._guard("mutate_result"):
+                result, verified, healed, filled, not_recoverable, processing = change(
+                    json.loads(self._dec("result", doc_id, old))
+                )
+                new = self._enc("result", doc_id, json.dumps(result).encode())
+            done = self._one(
+                "mutate_result", _UPDATE + " AND result = ?",
+                new, int(verified), int(healed), int(filled), int(not_recoverable), processing, workspace, doc_id, old,
+            )
+            if done["affected_row_count"] == 1:
+                return True
+        raise StorageUnavailable("Storage request failed: mutate_result")
+
+    def delete_document(self, workspace: str, doc_id: str) -> bool:
+        done = self._one("delete_document", "DELETE FROM documents WHERE workspace = ? AND id = ?", workspace, doc_id)
+        return done["affected_row_count"] > 0
+
+    def delete_workspace(self, workspace: str) -> int:
+        return self._one("delete_workspace", "DELETE FROM documents WHERE workspace = ?", workspace)[
+            "affected_row_count"
+        ]
+
+    def stats(self, workspace: str) -> dict:
+        r = [
+            _val(c)
+            for c in self._one(
+                "stats",
+                "SELECT COUNT(*), COALESCE(SUM(verified), 0), COALESCE(SUM(healed), 0),"
+                " COALESCE(SUM(filled), 0), COALESCE(SUM(not_recoverable), 0) FROM documents WHERE workspace = ?",
+                workspace,
+            )["rows"][0]
+        ]
+        return {"documents": r[0], "verified": r[1], "healed": r[2], "filled": r[3], "not_recoverable": r[4]}
+
+    def iter_queued(self) -> list[tuple[str, str]]:
+        """(workspace, document id) of every row whose job is queued or running, oldest first."""
+        rows = self._one(
+            "iter_queued",
+            "SELECT workspace, id FROM documents WHERE processing IN ('queued', 'running') ORDER BY created_at, id",
+        )["rows"]
+        return [(_val(r[0]), _val(r[1])) for r in rows]

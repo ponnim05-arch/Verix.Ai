@@ -1,23 +1,30 @@
+# VERIX backend on Render's free plan. Documents live in a hosted Turso database (see backend/app/turso_backend.py),
+# because a free Render service has no persistent disk: its own files are lost on every restart and spin-down.
 services:
   - type: web
     name: verix-backend
     runtime: docker
     rootDir: backend
     dockerfilePath: ./Dockerfile
-    plan: starter
+    plan: free
     healthCheckPath: /api/health
     autoDeployTrigger: commit
-    disk:
-      name: verix-data
-      mountPath: /data
-      sizeGB: 1
     envVars:
-      - key: VERIX_DATA_DIR
-        value: /data
-      - key: VERIX_REQUIRE_KEY
-        value: "1"
-      # Generated once by Render and kept. Losing it makes stored data unreadable: copy it from the dashboard.
+      # Refuse to start without the database settings instead of silently using a temporary local file.
+      - key: VERIX_STORAGE
+        value: turso
+      # Set these two in the Render dashboard (Environment tab); they are secrets and are not kept in this repo.
+      - key: VERIX_TURSO_URL
+        sync: false
+      - key: VERIX_TURSO_TOKEN
+        sync: false
+      # Generated once by Render and kept. Losing it makes every stored document unreadable: copy it from the dashboard.
       - key: VERIX_ENCRYPTION_KEY
         generateValue: true
+      - key: VERIX_REQUIRE_KEY
+        value: "1"
       - key: VERIX_TRUST_PROXY
+        value: "1"
+      # 512 MB of RAM: one OCR job at a time (a healing run peaked near 215 MB in a local measurement).
+      - key: VERIX_MAX_OCR_JOBS
         value: "1"

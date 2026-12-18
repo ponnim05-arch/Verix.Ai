@@ -109,7 +109,8 @@ derive formulas and never verifies anything.)
   `retry_related`), `pipeline` (the initial read and `run_document`), `recovery_log`, `report` (one report dict behind
   every export), `pdf_report` (reportlab), `export` (JSON/CSV/PDF, formula-safe),
   `layout_samples` (the US-style invoice corpus with ground truth, see Layouts below), `crypto` (AES-256-GCM `Vault`),
-  `sqlite_backend` (one encrypted `documents` table, scoped by workspace, idempotent in-place migration), `db`
+  `sqlite_backend` (one encrypted `documents` table, scoped by workspace, idempotent in-place migration),
+  `turso_backend` (the same table and encryption in a hosted Turso database over HTTP), `db`
   (`Store` over a `Backend`; the legacy loader), `storage` (`make_store`), `vision` (OpenRouter + NVIDIA, per-request
   settings, strict header validation), `limits` (in-memory sliding windows, env parsing), `events` (server-built
   timeline), `samples` (generated demo and test invoices, `SAMPLE_TRUTH`), `main` (FastAPI).
@@ -200,7 +201,12 @@ Keys and providers. Everything is listed in `backend/.env.example`.
 ## Keys and providers (security rules)
 - Keys live only in environment variables or the user's browser. Never commit, log, echo or store a key; error
   bodies are fixed strings; TLS verification stays on. `backend/.env` is git-ignored.
-- Storage is SQLite (`VERIX_DB_PATH`, default `<data dir>/verix.sqlite3`). filename, result and page image are
+- Storage is SQLite (`VERIX_DB_PATH`, default `<data dir>/verix.sqlite3`), or, when `VERIX_TURSO_URL` and
+  `VERIX_TURSO_TOKEN` are set, a hosted Turso database (`turso_backend`, same table, same encryption, so Turso only
+  holds ciphertext). The URL must be an `https://*.turso.io` (or `libsql://`) address; `VERIX_STORAGE=turso` refuses to
+  start without both settings instead of falling back to a local file. There is no transaction across HTTP requests, so
+  `mutate_result` compares the stored value it read and retries (`Store.mutate` may therefore run its callback again).
+  Use it where there is no persistent disk (Render's free plan; `render.yaml`). filename, result and page image are
   AES-256-GCM encrypted (AAD = `documents:<column>:<id>`). The key comes from `VERIX_ENCRYPTION_KEY` (urlsafe base64,
   32 bytes) or, when unset and `VERIX_REQUIRE_KEY` is not `1`, from `<data dir>/verix.key` (mode 0600). Errors to the
   client are fixed strings (503 "Storage is unavailable..."). Losing the key loses the data.
@@ -231,7 +237,7 @@ as 0.
 Autonomous healing is implemented on `main` (plan tasks 1-8 done; task 9 = these docs, a browser run and a
 whole-branch review, then a fix wave for its C1, I1-I4 and 7 minors; then, 2026-12-17, the text-field gate and the
 confidence fix after the live vision probes; then the US-style layout family, 6 measured iterations). Real test
-counts from the last full run: backend 959 passed (about 6 minutes); frontend 244 passed in 28 files (`npx tsc -b`,
+counts from the last full run: backend 990 passed (about 5 minutes); frontend 244 passed in 28 files (`npx tsc -b`,
 `npm run lint`, `npm run build` clean; not touched since).
 Layout corpus (`scripts/evaluate_layouts.py`, 16 synthetic US-style pages, no vision): correct 37.5% (54/144) ->
 98.6% (142/144), wrong 0 -> 0, high confidence 96.5% of correct values; the 40-invoice run below prints the same
@@ -267,6 +273,12 @@ These are synthetic layouts without vision and say nothing about real documents.
   hint expects a GST slab and fails its subtotal and tax), CGST + SGST as two amounts, comma decimals. Tesseract
   cannot read the rupee sign (it reads '7', '%' or '$'); an amount is judged by its number, so a healed amount's text
   can show another currency symbol than the page prints.
+- Render free plan (`render.yaml`): the service spins down after 15 minutes without traffic and the first request
+  afterwards takes about a minute; its own disk is wiped on every restart, which is why documents live in Turso. The
+  encryption key is generated once by Render: keep a copy, a new key makes stored documents unreadable. Turso's free
+  tier (5 GB, 500 M row reads and 10 M row writes a month) blocks the database when a limit is passed. 512 MB of RAM:
+  one OCR job at a time (`VERIX_MAX_OCR_JOBS=1`); a healing run peaked near 215 MB locally, a very large scan was not
+  measured. A job that is running when the service spins down is resubmitted at the next start.
 - Jobs run on daemon threads in ONE process: the claim set, rate limits and startup resubmission are per process, and
   two workers on one database can both resubmit an interrupted row (duplicate work, last write wins). SQLite on
   Vercel (or any ephemeral disk) is lost whenever the instance is replaced, and a serverless function is frozen once

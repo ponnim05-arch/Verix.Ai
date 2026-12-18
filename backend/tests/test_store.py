@@ -290,3 +290,17 @@ def test_iter_queued_lists_queued_and_running_with_their_workspace(store):
     store.save(WS_A, done, b"3")
     store.save(WS_B, other, b"4")
     assert sorted(store.iter_queued()) == sorted([(WS_A, queued.id), (WS_A, running.id), (WS_B, other.id)])
+
+
+def test_mutate_returns_the_result_of_the_attempt_that_was_written():
+    """A backend may call the change again after losing a race (Turso does); the caller gets the last one."""
+    first, second = make_result(filename="stale.png"), make_result(filename="fresh.png")
+
+    class RetryingBackend:
+        def mutate_result(self, workspace, doc_id, change):
+            change(first.model_dump(mode="json"))
+            change(second.model_dump(mode="json"))
+            return True
+
+    out = Store(RetryingBackend()).mutate(WS_A, uuid.uuid4().hex, lambda r: r)
+    assert out.filename == "fresh.png"
