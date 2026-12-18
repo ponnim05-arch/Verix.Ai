@@ -279,6 +279,11 @@ These are synthetic layouts without vision and say nothing about real documents.
   tier (5 GB, 500 M row reads and 10 M row writes a month) blocks the database when a limit is passed. 512 MB of RAM:
   one OCR job at a time (`VERIX_MAX_OCR_JOBS=1`); a healing run peaked near 215 MB locally, a very large scan was not
   measured. A job that is running when the service spins down is resubmitted at the next start.
+- Hosting: Vercel serves only the frontend container; its nginx (`frontend/nginx.conf`) proxies `/api/` to the Render
+  backend (`verix-backend-br3x.onrender.com`, free plan, Turso storage), so the `verix_ws` cookie stays first-party.
+  A sleeping Render service needs about a minute to wake: the first request after 15 idle minutes is slow. Every
+  visitor reaches Render from the same proxy address (`X-Forwarded-For` is the proxy's peer), so the per-IP upload
+  limit is shared between all visitors.
 - Jobs run on daemon threads in ONE process: the claim set, rate limits and startup resubmission are per process, and
   two workers on one database can both resubmit an interrupted row (duplicate work, last write wins). SQLite on
   Vercel (or any ephemeral disk) is lost whenever the instance is replaced, and a serverless function is frozen once

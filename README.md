@@ -205,7 +205,7 @@ cd frontend && npx tsc -b && npm run lint && npm test && npm run build
 
 - Page 1 only; line items are not extracted; one currency (Rs.); real scans, other languages, tables and handwriting are untested.
 - The vision providers have never run live from this workspace; the vision strategy is tested with stubs only.
-- Jobs run in threads of one process. On Vercel the SQLite disk is ephemeral and background threads are frozen after the response: set `VERIX_INLINE_JOBS=1` there, or better use a host with a long-running process and a persistent volume.
+- Jobs run in threads of one process. The live site serves the frontend on Vercel and proxies `/api/` (frontend/nginx.conf) to a free Render service whose documents are kept in Turso (`render.yaml`). On any host whose disk is ephemeral and whose background threads are frozen after the response (Vercel functions), set `VERIX_INLINE_JOBS=1`; otherwise use a long-running process with Turso or a persistent volume.
 - A vendor name that contains a street word (Street, Road, St) is rejected as a name; a misread within 0.01 (or 0.50 of a whole-number total) is still accepted.
 
 ## Notes
