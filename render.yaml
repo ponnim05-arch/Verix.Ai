@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: verix-api
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    healthCheckPath: /api/health
+    autoDeployTrigger: commit
+    disk:
+      name: verix-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: VERIX_DATA_DIR
+        value: /data
+      - key: VERIX_REQUIRE_KEY
+        value: "1"
+      # Generated once by Render and kept. Losing it makes stored data unreadable: copy it from the dashboard.
+      - key: VERIX_ENCRYPTION_KEY
+        generateValue: true
+      - key: VERIX_TRUST_PROXY
+        value: "1"
