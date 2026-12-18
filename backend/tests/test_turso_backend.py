@@ -277,3 +277,29 @@ def test_the_app_runs_end_to_end_on_turso(tmp_path, server):
 
     assert client.delete(f"/api/documents/{doc_id}").status_code in (200, 204)
     assert client.get("/api/documents").json() == []
+
+
+@pytest.mark.parametrize("scheme", ["libsql://", "turso://", "https://", "HTTPS://"])
+def test_make_store_accepts_every_documented_address_form(tmp_path, server, monkeypatch, scheme):
+    monkeypatch.setattr("app.storage.TURSO_TRANSPORT", server.transport)
+    env = {"VERIX_ENCRYPTION_KEY": KEY, "VERIX_TURSO_URL": f"  {scheme}verix-db-org.aws-us-west-2.turso.io\n",
+           "VERIX_TURSO_TOKEN": server.token}
+    assert isinstance(make_store(env, tmp_path / "data").backend, TursoBackend)
+
+
+@pytest.mark.parametrize("url, hint", [
+    ("verix-db.turso.io", "must start with"),
+    ("ftp://verix-db.turso.io", "must start with"),
+    ('"libsql://verix-db.turso.io"', "unexpected character"),
+    ("libsql://verix-db.turso.io?authToken=SECRET-TOKEN", "unexpected character"),
+    ("libsql://verix db.turso.io", "unexpected character"),
+    ("https://verix-db.turso.io/v2/pipeline", "only the address"),
+    ("https://verix-db.example.com", "end with .turso.io"),
+])
+def test_the_url_error_says_which_part_is_wrong_without_repeating_the_value(tmp_path, url, hint):
+    env = {"VERIX_ENCRYPTION_KEY": KEY, "VERIX_TURSO_URL": url, "VERIX_TURSO_TOKEN": "t"}
+    with pytest.raises(RuntimeError) as err:
+        make_store(env, tmp_path / "data")
+    message = str(err.value)
+    assert hint in message
+    assert "SECRET-TOKEN" not in message and "verix" not in message and "example.com" not in message
