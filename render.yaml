@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: verix-api
+    name: verix-backend
     runtime: docker
     rootDir: backend
     dockerfilePath: ./Dockerfile
