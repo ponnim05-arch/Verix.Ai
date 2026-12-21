@@ -184,6 +184,10 @@ def _is_amount(word: Word) -> bool:
     return parse_amount(word.text) is not None
 
 
+def _has_digit(word: Word) -> bool:
+    return any(c.isdigit() for c in word.text)
+
+
 def _is_meta_line(line: list[Word], tokens: list[str]) -> bool:
     """A header line that is not the vendor: a bare invoice number, or a line led by a Date / Invoice No label."""
     if len(line) == 1 and _INV_NO.match(line[0].text.strip(":.,")):
@@ -194,7 +198,7 @@ def _is_meta_line(line: list[Word], tokens: list[str]) -> bool:
 def _column_totals(lines: list[list[Word]], index: int, row: list[Word], found: dict[str, Candidate]) -> None:
     """A totals row with no labels ("Total 2 29,280 2,800 5,270.4 31,750.4") under a table header: each header word
     that names an amount column (Item Rate, Discount, Tax) takes the amount of the row that sits in its column."""
-    amounts = [w for w in row if _is_amount(w)]
+    amounts = [w for w in row if _has_digit(w)]  # a cell OCR half read ('5,2704' for '5,270.4') still marks the column
     for header in reversed(lines[max(index - HEADER_SEARCH, 0) : index]):
         columns = [(w, COLUMN_FIELDS[t]) for w in header if (t := _token(w)) in COLUMN_FIELDS]
         if len(columns) < 2:
@@ -429,14 +433,14 @@ def extract_candidates(words: list[Word]) -> dict[str, Candidate]:
                     or (field in AMOUNT_FIELDS and len(value) > 1 and not any(c.isalnum() for c in value[0].text))
                     # the rest of a misread label ("Shipping Detait : 500"): words before an amount are not the amount
                     or (field in AMOUNT_FIELDS and len(value) > 1 and any(_is_amount(w) for w in value[1:])
-                        and re.fullmatch(r"[A-Za-z]{2,}", value[0].text.strip(".,")) and not _CURRENCY_WORD.match(value[0].text))
+                        and re.fullmatch(r"[A-Za-z]{2,}", value[0].text.strip(".,:;")) and not _CURRENCY_WORD.match(value[0].text))
                 ):
                     value = value[1:]
                 # the label again further along the line is the next column's ("GSTIN: x  GSTIN: y"): not this value
                 again = next((i for i, w in enumerate(value) if i and _token(w) == label[0] and len(label[0]) > 3), None)
                 if again:
                     value = value[:again]
-                if field == "total" and sum(_is_amount(w) for w in value) >= MIN_TOTAL_ROW_AMOUNTS:
+                if field == "total" and sum(_has_digit(w) for w in value) >= MIN_TOTAL_ROW_AMOUNTS:
                     totals_rows.append((line_no, value))  # the table's column totals, not the invoice total
                     break
                 if field in AMOUNT_FIELDS and value and not any(c.isdigit() for w in value for c in w.text) and all(

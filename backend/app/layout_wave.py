@@ -14,7 +14,7 @@ import math
 import random
 from functools import lru_cache
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from app.samples import _font
 
@@ -37,7 +37,7 @@ TRUTH = {
     "total": "32,250.4",
 }
 # (name, scale): the owner's page at its real size, then at twice the size
-WAVE_CORPUS = (("wave_native", 1), ("wave_2x", 2))
+WAVE_CORPUS = (("wave_native", 1, None), ("wave_2x", 2, None), ("wave_blur", 1, "blur"), ("wave_jpeg", 1, "jpeg"), ("wave_soft", 1, "soft"))
 HEADS = (("Item Description", 94, "l"), ("HSN", 270, "m"), ("Qty", 340, "m"), ("Item Rate", 423, "m"),
          ("Discount", 526, "m"), ("Tax", 623, "m"), ("Amount", 712, "m"))
 ROWS = (
@@ -134,10 +134,29 @@ def _page() -> Image.Image:
     return image
 
 
-@lru_cache(maxsize=4)
-def render_wave_invoice(scale: int = 1) -> tuple[bytes, tuple[tuple[str, str], ...]]:
-    """PNG bytes of the page (`scale` times 791 x 1024) and its ground truth as (field, printed string) pairs."""
+# A screenshot of a screenshot is softer than a page drawn once: the live report on the owner's real file lost the
+# invoice number, date, subtotal and tax while the total and shipping still read. These variants degrade the replica
+# the same way (not the same file): a Gaussian blur, a JPEG round trip, and 2x drawn then shrunk with a blur.
+DEGRADE = ("blur", "jpeg", "soft")
+
+
+def _degrade(image: Image.Image, kind: str) -> Image.Image:
+    if kind == "blur":
+        return image.filter(ImageFilter.GaussianBlur(0.9))
+    if kind == "jpeg":
+        buf = io.BytesIO()
+        image.save(buf, format="JPEG", quality=55)
+        return Image.open(io.BytesIO(buf.getvalue())).convert("RGB")
+    big = image.resize((SIZE[0] * 2, SIZE[1] * 2), Image.Resampling.LANCZOS).filter(ImageFilter.GaussianBlur(1.6))
+    return big.resize(SIZE, Image.Resampling.LANCZOS)  # "soft"
+
+
+@lru_cache(maxsize=8)
+def render_wave_invoice(scale: int = 1, degrade: str | None = None) -> tuple[bytes, tuple[tuple[str, str], ...]]:
+    """PNG bytes of the page (`scale` times 791 x 1024, optionally degraded) and its truth as (field, printed) pairs."""
     image = _page()
+    if degrade:
+        image = _degrade(image, degrade)
     if scale != 1:
         image = image.resize((SIZE[0] * scale, SIZE[1] * scale), Image.Resampling.LANCZOS)
     out = io.BytesIO()

@@ -188,6 +188,14 @@ lowercase letters and a trailing '#'):
   number, so a logo word is never an address; an amount's OCR confidence is the mean over its digit words only.
   `money.parse_amount` accepts those stray glyphs before a number; `rules.check_gst_rate` passes when the slab fits the
   base with OR without the discount (tax charged before a discount that is taken off afterwards).
+- Soft pages (a screenshot of a screenshot, a JPEG, a photo; `layout_wave` `wave_blur|jpeg|soft`, degraded replicas of
+  the owner's file, which the live report showed losing the invoice number, date, subtotal and tax while the total and
+  shipping still read): when the first read finds no `KEY_FIELDS` (invoice number, date, subtotal, tax, total),
+  `pipeline._fill_missing` reads the page again enlarged to 2x and sharpened (`ocr.ocr_page_enhanced`, three unsharp
+  settings, tried one at a time while a key field is missing) and ADDS only the fields still missing; it never replaces
+  a reading, a date is added only at OCR >= 0.6 (a format-only check let '12-May-2022' for '12-May-2021', read at 0.16,
+  pass in a measured run), and everything added still goes through the gate. A totals row cell OCR half read
+  ('5,2704' for '5,270.4') still marks its column (the field then has a region the re-reads can work on).
 - The GSTIN is expected (recorded `not_recoverable` when unread) only on a page that prints a GST word (GST, GSTIN,
   CGST, SGST, IGST, UTGST); elsewhere it has no record and its check is `not_applicable`, so a US or EU invoice can be
   `complete`.
@@ -230,6 +238,11 @@ Keys and providers. Everything is listed in `backend/.env.example`.
   model via `VERIX_VISION_MODEL`. Per-user keys: the Settings page keeps a key in the browser and sends it as
   `X-Vision-Provider`, `X-Vision-Key`, `X-Vision-Model` with that user's uploads; it lives only in that job's closure,
   never in the result, events, warnings or logs. Provider URLs are fixed (no SSRF).
+- Amount gate fallback (`heal._Healer._amount_agreement`): when the totals arithmetic CANNOT run on an amount (an input
+  it needs was never read or does not parse; `_arithmetic_cannot_run`), two INDEPENDENT engines (OCR / PDF text layer /
+  vision; every Tesseract re-read is one engine) reading the same number heal it, with no confident reading differing.
+  When the arithmetic can run and fails it never applies (a misprinted total that OCR and vision both read faithfully
+  stays `not_recoverable`; `tests/test_amount_agreement.py`). Without a vision key nothing changes.
 - A vision answer is never proof: it must still pass the gate, and it carries no confidence. For a field no rule
   checks it can only heal together with an agreeing reading of another engine (OCR or text layer); it never verifies.
 
@@ -251,7 +264,7 @@ as 0.
 Autonomous healing is implemented on `main` (plan tasks 1-8 done; task 9 = these docs, a browser run and a
 whole-branch review, then a fix wave for its C1, I1-I4 and 7 minors; then, 2026-12-17, the text-field gate and the
 confidence fix after the live vision probes; then the US-style layout family, 6 measured iterations). Real test
-counts from the last full run: backend 1064 passed (about 5.5 minutes, 2026-12-21 after the wave work); frontend 244 passed in 28 files (`npx tsc -b`,
+counts from the last full run: backend 1084 passed (about 6.5 minutes, 2026-12-21 after the soft-page work); frontend 244 passed in 28 files (`npx tsc -b`,
 `npm run lint`, `npm run build` clean; not touched since).
 Layout corpus (`scripts/evaluate_layouts.py`, 16 synthetic US-style pages, no vision): correct 37.5% (54/144) ->
 98.6% (142/144), wrong 0 -> 0, high confidence 96.5% of correct values; the 40-invoice run below prints the same
@@ -317,6 +330,12 @@ These are synthetic layouts without vision and say nothing about real documents.
   The library PDF is built synchronously. The Library list does not refresh a document still processing.
 - A related-document retry skips a document whose own job is running; the next arrival retries it.
 
+- Blur loses decimal points: on the degraded replicas the tax and shipping cells read '5,2704' and '50000', no re-read
+  step restores them (measured; a polarity flip and crop enlargement of the re-reads were tried and removed: no gain), so
+  the total and subtotal are READ right but cannot be confirmed without a vision model (then they heal by agreement).
+  A correct neighbour misread (shipping '50000') makes the totals arithmetic run and fail, which blocks the agreement
+  fallback for the total by design. Measured on the 3 degraded pages: 6/33 correct before the soft-page work, 8/33 after (the date of wave_blur and
+  wave_soft), 0 wrong both times.
 - A GSTIN printed as 15 plain digits (a demo invoice) fails the format rule and stays `not_recoverable` with its value
   shown: it is never accepted. A correct text field that no rule covers and that OCR reads at 0.78-0.84 (a small
   customer name) needs a second engine (vision, or a larger scan): without one it ends `not_recoverable`. The tax rate

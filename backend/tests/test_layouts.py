@@ -265,7 +265,7 @@ _spec.loader.exec_module(evl)
 
 @pytest.fixture(scope="module")
 def corpus_run():
-    runs = evl.run(None, None)
+    runs = evl.run({v.name for v in CORPUS}, None)  # the US-style corpus only; the wave pages have their own tests
     return {name: (result, truth) for name, result, truth in runs}, evl.report(runs)[1]
 
 

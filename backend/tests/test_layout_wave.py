@@ -157,3 +157,89 @@ def test_the_wave_page_prints_no_vendor_address_so_none_is_invented(wave_result)
 def test_an_all_digit_gstin_is_never_accepted_as_valid(wave_result):
     record = wave_result["gstin"]
     assert record.status.value == "not_recoverable" and record.final_value is None
+
+
+# --- a soft (blurred / re-compressed) copy of the page: fields the first read misses are found by enhanced passes ----------
+from app.layout_wave import WAVE_CORPUS  # noqa: E402
+
+
+@pytest.fixture(scope="module", params=["wave_blur", "wave_soft"])
+def soft_result(request, tmp_path_factory):
+    name, scale, degrade = next(c for c in WAVE_CORPUS if c[0] == request.param)
+    png, _ = render_wave_invoice(scale, degrade)
+    path = tmp_path_factory.mktemp("soft") / f"{name}.png"
+    path.write_bytes(png)
+    result, _ = run_document(path, vision=None, history=[], limits=HealLimits(), today=datetime.date(2026, 6, 30))
+    return {r.field: r for r in result.fields}
+
+
+@pytest.mark.parametrize("field", ["invoice_number", "date"])
+def test_a_soft_page_still_gives_the_invoice_number_and_date_exactly(soft_result, field):
+    record = soft_result[field]
+    assert record.status.value == "verified" and record.final_value == TRUTH[field], (field, record.reason)
+
+
+@pytest.mark.parametrize("field", ["subtotal", "total"])
+def test_a_soft_page_still_reads_the_amounts_exactly_even_when_nothing_can_confirm_them(soft_result, field):
+    # the decimal point of the tax and shipping cells is lost in the blur, so the sum cannot confirm these two: the
+    # field stays unverified (never stored), but its reading is right and is shown with its region
+    record = soft_result[field]
+    assert record.original_value is not None and _num(record.original_value) == _num(TRUTH[field])
+    assert record.source is not None
+
+
+def test_a_soft_page_never_gives_a_wrong_value(soft_result):
+    for field, record in soft_result.items():
+        if record.final_value is not None and field in TRUTH:
+            same = _num(record.final_value) == _num(TRUTH[field]) if field in ("subtotal", "discount", "shipping", "tax", "total") \
+                else record.final_value == TRUTH[field]
+            assert same, (field, record.final_value)
+
+
+def _date_words(conf: float) -> list[Word]:
+    return [Word("Date", 0.9, (10, 10, 50, 22)), Word(":", 0.9, (54, 10, 58, 22)), Word("12-May-2022", conf, (64, 10, 150, 22))]
+
+
+@pytest.mark.parametrize("conf, added", [(0.16, False), (0.9, True)])
+def test_an_enhanced_pass_adds_a_date_only_when_ocr_is_sure_of_it(monkeypatch, conf, added):
+    from app import pipeline
+
+    monkeypatch.setattr(pipeline, "ocr_page_enhanced", lambda image, index: _date_words(conf))
+    candidates: dict = {}
+    pipeline._fill_missing(np.zeros((50, 50, 3), np.uint8), [Word("x", 0.9, (0, 0, 5, 5))], candidates)
+    assert ("date" in candidates) is added
+
+
+def test_an_enhanced_pass_never_replaces_a_reading_the_first_read_found(monkeypatch):
+    from app import pipeline
+
+    monkeypatch.setattr(pipeline, "ocr_page_enhanced", lambda image, index: _date_words(0.99))
+    first = extract_candidates(_words(_line(10, "Date", ":", "12-May-2021")))
+    candidates = dict(first)
+    pipeline._fill_missing(np.zeros((50, 50, 3), np.uint8), [Word("x", 0.9, (0, 0, 5, 5))], candidates)
+    assert candidates["date"] == first["date"]
+
+
+class _ScriptedVision:
+    """A vision model that reads the total correctly (it sees the rupee sign Tesseract cannot)."""
+
+    def read_region(self, image, field):
+        return {"total": "₹ 32,250.4"}.get(field)
+
+
+def _run_soft(tmp_path, vision):
+    name, scale, degrade = next(c for c in WAVE_CORPUS if c[0] == "wave_blur")
+    path = tmp_path / "blur.png"
+    path.write_bytes(render_wave_invoice(scale, degrade)[0])
+    result, _ = run_document(path, vision=vision, history=[], limits=HealLimits(), today=datetime.date(2026, 6, 30))
+    return {r.field: r for r in result.fields}
+
+
+def test_on_a_soft_page_the_total_heals_when_the_vision_model_agrees_with_ocr(tmp_path):
+    total = _run_soft(tmp_path, _ScriptedVision())["total"]
+    assert total.status.value == "healed" and _num(total.final_value) == "32250.4"
+
+
+def test_without_a_vision_model_the_same_total_stays_unverified(tmp_path):
+    total = _run_soft(tmp_path, None)["total"]
+    assert total.status.value == "not_recoverable" and total.final_value is None

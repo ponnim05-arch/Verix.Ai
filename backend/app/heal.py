@@ -418,8 +418,40 @@ class _Healer:
         if reading.text is None:
             return "not_checked", []
         if field in RULE_FIELDS:
-            return judge(field, reading.text, self.texts(), self.today, inclusive=self.inclusive, rate=self.rate())
+            state, notes = judge(field, reading.text, self.texts(), self.today, inclusive=self.inclusive, rate=self.rate())
+            if state == "not_checked" and field in AMOUNT_FIELDS and self._arithmetic_cannot_run(field, reading):
+                return self._amount_agreement(field, reading, notes)
+            return state, notes
         return self._text_gate(field, reading)
+
+    def _arithmetic_cannot_run(self, field: str, reading: _Reading) -> bool:
+        """True when the totals equation has an input nobody could read (so it neither confirms nor contradicts the
+        amount). When every input is present and the sum disagrees, that is contradicting evidence, not 'cannot run'."""
+        trial = {**self.texts(), field: reading.text}
+        inputs = rule_inputs("totals", trial, self.inclusive)
+        return field in inputs and not all(present(f, trial) for f in inputs)
+
+    def _amount_agreement(self, field: str, reading: _Reading, notes: list[str]) -> tuple[ValidationState, list[str]]:
+        """The gate for an amount no arithmetic can confirm: two INDEPENDENT engines (OCR, PDF text layer, vision
+        model: Tesseract's re-reads are one engine) read the same number, and no confident reading differs. A number
+        that two unrelated engines both read is not a coincidence the way one engine's repeated misread can be; a lone
+        engine, or readings that differ, never heal it (live run: a total read the same by five Tesseract re-reads and
+        by the vision model stayed unverified because subtotal and tax were never read)."""
+        value = parse_amount(reading.text)
+        if value is None:
+            return "not_checked", notes
+        others = [r for r in self.tracks[field].readings
+                  if r is not reading and r.text and r.method != reading.method and parse_amount(r.text) is not None]
+        conflict = next((r for r in others if _confident(r) and parse_amount(r.text) != value), None)
+        if conflict is not None:
+            return "failed", [f"readings disagree: {_described(conflict)} vs {_described(reading)}"]
+        agreeing = next((r for r in others if _family(r) != _family(reading) and parse_amount(r.text) == value), None)
+        if agreeing is not None:
+            return "passed", [
+                f"agreement: {_described(agreeing)} and {_described(reading)} read the same number "
+                "(the totals check could not run: an amount it needs was not read)"
+            ]
+        return "not_checked", notes
 
     def _text_gate(self, field: str, reading: _Reading) -> tuple[ValidationState, list[str]]:
         """The gate for a field no cross-field rule checks (see the module docstring)."""

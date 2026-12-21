@@ -420,6 +420,29 @@ The 5 replica fields still open: the GSTIN (printed as 15 digits, which is not a
 design and never filled); the tax rate '18%' (printed in 5 px type under the tax amount); and the customer name of the
 1x page (OCR 0.78-0.82 < 0.85 and, without a vision key, no second engine to confirm it; at 2x it is verified).
 
+## Layout corpus 3: soft copies of the wave page (second live report, 2026-12-21)
+
+The owner's second live report (17:31 UTC, after the first fix was deployed) on the real file: invoice number, date,
+subtotal and tax 'not read' (no region, so no recovery was even attempted), total '32,250.4' and shipping '500.00' read
+but `not_recoverable` at low confidence because the totals check could not run, GSTIN refused (all digits). The real
+file is not available here, so `layout_wave` gained three DEGRADED replicas (Gaussian blur, JPEG q55, 2x drawn then
+shrunk with a blur): they reproduce the pattern (total read, date / subtotal / tax missing).
+
+| | before | after |
+|---|---|---|
+| 3 degraded pages (33 fields), correct | 6 | 8 (the date of wave_blur and wave_soft is now read and verified) |
+| wrong values | 0 | 0 |
+| total / subtotal on blur / soft | 'not read' or unreadable | read exactly, region known, still unverified without a vision model |
+| with a vision model that reads the total | not tested | total healed (OCR and vision agree and the sum cannot run) |
+| US corpus, synthetic run | 144/144, 75.0% / 0 / 0 | unchanged |
+
+Changes: enhanced (sharpened, 2x) page passes that add only the missing key fields; the half-read totals row cell marks
+its column; the agreement gate for an amount whose arithmetic cannot run. A first version also added a discount and
+shipping from the enhanced pass: it made the sum RUN and fail on a misread neighbour ('50000' for '500.00') and blocked
+a correct total, and a lone low-confidence date ('12-May-2022', OCR 0.16) was verified by its format alone: the first was
+backed out, the second is now guarded (date confidence >= 0.6 from an enhanced pass). A polarity flip and enlargement of
+the crop re-reads were tried and removed: no measured gain.
+
 ## What this does and does not show
 
 It shows, on generated invoices only: the loop recovers or calculates a missing or smudged field when the page or the

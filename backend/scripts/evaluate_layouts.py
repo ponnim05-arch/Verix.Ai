@@ -62,7 +62,7 @@ def run(names: set[str] | None, vision) -> list[tuple[str, DocumentResult, dict[
     out = []
     with tempfile.TemporaryDirectory() as tmp:
         pages = [(v.name, png_of(v), corpus_truth(v)) for v in CORPUS]
-        pages += [(name, *(lambda png, truth: (png, dict(truth)))(*render_wave_invoice(scale))) for name, scale in WAVE_CORPUS]
+        pages += [(name, *(lambda png, truth: (png, dict(truth)))(*render_wave_invoice(scale, degrade))) for name, scale, degrade in WAVE_CORPUS]
         for name, png, truth in pages:
             if names and name not in names:
                 continue

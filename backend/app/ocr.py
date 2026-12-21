@@ -55,6 +55,28 @@ def ocr_page(image: np.ndarray) -> list[Word]:
     ]
 
 
+# Enhanced whole-page passes for a soft page (a screenshot of a screenshot, a JPEG, a photo): sharpening before the 2x
+# enlargement brought the fields back on blurred and re-compressed copies of the wave page. No single setting wins on
+# every copy (measured), so several are tried, one at a time, only while a key field is still missing.
+SHARPEN_PASSES = ((3.0, 1.5), (2.0, 2.0), (2.0, 1.2))  # (Gaussian sigma at 2x, amount) of an unsharp mask
+
+
+def _sharpen(image: np.ndarray, sigma: float, amount: float) -> np.ndarray:
+    return cv2.addWeighted(image, 1 + amount, cv2.GaussianBlur(image, (0, 0), sigma), -amount, 0)
+
+
+def ocr_page_enhanced(image: np.ndarray, index: int) -> list[Word]:
+    """Pass number `index` (0 <= index < len(SHARPEN_PASSES)): the page enlarged to PAGE_UPSCALE, unsharp-masked, read
+    as one block; boxes in page space. A page that is already large is only sharpened."""
+    sigma, amount = SHARPEN_PASSES[index]
+    factor = 1 if max(image.shape[:2]) >= SMALL_PAGE_SIDE else PAGE_UPSCALE
+    big = cv2.resize(image, None, fx=factor, fy=factor, interpolation=cv2.INTER_CUBIC) if factor != 1 else image
+    return [
+        Word(w.text, w.conf, tuple(round(v / factor) for v in w.bbox))  # type: ignore[arg-type]
+        for w in ocr_words(_sharpen(big, sigma, amount))
+    ]
+
+
 def ocr_region(image: np.ndarray, bbox: BBox, psm: int = 7, whitelist: str | None = None) -> Word | None:
     """Read one cropped region as a single line; coordinates are returned in page space."""
     height, width = image.shape[:2]

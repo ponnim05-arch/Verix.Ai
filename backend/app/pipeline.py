@@ -20,13 +20,13 @@ from app.config import FIELDS, OPTIONAL_FIELDS
 from app.confidence import ACCEPT_THRESHOLD
 from app.derived import ensure_derived
 from app.events import read_events
-from app.extract import detect_tax_inclusive, extract_candidates, mentions_gst
+from app.extract import Candidate, detect_tax_inclusive, extract_candidates, mentions_gst
 from app.heal import (  # noqa: F401  (field_confidence is re-exported for callers of the pipeline)
     AWAITING_HEALING, NOT_FOUND, RULE_FIELDS, HealLimits, confident_note, field_confidence, heal_document, judge, utcnow,
 )
 from app.history import HistoryDoc
 from app.loader import LoadedPage, load_first_page
-from app.ocr import Word, ocr_page
+from app.ocr import SHARPEN_PASSES, Word, ocr_page, ocr_page_enhanced
 from app.recovery import VisionProvider
 from app.rules import RULE_INPUTS, run_rule, text_problem
 from app.schema import Attempt, DocumentResult, Event, FieldRecord, FieldStatus, Source
@@ -52,11 +52,40 @@ def _safe_ocr(image: np.ndarray, warnings: list[str]) -> list[Word]:
         return []
 
 
+# Fields a GST / sales invoice nearly always prints: when the first read misses one, the page is read again enhanced.
+KEY_FIELDS = ("invoice_number", "date", "subtotal", "tax", "total")
+# A date is confirmed by its FORMAT only, so a wrong digit passes ('12-May-2022' for '12-May-2021', read at 0.16 from a
+# JPEG copy was verified in a measured run): an enhanced pass may add a date only when OCR is reasonably sure of it.
+ENHANCED_DATE_MIN_CONF = 0.6
+
+
+def _fill_missing(image: np.ndarray, words: list[Word], candidates: dict[str, Candidate]) -> list[Word]:
+    """Enhanced passes (sharpened, enlarged) for a soft page. A pass can only ADD a field the first read did not find;
+    it never replaces a reading, and what it adds still has to pass the verification gate like any other reading."""
+    for index in range(len(SHARPEN_PASSES)):
+        if all(f in candidates for f in KEY_FIELDS):
+            break
+        try:
+            extra = ocr_page_enhanced(image, index)
+        except Exception:  # an enhanced pass is a bonus: the first read stands if it cannot run
+            break
+        found = extract_candidates(extra)
+        for field in KEY_FIELDS:
+            if field not in candidates and field in found:
+                if field == "date" and found[field].conf < ENHANCED_DATE_MIN_CONF:
+                    continue
+                candidates[field] = found[field]
+        words = words + extra
+    return words
+
+
 def _initial_read(path: Path, loaded: LoadedPage, today: date) -> tuple[DocumentResult, list[Word]]:
     image = loaded.image
     warnings = [f"Only page 1 of {loaded.page_count} processed"] if loaded.page_count > 1 else []
     words = _safe_ocr(image, warnings)
     candidates = extract_candidates(words)
+    if words:  # no words at all = nothing to enhance (a blank page, a failed read)
+        words = _fill_missing(image, words, candidates)
     inclusive = detect_tax_inclusive(words)
     # A field the page is expected to carry gets a record even when unread; the GSTIN only on a GST invoice (a US or
     # EU invoice prints none, and its absence must not make the document partial).
