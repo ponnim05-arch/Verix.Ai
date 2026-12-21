@@ -3,6 +3,7 @@
 import re
 from dataclasses import dataclass
 
+from app.money import CURRENCY, parse_amount
 from app.ocr import BBox, Word
 
 # field -> label tokens (lowercase letters, and a trailing '#': "Invoice #"), matched as an exact token sequence
@@ -40,6 +41,17 @@ FILLER: dict[str, frozenset[str]] = {
     "shipping": frozenset({"charges", "charge", "fee", "fees"}),
     "vendor_phone": frozenset({"no", "number"}),
 }
+AMOUNT_FIELDS = frozenset({"subtotal", "discount", "shipping", "tax", "total"})
+_CURRENCY_WORD = re.compile(rf"^{CURRENCY}$", re.IGNORECASE)
+_SEPARATOR = re.compile(r"^[:;]+$")  # a label's colon that OCR read as a word of its own
+# A bare invoice number printed in the page header with no label: INV-000125, INV/2024/17, INVOICE-0042.
+_INV_NO = re.compile(r"^(?:inv|invoice|bill|receipt)[-/#]?[A-Za-z0-9/-]*\d{3,}$", re.IGNORECASE)
+HEADER_LINES = 8  # an unlabelled invoice number is looked for in the first lines of the page only
+_META_LEADS = (("date",), ("invoice", "date"), ("invoice", "no"), ("invoice", "#"), ("invoice#",), ("invoice", "number"))
+# Table-header words that name the amount columns of a line-items table, and the field a column's TOTAL fills.
+COLUMN_FIELDS = {"rate": "subtotal", "discount": "discount", "tax": "tax"}
+HEADER_SEARCH = 14  # lines above a totals row searched for the table header (item rows are several lines tall)
+MIN_TOTAL_ROW_AMOUNTS = 3  # a "Total" line with this many amounts is the table's column totals, not the invoice total
 PERCENT_FIELDS = frozenset({"discount", "shipping"})  # a leading "(10%)" is the basis, not the amount
 # Tax-rate lines: GST 18%, IGST 18%, CGST 9% SGST 9% (summed), VAT 20%, Sales Tax 6.25%, Tax 6.25%.
 RATE_LABELS = frozenset({"gst", "igst", "cgst", "sgst", "utgst", "vat", "tax"})
@@ -158,10 +170,44 @@ def _union(words: list[Word]) -> BBox:
 
 
 def _candidate(field: str, words: list[Word]) -> Candidate:
+    # An amount is as sure as its DIGITS: a currency sign OCR cannot read, or a misread label word kept in the value,
+    # must not drag down the confidence of a number that was read right.
+    scored = [w for w in words if any(c.isdigit() for c in w.text)] if field in AMOUNT_FIELDS else []
+    scored = scored or words
     return Candidate(
         field=field, text=" ".join(w.text for w in words),
-        conf=sum(w.conf for w in words) / len(words), bbox=_union(words),
+        conf=sum(w.conf for w in scored) / len(scored), bbox=_union(words),
     )
+
+
+def _is_amount(word: Word) -> bool:
+    return parse_amount(word.text) is not None
+
+
+def _is_meta_line(line: list[Word], tokens: list[str]) -> bool:
+    """A header line that is not the vendor: a bare invoice number, or a line led by a Date / Invoice No label."""
+    if len(line) == 1 and _INV_NO.match(line[0].text.strip(":.,")):
+        return True
+    return any(tuple(tokens[: len(lead)]) == lead for lead in _META_LEADS)
+
+
+def _column_totals(lines: list[list[Word]], index: int, row: list[Word], found: dict[str, Candidate]) -> None:
+    """A totals row with no labels ("Total 2 29,280 2,800 5,270.4 31,750.4") under a table header: each header word
+    that names an amount column (Item Rate, Discount, Tax) takes the amount of the row that sits in its column."""
+    amounts = [w for w in row if _is_amount(w)]
+    for header in reversed(lines[max(index - HEADER_SEARCH, 0) : index]):
+        columns = [(w, COLUMN_FIELDS[t]) for w in header if (t := _token(w)) in COLUMN_FIELDS]
+        if len(columns) < 2:
+            continue
+        for word, field in columns:
+            if field in found:
+                continue
+            reach = 2 * max(word.bbox[2] - word.bbox[0], _height(word))
+            near = [a for a in amounts if abs((a.bbox[0] + a.bbox[2]) / 2 - (word.bbox[0] + word.bbox[2]) / 2) <= reach]
+            if near:
+                best = min(near, key=lambda a: abs((a.bbox[0] + a.bbox[2]) / 2 - (word.bbox[0] + word.bbox[2]) / 2))
+                found[field] = _candidate(field, [best])
+        return
 
 
 def _rate_line(line: list[Word], tokens: list[str]) -> tuple[Candidate, list[Word]] | None:
@@ -232,7 +278,10 @@ def _looks_like_name(words: list[Word]) -> bool:
 def _not_address(line: list[Word], tokens: list[str]) -> bool:
     """A contact or labelled line that ends the address even without a label the extractor knows."""
     text = " ".join(w.text for w in line)
-    return _plausible_phone(text) or any(t in _LABEL_WORDS for t in tokens) or any(_GSTIN.match(w.text) for w in line)
+    return (
+        _plausible_phone(text) or any(t in _LABEL_WORDS for t in tokens) or any(_GSTIN.match(w.text) for w in line)
+        or any(sum(c.isdigit() for c in w.text) >= 12 for w in line)  # a GSTIN / account number, whatever its label read as
+    )
 
 
 def _run(words: list[Word], height: int) -> list[Word]:
@@ -290,7 +339,7 @@ def _vendor_header(lines: list[list[Word]]) -> dict[str, Candidate]:
     index = 0
     while index < len(lines):
         tokens = [_token(w) for w in lines[index]]
-        if not any(len(t) >= 2 for t in tokens) or _is_title(tokens):
+        if not any(len(t) >= 2 for t in tokens) or _is_title(tokens) or _is_meta_line(lines[index], tokens):
             index += 1
             continue
         break
@@ -315,6 +364,9 @@ def _vendor_header(lines: list[list[Word]]) -> dict[str, Candidate]:
             break
         address.append(_run(line, _height(line[0])))
         previous = line
+    flat_words = [w for line in address for w in line]
+    if flat_words and not any(any(c.isdigit() for c in w.text) or _token(w) in _ADDRESS_WORDS for w in flat_words):
+        address = []  # a logo word or a company line, not an address: nothing is invented to fill the field
     if address:
         texts = [" ".join(w.text for w in line) for line in address]
         joined = texts[0]
@@ -335,7 +387,8 @@ def extract_candidates(words: list[Word]) -> dict[str, Candidate]:
             email = word.text.strip("<>(),;:")
             if "vendor_email" not in found and _EMAIL.match(email):
                 found["vendor_email"] = Candidate("vendor_email", email, word.conf, word.bbox)
-    for line in lines:
+    totals_rows: list[tuple[int, list[Word]]] = []
+    for line_no, line in enumerate(lines):
         tokens = [_token(w) for w in line]
         if _is_title(tokens):
             continue  # "TAX INVOICE" is the page title, not the tax line
@@ -371,8 +424,25 @@ def extract_candidates(words: list[Word]) -> dict[str, Candidate]:
                 while value and (
                     (field in PERCENT_FIELDS and _PERCENT.match(value[0].text))
                     or _token(value[0]) in FILLER.get(field, frozenset())
+                    or _SEPARATOR.match(value[0].text)
+                    # a lone glyph before an amount is the currency sign OCR could not read (rupee -> % & © =)
+                    or (field in AMOUNT_FIELDS and len(value) > 1 and not any(c.isalnum() for c in value[0].text))
+                    # the rest of a misread label ("Shipping Detait : 500"): words before an amount are not the amount
+                    or (field in AMOUNT_FIELDS and len(value) > 1 and any(_is_amount(w) for w in value[1:])
+                        and re.fullmatch(r"[A-Za-z]{2,}", value[0].text.strip(".,")) and not _CURRENCY_WORD.match(value[0].text))
                 ):
                     value = value[1:]
+                # the label again further along the line is the next column's ("GSTIN: x  GSTIN: y"): not this value
+                again = next((i for i, w in enumerate(value) if i and _token(w) == label[0] and len(label[0]) > 3), None)
+                if again:
+                    value = value[:again]
+                if field == "total" and sum(_is_amount(w) for w in value) >= MIN_TOTAL_ROW_AMOUNTS:
+                    totals_rows.append((line_no, value))  # the table's column totals, not the invoice total
+                    break
+                if field in AMOUNT_FIELDS and value and not any(c.isdigit() for w in value for c in w.text) and all(
+                    re.fullmatch(r"[A-Za-z]{2,}", w.text.strip(".,:;")) for w in value
+                ):
+                    break  # plain words where an amount belongs ("Shipping to Additional Details"): not this line
                 if value:
                     found[field] = _candidate(field, value)
                     if field == "customer_name" and not _looks_like_name(value):
@@ -391,6 +461,14 @@ def extract_candidates(words: list[Word]) -> dict[str, Candidate]:
                     )
                 break
     _block_candidates(lines, found)
+    for index, row in totals_rows:
+        _column_totals(lines, index, row, found)
+    if "invoice_number" not in found:
+        for line in lines[:HEADER_LINES]:
+            bare = next((w for w in line if _INV_NO.match(w.text.strip(":.,"))), None)
+            if bare is not None:
+                found["invoice_number"] = _candidate("invoice_number", [bare])
+                break
     for name, candidate in _vendor_header(lines).items():
         found.setdefault(name, candidate)
     return found

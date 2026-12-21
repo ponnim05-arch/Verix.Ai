@@ -5,7 +5,10 @@ from decimal import Decimal, InvalidOperation
 
 # A currency written before the amount: rupees, dollars, euros, pounds (symbol or code).
 CURRENCY = r"(?:rs\.?|inr|usd|eur|gbp|₹|\$|€|£)"
-_PREFIX = re.compile(rf"^\s*{CURRENCY}\s*", re.IGNORECASE)
+# Tesseract cannot read the rupee sign: it comes back as % & © ® * = ¢ ¥ (a label's colon may also stay on the value).
+# Such a glyph, or a colon, in front of the number stands for the currency; the digits are never touched.
+_STRAY = r"[:;%&©®*=¢¥~#]"
+_PREFIX = re.compile(rf"^\s*(?:{_STRAY}\s*)*(?:{CURRENCY}\s*)?(?:{_STRAY}\s*)*", re.IGNORECASE)
 _SUFFIX = re.compile(r"\s*/[-=]\s*$")
 # Digits are ASCII only, and commas must be real digit grouping: Western (1,234,567) or Indian
 # (12,34,567). A comma anywhere else (a decimal point read as a comma, stray commas) is a

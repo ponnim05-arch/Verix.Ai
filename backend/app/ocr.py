@@ -14,6 +14,11 @@ os.environ.setdefault("OMP_THREAD_LIMIT", "1")
 
 BBox = tuple[int, int, int, int]
 REGION_PAD = 4
+# A page whose long side is under this is read at 2x: type on a 791x1024 screenshot is only 7-10 px high, below what
+# Tesseract reads well (measured on the wave layout: table headers and totals row garbled at 1x, clean at 2x; 3x is
+# no better). A 200 dpi PDF page (2339 px) is already large enough and is read as is.
+SMALL_PAGE_SIDE = 2200
+PAGE_UPSCALE = 2
 
 
 @dataclass(frozen=True)
@@ -37,6 +42,17 @@ def ocr_words(image: np.ndarray, psm: int = 6, whitelist: str | None = None) -> 
         x, y, w, h = data["left"][i], data["top"][i], data["width"][i], data["height"][i]
         words.append(Word(text, conf / 100.0, (x, y, x + w, y + h)))
     return words
+
+
+def ocr_page(image: np.ndarray) -> list[Word]:
+    """The first, whole-page read: a small page is enlarged before Tesseract sees it; boxes come back in page space."""
+    if max(image.shape[:2]) >= SMALL_PAGE_SIDE:
+        return ocr_words(image)
+    big = cv2.resize(image, None, fx=PAGE_UPSCALE, fy=PAGE_UPSCALE, interpolation=cv2.INTER_CUBIC)
+    return [
+        Word(w.text, w.conf, tuple(round(v / PAGE_UPSCALE) for v in w.bbox))  # type: ignore[arg-type]
+        for w in ocr_words(big)
+    ]
 
 
 def ocr_region(image: np.ndarray, bbox: BBox, psm: int = 7, whitelist: str | None = None) -> Word | None:

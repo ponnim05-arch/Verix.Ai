@@ -26,7 +26,7 @@ from app.heal import (  # noqa: F401  (field_confidence is re-exported for calle
 )
 from app.history import HistoryDoc
 from app.loader import LoadedPage, load_first_page
-from app.ocr import Word, ocr_words
+from app.ocr import Word, ocr_page
 from app.recovery import VisionProvider
 from app.rules import RULE_INPUTS, run_rule, text_problem
 from app.schema import Attempt, DocumentResult, Event, FieldRecord, FieldStatus, Source
@@ -44,7 +44,7 @@ OCR_FAILED_WARNING = "Text recognition failed on page 1, so nothing could be rea
 
 def _safe_ocr(image: np.ndarray, warnings: list[str]) -> list[Word]:
     try:
-        return ocr_words(image)
+        return ocr_page(image)
     except pytesseract.TesseractNotFoundError as exc:
         raise OcrUnavailable("Tesseract OCR is not installed or not on the PATH") from exc
     except Exception:  # an unreadable page must not crash the pipeline, but must be said: in a fixed sentence,

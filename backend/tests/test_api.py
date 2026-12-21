@@ -115,7 +115,7 @@ def test_missing_tesseract_fails_the_document_with_a_fixed_message(client, clean
     def missing(image):
         raise pytesseract.TesseractNotFoundError()
 
-    monkeypatch.setattr(pipeline, "ocr_words", missing)
+    monkeypatch.setattr(pipeline, "ocr_page", missing)
     created = client.post("/api/documents", files={"file": ("invoice.png", clean_bytes)})
     assert created.status_code == 202  # the reading happens in the job, which fails
     body = client.get(f"/api/documents/{created.json()['id']}").json()

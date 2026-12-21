@@ -114,22 +114,31 @@ def check_gst_rate(
     absent = _missing("gst_rate", fields, subtotal=subtotal, tax=tax)
     if absent:
         return absent
-    base = subtotal - (discount or Decimal(0)) - (tax if inclusive else Decimal(0))
-    if base == 0:
+    # Tax is charged on the discounted base, or (a common layout) on the subtotal before a discount that is taken off
+    # afterwards: either base may carry the slab. The first base is the discounted one, so every older result stays.
+    taken = tax if inclusive else Decimal(0)
+    bases = [subtotal - (discount or Decimal(0)) - taken]
+    if discount:
+        bases.append(subtotal - taken)
+    if bases[0] == 0:
         return RuleResult(
             name="gst_rate", passed=False, detail="subtotal is zero", fields=fields
         )
-    rate = tax / base * 100
-    if printed is not None and printed > 0 and abs(rate - printed) <= _GST_TOLERANCE_POINTS:
-        return RuleResult(
-            name="gst_rate", passed=True, detail=f"tax is {rate:.2f}% of subtotal (matches the printed {printed:g}%)",
-            fields=fields,
-        )
-    nearest = min(_GST_RATES, key=lambda r: abs(rate - r))
-    if nearest == 0:
-        passed = tax == 0  # a small non-zero tax is a misread, not a 0% invoice
-    else:
-        passed = abs(rate - nearest) <= _GST_TOLERANCE_POINTS
+    verdicts = []
+    for base in (b for b in bases if b != 0):
+        rate = tax / base * 100
+        if printed is not None and printed > 0 and abs(rate - printed) <= _GST_TOLERANCE_POINTS:
+            return RuleResult(
+                name="gst_rate", passed=True,
+                detail=f"tax is {rate:.2f}% of subtotal (matches the printed {printed:g}%)", fields=fields,
+            )
+        nearest = min(_GST_RATES, key=lambda r: abs(rate - r))
+        if nearest == 0:
+            passed = tax == 0  # a small non-zero tax is a misread, not a 0% invoice
+        else:
+            passed = abs(rate - nearest) <= _GST_TOLERANCE_POINTS
+        verdicts.append((passed, rate, nearest))
+    passed, rate, nearest = next((v for v in verdicts if v[0]), verdicts[0])
     return RuleResult(
         name="gst_rate",
         passed=passed,

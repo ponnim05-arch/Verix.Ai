@@ -8,6 +8,11 @@ RETRY_THRESHOLD = 0.60
 
 
 W_OCR, W_RULES, W_AGREEMENT = 0.5, 0.3, 0.2
+# When the totals equation (or the printed-rate check) confirms an amount, the rule is the strongest evidence there is:
+# one misread digit breaks the sum to the cent, and Tesseract's word score is often low on a perfectly read number
+# (bold white-on-blue figures, a small font). The rule then carries more weight than the word score. Only arithmetic
+# gets this lift: a date or a GSTIN that merely has the right format does not prove its digits.
+W_OCR_ARITH, W_RULES_ARITH, W_AGREEMENT_ARITH = 0.30, 0.55, 0.15
 HIGH_LEVEL = 0.85
 MEDIUM_LEVEL = 0.60
 
@@ -18,7 +23,9 @@ def level_for(score: float) -> Literal["high", "medium", "low"]:
     return "medium" if score >= MEDIUM_LEVEL else "low"
 
 
-def score_signals(ocr: float | None, rules: float | None, agreement: float | None) -> float:
+def score_signals(
+    ocr: float | None, rules: float | None, agreement: float | None, arithmetic: bool = False
+) -> float:
     """Weighted mean (0.5 ocr, 0.3 rules, 0.2 agreement) over only the signals that really exist.
 
     A signal that is None does not exist for this reading and is left out; the remaining weights are renormalised,
@@ -27,7 +34,10 @@ def score_signals(ocr: float | None, rules: float | None, agreement: float | Non
     term of 0. The caller (`heal.field_confidence`) then always supplies `agreement`, 0.0 when no second method read
     the same value, so a lone model answer is never scored on the rules alone.
     """
-    terms = [(W_OCR, ocr), (W_RULES, rules), (W_AGREEMENT, agreement)]
+    if arithmetic and rules == 1.0 and ocr is not None:  # a lone model answer (no OCR term) keeps the cautious weights
+        terms = [(W_OCR_ARITH, ocr), (W_RULES_ARITH, rules), (W_AGREEMENT_ARITH, agreement)]
+    else:
+        terms = [(W_OCR, ocr), (W_RULES, rules), (W_AGREEMENT, agreement)]
     weights = sum(w for w, v in terms if v is not None)
     if not weights:
         return 0.0

@@ -212,6 +212,7 @@ def field_confidence(
     signals = [Signal(name="ocr", value=ocr_value, note=ocr_note)]
 
     rules_value: float | None = None
+    arithmetic = False
     texts = read_texts
     covering = [name for name in CONFIRMING_RULES if record.field in rule_inputs(name, texts, inclusive)]
     if covering:
@@ -228,6 +229,7 @@ def field_confidence(
                 notes.append(f"{name} could not be evaluated (an input is missing)")
                 ok = False
         rules_value = 1.0 if ok else 0.0
+        arithmetic = ok and "totals" in covering  # the sum itself confirmed it (or the printed rate, where it cannot run)
         signals.append(Signal(name="rules", value=rules_value, note="; ".join(notes)))
 
     agreement_value: float | None = None
@@ -246,10 +248,15 @@ def field_confidence(
             note=f"{readings.count(target)} of {len(readings)} readings equal this value ({', '.join(methods)})",
         ))
 
-    score = score_signals(ocr_value, rules_value, agreement_value)
+    score = score_signals(ocr_value, rules_value, agreement_value, arithmetic)
     return Confidence(
         score=round(score, 4), level=level_for(score), signals=signals, estimated=True,
-        method="weighted mean of the available signals: 0.5 ocr + 0.3 rules + 0.2 agreement (estimate)",
+        method=(
+            "weighted mean of the available signals: 0.3 ocr + 0.55 rules + 0.15 agreement when the totals arithmetic "
+            "confirms the amount, else 0.5 ocr + 0.3 rules + 0.2 agreement (estimate)"
+            if arithmetic else
+            "weighted mean of the available signals: 0.5 ocr + 0.3 rules + 0.2 agreement (estimate)"
+        ),
     )
 
 

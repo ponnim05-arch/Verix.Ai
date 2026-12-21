@@ -108,7 +108,7 @@ derive formulas and never verifies anything.)
   gate `judge`), `derive` (pure formulas), `history` (pure matching + `load_history`), `jobs` (`JobRunner`,
   `retry_related`), `pipeline` (the initial read and `run_document`), `recovery_log`, `report` (one report dict behind
   every export), `pdf_report` (reportlab), `export` (JSON/CSV/PDF, formula-safe),
-  `layout_samples` (the US-style invoice corpus with ground truth, see Layouts below), `crypto` (AES-256-GCM `Vault`),
+  `layout_samples` (the US-style invoice corpus with ground truth, see Layouts below), `layout_wave` (the third family: a rebuilt small GST screenshot with ground truth), `crypto` (AES-256-GCM `Vault`),
   `sqlite_backend` (one encrypted `documents` table, scoped by workspace, idempotent in-place migration),
   `turso_backend` (the same table and encryption in a hosted Turso database over HTTP), `db`
   (`Store` over a `Backend`; the legacy loader), `storage` (`make_store`), `vision` (OpenRouter + NVIDIA, per-request
@@ -156,8 +156,8 @@ derive formulas and never verifies anything.)
 - `docs/superpowers/specs` and `docs/superpowers/plans` are the design history; the autonomous-healing plan wins.
 
 ## Layouts and labels (`extract.py`)
-Two layout families are measured: the generated Indian GST invoice (`samples`) and the common US-style template
-(`layout_samples`: big 'INVOICE' title and a round logo, vendor block, BILL TO / SHIP TO blocks, a right-hand block of
+Three layout families are measured: the generated Indian GST invoice (`samples`), the common US-style template and the
+'wave' GST screenshot (`layout_wave`, below). The US-style template is (`layout_samples`: big 'INVOICE' title and a round logo, vendor block, BILL TO / SHIP TO blocks, a right-hand block of
 labels and values in separate columns, a line table, Subtotal / tax / total). Label dictionary (token sequences,
 lowercase letters and a trailing '#'):
 - invoice number: Invoice No, Invoice #, INVOICE#, Invoice Number, Inv. No., Inv #, Inv# (P.O.# is not one);
@@ -176,6 +176,18 @@ lowercase letters and a trailing '#'):
   big title or a logo OCR read as 'S', ':' or a symbol) or a labelled line (BILL TO is a label); its value ends at the
   first column gap (a logo mark to the right is not part of it), and it must still look like a name.
 - Text lines follow a slightly rotated page: a word joins the line whose last word, to its left, is level with it.
+- Wave family (`layout_wave`, 791x1024, white-on-blue header and table bars): the whole-page first read enlarges a page
+  whose long side is under 2200 px to 2x (`ocr.ocr_page`; boxes mapped back; PDFs at 200 dpi are read as is). Rules that
+  came from it: an invoice number printed with no label (INV-000125, INV/2024/17) is read from the first 8 lines; a
+  `:` word and a lone unreadable glyph (the rupee sign comes back as % & (c) =) before an amount are dropped, and the
+  misread rest of a label ('Shipping Detait :') too; a value with no digit made only of plain words where an amount
+  belongs ('Shipping to Additional Details') is not that line's value; a 'Total' line with 3 or more amounts is the table's
+  column totals row: it is NOT the total, and its cells fill subtotal / discount / tax by the column header (Item Rate,
+  Discount, Tax) when those have no label; a value is cut at the next copy of its own label ('GSTIN: x  GSTIN: y');
+  the vendor name skips a date / invoice-number line; an address needs a digit or a street word and never a 12+ digit
+  number, so a logo word is never an address; an amount's OCR confidence is the mean over its digit words only.
+  `money.parse_amount` accepts those stray glyphs before a number; `rules.check_gst_rate` passes when the slab fits the
+  base with OR without the discount (tax charged before a discount that is taken off afterwards).
 - The GSTIN is expected (recorded `not_recoverable` when unread) only on a page that prints a GST word (GST, GSTIN,
   CGST, SGST, IGST, UTGST); elsewhere it has no record and its check is `not_applicable`, so a US or EU invoice can be
   `complete`.
@@ -228,7 +240,9 @@ the final value (an OCR re-read that read the same value as the vision model len
 confirming rules over the field (1/0; absent when none covers it); `agreement` = the share of readings (vision
 included) equal to the final value. A reading no OCR engine produced has no `ocr` term: it is LEFT OUT (not 0), and
 if only one method read the value the agreement term is 0.0 ("uncorroborated"). Score = 0.5 ocr + 0.3 rules + 0.2
-agreement over the terms that exist; levels high >= 0.85, medium >= 0.60. So a lone vision reading confirmed by the
+agreement over the terms that exist (an amount the TOTALS arithmetic or the printed-rate check confirmed uses
+0.30 ocr + 0.55 rules + 0.15 agreement, because one wrong digit breaks the sum and Tesseract's word score is often low
+on a correctly read bold or white-on-blue figure; a date or GSTIN that only has the right format does not get this); levels high >= 0.85, medium >= 0.60. So a lone vision reading confirmed by the
 totals rule shows medium (0.60), one an OCR re-read also read can show high, and `derived`/`from_history` values
 have no confidence. The live-run bug (a correct vision total at low 0.37) came from counting the missing OCR term
 as 0.
@@ -237,11 +251,13 @@ as 0.
 Autonomous healing is implemented on `main` (plan tasks 1-8 done; task 9 = these docs, a browser run and a
 whole-branch review, then a fix wave for its C1, I1-I4 and 7 minors; then, 2026-12-17, the text-field gate and the
 confidence fix after the live vision probes; then the US-style layout family, 6 measured iterations). Real test
-counts from the last full run: backend 990 passed (about 5 minutes); frontend 244 passed in 28 files (`npx tsc -b`,
+counts from the last full run: backend 1064 passed (about 5.5 minutes, 2026-12-21 after the wave work); frontend 244 passed in 28 files (`npx tsc -b`,
 `npm run lint`, `npm run build` clean; not touched since).
 Layout corpus (`scripts/evaluate_layouts.py`, 16 synthetic US-style pages, no vision): correct 37.5% (54/144) ->
 98.6% (142/144), wrong 0 -> 0, high confidence 96.5% of correct values; the 40-invoice run below prints the same
-report as before.
+report as before. Wave family (2026-12-21, `scripts/evaluate_layouts.py --only wave_native,wave_2x`, a REBUILT replica of the
+owner's screenshot, not the original file): 1/22 (4.5%) -> 17/22 (77.3%) correct, 0 wrong, no correct amount shown as low
+confidence; the US corpus after the 2x first read is 144/144, the synthetic run is unchanged (75.0%, 0/28, 0/419).
 Evaluation on SYNTHETIC data only (`docs/evaluation.md`, 9 scenarios incl. `smudged_text_field`): default run (40
 invoices, seed 2026) recovery 75.0% (24/32), wrong-fill 0.0% (0/28), wrong-verified 0.0% (0/419), refusals 8/8 (the
 new scenario changed the seeded documents, so this is not comparable with the earlier 83.3% (25/30); the code before
@@ -265,8 +281,8 @@ These are synthetic layouts without vision and say nothing about real documents.
   number, one OCR reading >= 0.85 with a valid format; without vision most smudged names end `not_recoverable`
   (synthetic: 6 of 10 smudged text fields in Run 3 of `docs/evaluation.md`). Vision for these fields shares the
   per-document vision budget (default 3) with the amounts; the least confident field asks first.
-- Only page 1 of a document is read. Line items are not extracted. Two layout families (the generated Indian GST
-  invoice and the US-style template of `layout_samples`); real scans of other templates, other languages, tables and
+- Only page 1 of a document is read. Line items are not extracted. Three layout families (the generated Indian GST
+  invoice, the US-style template of `layout_samples` and the wave screenshot of `layout_wave`, a replica); real scans of other templates, other languages, tables and
   handwriting are untested. The evaluations are synthetic (Tesseract only). There is no trained model and no loss
   value: accuracy is measured against known truth and the heuristics are tuned (docs/evaluation.md, layout corpus:
   37.5% -> 98.6% correct, 0 wrong). Not handled: a non-GST invoice that prints a tax amount but NO rate (the gst_rate
@@ -300,6 +316,12 @@ These are synthetic layouts without vision and say nothing about real documents.
 - No duplicate-invoice detection. PDF text uses core fonts (Windows-1252): other characters print as `?` in the PDF only.
   The library PDF is built synchronously. The Library list does not refresh a document still processing.
 - A related-document retry skips a document whose own job is running; the next arrival retries it.
+
+- A GSTIN printed as 15 plain digits (a demo invoice) fails the format rule and stays `not_recoverable` with its value
+  shown: it is never accepted. A correct text field that no rule covers and that OCR reads at 0.78-0.84 (a small
+  customer name) needs a second engine (vision, or a larger scan): without one it ends `not_recoverable`. The tax rate
+  printed in 5 px type is not read. An amount confirmed by the totals arithmetic is shown medium or high even when its
+  OCR word score is low: a misread that keeps the sum (already a known limitation) would be shown the same way.
 
 ## Known minors (deferred)
 M3 (workspace and the counts are not bound to the ciphertext: put the workspace in the AAD and authenticate or

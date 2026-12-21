@@ -224,7 +224,7 @@ def test_ocr_crash_is_reported_not_silent(blank_png, monkeypatch):
     def boom(image):
         raise RuntimeError("tesseract exploded reading /tmp/secret-upload.png")
 
-    monkeypatch.setattr(pipeline_module, "ocr_words", boom)
+    monkeypatch.setattr(pipeline_module, "ocr_page", boom)
     result = process_document(blank_png)
     assert all(f.status == FieldStatus.NOT_RECOVERABLE for f in result.fields)
     # said in a fixed sentence: the API returns warnings, and an OCR error can carry a temp path or stderr
@@ -237,7 +237,7 @@ def test_missing_tesseract_is_an_error_not_seven_empty_fields(blank_png, monkeyp
     def missing(image):
         raise pytesseract.TesseractNotFoundError()
 
-    monkeypatch.setattr(pipeline_module, "ocr_words", missing)
+    monkeypatch.setattr(pipeline_module, "ocr_page", missing)
     with pytest.raises(pipeline_module.OcrUnavailable):
         process_document(blank_png)
 

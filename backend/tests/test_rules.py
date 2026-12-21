@@ -209,3 +209,12 @@ def test_rate_consistency_uses_the_same_tolerance():
     # 1000.30 at 18% -> 1180.35; the whole printed total 1180 is 0.35 off, which is rounding
     assert check_rate_consistency(r, subtotal=D("1000.30"), total=D("1180")).passed is True
     assert check_rate_consistency(r, subtotal=D("1000.30"), total=D("1181")).passed is False
+
+
+def test_gst_rate_accepts_tax_charged_on_the_subtotal_before_the_discount():
+    # 18% of 29,280 = 5,270.4; the discount of 2,800 is taken off afterwards (the 'wave' layout)
+    assert check_gst_rate(Decimal("29280"), Decimal("5270.4"), Decimal("2800")).passed is True
+
+
+def test_gst_rate_still_rejects_a_misread_tax_with_a_discount():
+    assert check_gst_rate(Decimal("29280"), Decimal("5000"), Decimal("2800")).passed is False

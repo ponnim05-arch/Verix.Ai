@@ -379,6 +379,47 @@ templates, multi-page invoices (page 1 only), line items (not extracted), CGST +
 non-GST invoice that prints a tax amount but no rate (the gst_rate hint then still expects a GST slab and fails the
 subtotal and tax), and comma decimals ('174,00' is not an amount).
 
+## Layout corpus 2: the "wave" GST invoice (small screenshot, `--only wave_native,wave_2x`)
+
+Added 2026-12-21 after the live app (https://verixai.vercel.app) read an owner's uploaded 791x1024 screenshot of a
+GST invoice ('Zetran Corporation', blue wave header with a white invoice number and date, a line-item table with a
+blue header bar and a white-on-blue totals row, 'Shipping Details', 'Total Amount') badly: 2 of 10 fields verified, 8
+`not_recoverable`, the total unread because Tesseract read the rupee sign as '%'. The owner's PNG is not in the
+repository, so `backend/app/layout_wave.py` REBUILDS that page with PIL from its measurements (791x1024, and a 2x
+copy), with ground truth. It is a replica, not the original image: the numbers below show what the heuristics do on
+this layout, not that the owner's file now reads. Not counted: the vendor address (the page prints none).
+
+Root causes found (not guesses; crops of the replica were read at several scales): (1) type 7-10 px high is below what
+Tesseract reads well on a whole page: a 2x enlargement reads the header, table and totals; 3x is no better, and
+inverting the blue bars alone did not help; (2) the invoice number is printed with no label; (3) 'Total' also starts the
+table's totals row; (4) 'Shipping to' (a block title) matched the 'shipping' label; (5) a misread rupee sign ('%', '&',
+'(c)', '=') and a stray ':' in front of an amount made it unparseable; (6) the GST hint tried only the discounted base
+while this invoice charges 18% on the subtotal before the discount; (7) a logo word and a GSTIN line became a vendor
+address; (8) a correct amount that the totals equation confirms was scored 'low' because Tesseract's word score is
+low on bold white-on-blue figures.
+
+Fixes (each test first, none loosens a gate): `ocr.ocr_page` reads a page whose long side is under 2200 px at 2x
+(boxes mapped back); `extract` drops a separator ':' and a lone unreadable glyph before an amount, drops the
+misread rest of a label, skips a 'Total' line with three or more amounts (and maps that row to Item Rate / Discount /
+Tax by column), skips plain words where an amount belongs, cuts a value at the next copy of its own label (two
+GSTINs on one line), reads an unlabelled INV-nnn in the first lines, skips date / invoice-number lines when looking
+for the vendor, and no longer calls a line with no digit and no street word an address; `money.parse_amount` tolerates
+the misread currency glyph; `rules.check_gst_rate` also tries the undiscounted subtotal; `confidence` weights an
+amount the totals arithmetic confirms 0.30 ocr + 0.55 rules + 0.15 agreement (date and GSTIN keep 0.5 / 0.3 / 0.2,
+because a valid format does not prove the digits).
+
+| | before | after |
+|---|---|---|
+| wave replica, correct fields | 1/22 (4.5%) | 17/22 (77.3%) |
+| wave replica, wrong values | 0 | 0 |
+| correct amounts shown with LOW confidence (after the extraction fixes, before the confidence change) | 3 | 0 |
+| US corpus (16 pages), correct | 142/144 (98.6%) | 144/144 (100%) |
+| synthetic run (40 invoices, seed 2026) | 75.0% recovery, 0/28 wrong-fill, 0/419 wrong-verified | identical |
+
+The 5 replica fields still open: the GSTIN (printed as 15 digits, which is not a valid GSTIN, so it is refused by
+design and never filled); the tax rate '18%' (printed in 5 px type under the tax amount); and the customer name of the
+1x page (OCR 0.78-0.82 < 0.85 and, without a vision key, no second engine to confirm it; at 2x it is verified).
+
 ## What this does and does not show
 
 It shows, on generated invoices only: the loop recovers or calculates a missing or smudged field when the page or the

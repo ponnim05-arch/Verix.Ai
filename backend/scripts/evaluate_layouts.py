@@ -32,6 +32,7 @@ sys.path.insert(0, str(ROOT))
 from app.config import FIELDS  # noqa: E402
 from app.heal import HealLimits  # noqa: E402
 from app.layout_samples import CORPUS, corpus_truth, png_of  # noqa: E402
+from app.layout_wave import WAVE_CORPUS, render_wave_invoice  # noqa: E402
 from app.pipeline import run_document  # noqa: E402
 from app.schema import DocumentResult  # noqa: E402
 
@@ -60,13 +61,15 @@ def same_value(field: str, value: str, truth: str) -> bool:
 def run(names: set[str] | None, vision) -> list[tuple[str, DocumentResult, dict[str, str]]]:
     out = []
     with tempfile.TemporaryDirectory() as tmp:
-        for variant in CORPUS:
-            if names and variant.name not in names:
+        pages = [(v.name, png_of(v), corpus_truth(v)) for v in CORPUS]
+        pages += [(name, *(lambda png, truth: (png, dict(truth)))(*render_wave_invoice(scale))) for name, scale in WAVE_CORPUS]
+        for name, png, truth in pages:
+            if names and name not in names:
                 continue
-            path = Path(tmp) / f"{variant.name}.png"
-            path.write_bytes(png_of(variant))
+            path = Path(tmp) / f"{name}.png"
+            path.write_bytes(png)
             result, _ = run_document(path, vision=vision, history=[], limits=HealLimits(), today=TODAY)
-            out.append((variant.name, result, corpus_truth(variant)))
+            out.append((name, result, truth))
     return out
 
 
@@ -121,7 +124,7 @@ def report(runs: list[tuple[str, DocumentResult, dict[str, str]]]) -> tuple[str,
             f"{pct(c['correct_high'], c['correct_with_conf']):>16}"
         )
     text = "\n".join([
-        "VERIX layout evaluation: US-style invoice corpus (app.layout_samples), SYNTHETIC pages",
+        "VERIX layout evaluation: US-style (app.layout_samples) and wave (app.layout_wave) invoice corpora, SYNTHETIC pages",
         f"{len(runs)} documents; outcomes: " + ", ".join(f"{k} {v}" for k, v in sorted(outcomes.items())),
         "", *table, "", "PER DOCUMENT", *lines, "", "ABSENT FIELDS", *(notes or ["  none recorded"]),
     ]) + "\n"
