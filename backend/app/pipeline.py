@@ -8,6 +8,7 @@ of `recovery_history`). A field whose label is not on the page has no record whe
 `heal.heal_document` is the single healing path, and `run_document` runs both.
 """
 
+import os
 import uuid
 from collections.abc import Callable
 from datetime import date, datetime
@@ -28,6 +29,7 @@ from app.history import HistoryDoc
 from app.loader import LoadedPage, load_first_page
 from app.ocr import SHARPEN_PASSES, Word, ocr_page, ocr_page_enhanced
 from app.recovery import VisionProvider
+from app.remote_ocr import config_from_env, merge_candidates, remote_words
 from app.rules import RULE_INPUTS, run_rule, text_problem
 from app.schema import Attempt, DocumentResult, Event, FieldRecord, FieldStatus, Source
 from app.textlayer import text_words
@@ -40,6 +42,7 @@ class OcrUnavailable(Exception):
 
 
 OCR_FAILED_WARNING = "Text recognition failed on page 1, so nothing could be read from it."
+REMOTE_FAILED_WARNING = "The second OCR service did not answer, so only the built-in OCR was used."
 
 
 def _safe_ocr(image: np.ndarray, warnings: list[str]) -> list[Word]:
@@ -86,6 +89,15 @@ def _initial_read(path: Path, loaded: LoadedPage, today: date) -> tuple[Document
     candidates = extract_candidates(words)
     if words:  # no words at all = nothing to enhance (a blank page, a failed read)
         words = _fill_missing(image, words, candidates)
+    agreed: set[str] = set()
+    service = config_from_env(os.environ)
+    if service is not None:  # the optional second engine (PaddleOCR service): the page image is sent only when it is set up
+        second = remote_words(image, service)
+        if second is None:
+            warnings.append(REMOTE_FAILED_WARNING)
+        elif second:
+            candidates, agreed = merge_candidates(candidates, extract_candidates(second), today)
+            words = words + second  # for the page-wide checks below (a GST word, 'inclusive of tax'); nothing re-reads them
     inclusive = detect_tax_inclusive(words)
     # A field the page is expected to carry gets a record even when unread; the GSTIN only on a GST invoice (a US or
     # EU invoice prints none, and its absence must not make the document partial).
@@ -105,6 +117,8 @@ def _initial_read(path: Path, loaded: LoadedPage, today: date) -> tuple[Document
         if text is not None:
             if field in RULE_FIELDS:
                 state, notes = judge(field, text, texts, today, inclusive=inclusive, rate=rate)
+            elif field in agreed and text_problem(field, text) is None:
+                state, notes = "passed", ["two independent OCR engines read the same text"]
             elif cand.conf >= ACCEPT_THRESHOLD and text_problem(field, text) is None:
                 state, notes = "passed", [confident_note(cand.conf, "ocr")]
             else:

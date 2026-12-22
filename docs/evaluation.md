@@ -443,6 +443,35 @@ a correct total, and a lone low-confidence date ('12-May-2022', OCR 0.16) was ve
 backed out, the second is now guarded (date confidence >= 0.6 from an enhanced pass). A polarity flip and enlargement of
 the crop re-reads were tried and removed: no measured gain.
 
+## Second OCR engine: PaddleOCR next to Tesseract (2026-12-22)
+
+Method: PaddleOCR 3.8.0 / PaddlePaddle 3.2.0 (CPU, Python 3.13) in a throwaway virtualenv; the same 21 synthetic pages (16
+US-style, 5 'wave' incl. blurred / JPEG / soft copies); each engine's words through `extract_candidates`; a field counts when it
+equals the truth. Candidate level, before the verification gate. Tesseract ran as VERIX runs it (2x, plus the sharpened passes).
+
+| | Tesseract | PaddleOCR | PaddleOCR first, Tesseract fills gaps |
+|---|---|---|---|
+| right / wrong read (194 fields) | 177 / 8 | 154 / 1 | 187 / 2 |
+| 3 degraded wave pages (30 fields) | 17 right, 6 wrong | 24 right, 1 wrong | |
+| seconds per page | about 1.3 | about 5 | |
+
+PaddleOCR's 154 on the US pages is an extraction artefact (the vendor name and address rules are tuned to Tesseract's word
+boxes), not misreading. Two traps found: `OMP_THREAD_LIMIT=1` (which VERIX sets for Tesseract) makes PaddleOCR return garbage,
+and a 2339 px page gave garbage and a 20 GB allocation (1500 px reads it perfectly). Peak memory of the test process: 2.3 GB.
+
+Through the whole pipeline (`scripts/evaluate_layouts.py` against the real service on localhost, the gate unchanged):
+
+| | service off | service on |
+|---|---|---|
+| correct fields, 21 pages (199 present) | 169 (84.9%) | **186 (93.5%)** |
+| wrong values | 0 | 0 |
+| high-confidence share of the correct | 94.7% | 99.5% |
+| 3 degraded wave pages, correct amounts | not confirmed (tax read '5,2704', shipping '50000') | all five amounts verified |
+
+Still open with the service on (13): the all-digit GSTIN (5, refused by design), the 5 px tax rate (5), the customer name of the
+blurred and soft copies (Tesseract garbled it, so the two engines differ and nothing vouches for either), and the date of the
+JPEG copy. Synthetic pages only; the owner's real file is still untested.
+
 ## What this does and does not show
 
 It shows, on generated invoices only: the loop recovers or calculates a missing or smudged field when the page or the

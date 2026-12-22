@@ -1,0 +1,6 @@
+# paddlepaddle itself is installed first in the Dockerfile from Paddle's own CPU index (it is not on that index's mirror list)
+paddleocr==3.8.0
+opencv-python-headless
+numpy
+fastapi
+uvicorn
