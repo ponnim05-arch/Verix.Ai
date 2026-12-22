@@ -1,0 +1,48 @@
+# VERIX on ONE machine (for example a Windows laptop with Docker Desktop): the app, the PaddleOCR service and the web page.
+# Everything stays on that machine: documents in a local volume, invoice images only go to the `ocr` container next to the
+# backend. Not for the internet (plain http). Run from this folder:  docker compose up --build
+services:
+  ocr:
+    build: ../backend/ocr_service
+    restart: unless-stopped
+    environment:
+      OCR_SERVICE_TOKEN: ${OCR_SERVICE_TOKEN:?set OCR_SERVICE_TOKEN in local/.env}
+    # No published port: only the backend, on the private compose network, can reach it.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7860/health', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+  backend:
+    build: ../backend
+    restart: unless-stopped
+    depends_on:
+      ocr:
+        condition: service_healthy
+    environment:
+      VERIX_ENCRYPTION_KEY: ${VERIX_ENCRYPTION_KEY:?set VERIX_ENCRYPTION_KEY in local/.env}
+      VERIX_REQUIRE_KEY: "1"
+      VERIX_TRUST_PROXY: "1"
+      VERIX_OCR_SERVICE_URL: http://ocr:7860
+      VERIX_OCR_SERVICE_TOKEN: ${OCR_SERVICE_TOKEN}
+      VERIX_OCR_SERVICE_TIMEOUT: "60"
+      # Optional vision model (your own key, only if you want it):
+      # VERIX_VISION_PROVIDER: openrouter
+      # OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+    volumes:
+      - verix-data:/data   # the database and temporary uploads survive restarts here
+
+  web:
+    build: ../frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "127.0.0.1:8080:80"   # http://localhost:8080 on this laptop only; see README.md to share it on the home network
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro   # same page, but /api goes to the backend container, not to Render
+
+volumes:
+  verix-data:

@@ -109,14 +109,28 @@ def test_health_needs_no_secret_and_docs_are_off():
     assert client.get("/docs").status_code == 404 and client.get("/openapi.json").status_code == 404
 
 
-def test_a_second_read_while_one_runs_gets_busy():
-    client = _client()
-    # hold the single slot the way a running read does
+def _slot(client):
+    """The service's one-read-at-a-time lock."""
     import threading
 
-    app = client.app
-    lock = next(c.cell_contents for f in app.routes if getattr(f, "path", "") == "/ocr"
+    return next(c.cell_contents for f in client.app.routes if getattr(f, "path", "") == "/ocr"
                 for c in (f.endpoint.__closure__ or ()) if isinstance(c.cell_contents, type(threading.Lock())))
+
+
+def test_a_second_read_waits_for_the_running_one_instead_of_being_refused():
+    import threading
+
+    client = _client()
+    lock = _slot(client)
+    lock.acquire()
+    threading.Timer(0.4, lock.release).start()  # the running read finishes shortly
+    assert _post(client, _png()).status_code == 200
+
+
+def test_a_read_that_cannot_get_its_turn_in_time_gets_busy(monkeypatch):
+    monkeypatch.setattr(server, "BUSY_WAIT_SECONDS", 0.2)
+    client = _client()
+    lock = _slot(client)
     lock.acquire()
     try:
         assert _post(client, _png()).status_code == 429

@@ -34,13 +34,16 @@ def test_it_is_off_unless_both_the_url_and_the_secret_are_set():
 
 @pytest.mark.parametrize("url", [
     "http://ocr.example.com", "ftp://ocr.example.com", "https://user:pw@ocr.example.com", "https://", "ocr.example.com", "",
-    "https://ocr.example.com/?x=1#f",
+    "https://ocr.example.com/?x=1#f", "http://10.0.0.5:7860", "http://192.168.1.20:7860",
 ])
 def test_unsafe_or_malformed_addresses_switch_it_off(url):
     assert config_from_env(_env(url)) is None
 
 
-@pytest.mark.parametrize("url", ["https://ocr.example.com", "https://ocr.example.com/", "http://localhost:7860", "http://127.0.0.1:7860"])
+@pytest.mark.parametrize("url", [
+    "https://ocr.example.com", "https://ocr.example.com/", "http://localhost:7860", "http://127.0.0.1:7860",
+    "http://ocr:7860", "http://verix-ocr:7860",  # a container-network name (docker compose): one label, never a public host
+])
 def test_https_and_local_http_addresses_are_accepted(url):
     config = config_from_env(_env(url))
     assert config is not None and config.token == TOKEN and not config.url.endswith("/")

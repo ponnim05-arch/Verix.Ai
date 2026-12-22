@@ -1,4 +1,4 @@
-"""POST /ocr: raw image bytes in, JSON words out. Authenticated with a shared secret; one read at a time; nothing is stored
+"""POST /ocr: raw image bytes in, JSON words out. Authenticated with a shared secret; one read at a time (others wait their turn); nothing is stored
 or logged about the image. Error bodies are fixed strings."""
 
 import hmac
@@ -15,6 +15,7 @@ from ocr_service.words import lines_to_words
 
 MAX_BYTES = 15 * 1024 * 1024
 MAX_PIXELS = 16_000_000
+BUSY_WAIT_SECONDS = 25  # a second page waits its turn (a read takes about 5 s) before 429; VERIX then uses Tesseract alone
 CAP_SIDE = 1500  # PaddleOCR garbled a 2339 px page and tried a 20 GB allocation; at 1500 px it read the same page perfectly
 
 
@@ -63,7 +64,8 @@ def create_app(engine=None, token: str | None = None) -> FastAPI:
             return _error(400, "The image could not be read.")
         if image.shape[0] * image.shape[1] > MAX_PIXELS:
             return _error(413, "The image is too large.")
-        if not busy.acquire(blocking=False):
+        # waited for in a worker thread so health checks keep answering; refused only when its turn does not come in time
+        if not await run_in_threadpool(busy.acquire, True, BUSY_WAIT_SECONDS):
             return _error(429, "The service is busy.")
         try:
             return await run_in_threadpool(read, image)

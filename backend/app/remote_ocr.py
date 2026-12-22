@@ -39,8 +39,9 @@ class RemoteConfig:
 
 
 def config_from_env(env) -> RemoteConfig | None:
-    """The service settings, or None (off) when a value is missing or unsafe: https only (plain http only to this
-    machine, for development), no credentials in the address, no query or fragment."""
+    """The service settings, or None (off) when a value is missing or unsafe: https only (plain http only to this machine
+    or to a one-word container-network name such as `ocr` in docker compose, which can never be a public host), no
+    credentials in the address, no query or fragment."""
     url, token = (env.get(ENV_URL) or "").strip(), (env.get(ENV_TOKEN) or "").strip()
     if not url or not token:
         return None
@@ -52,7 +53,8 @@ def config_from_env(env) -> RemoteConfig | None:
         return None
     if not host or parts.username or parts.password or parts.query or parts.fragment:
         return None
-    if parts.scheme != "https" and not (parts.scheme == "http" and host in LOCAL_HOSTS):
+    private = host in LOCAL_HOSTS or ("." not in host and ":" not in host)  # this machine, or a container-network name
+    if parts.scheme != "https" and not (parts.scheme == "http" and private):
         return None
     try:
         timeout = float(env.get(ENV_TIMEOUT) or DEFAULT_TIMEOUT)

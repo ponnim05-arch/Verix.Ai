@@ -115,6 +115,7 @@ derive formulas and never verifies anything.)
   settings, strict header validation), `limits` (in-memory sliding windows, env parsing), `events` (server-built
   timeline), `samples` (generated demo and test invoices, `SAMPLE_TRUTH`), `main` (FastAPI).
 - `backend/ocr_service`: the separate PaddleOCR service (`server.py` FastAPI `POST /ocr`, `engine.py`, `words.py`, its own Dockerfile and README; also a complete Hugging Face Space root). Deployed apart from VERIX, never imported by it.
+- `local/`: a one-machine Docker Compose setup (backend + `ocr_service` + the web page behind its own nginx; plain http on the private compose network, `127.0.0.1:8080`), with a Windows README. Built from scratch and run end to end with Docker on Linux x86_64 (not Windows).
 - `backend/scripts`: `evaluate.py` (seeded synthetic evaluation, see `docs/evaluation.md`), `evaluate_layouts.py`
   (field accuracy on the layout corpus: correct, wrong, wrong-verified, wrong-fill, not_recoverable, high-confidence
   share), `export_schema.py`, `compare_vision_models.py`.
@@ -245,7 +246,7 @@ Keys and providers. Everything is listed in `backend/.env.example`.
   When the arithmetic can run and fails it never applies (a misprinted total that OCR and vision both read faithfully
   stays `not_recoverable`; `tests/test_amount_agreement.py`). Without a vision key nothing changes.
 - Second OCR engine (optional, OFF by default; `app/remote_ocr.py`, `ocr_service/`): set `VERIX_OCR_SERVICE_URL` (https; plain
-  http only to localhost) AND `VERIX_OCR_SERVICE_TOKEN`, optionally `VERIX_OCR_SERVICE_TIMEOUT` (1-120 s, default 30), and
+  http only to localhost or a one-word container name such as `ocr`) AND `VERIX_OCR_SERVICE_TOKEN`, optionally `VERIX_OCR_SERVICE_TIMEOUT` (1-120 s, default 30), and
   the page image is POSTed there once per document in `_initial_read` (bearer secret, certificate checks on, no redirects
   followed); the answer is words with boxes. Any failure gives the warning "The second OCR service did not answer, so only the
   built-in OCR was used." and Tesseract carries on alone. The service runs PaddleOCR (about 2.3 GB of memory: it does NOT fit
@@ -275,7 +276,7 @@ as 0.
 Autonomous healing is implemented on `main` (plan tasks 1-8 done; task 9 = these docs, a browser run and a
 whole-branch review, then a fix wave for its C1, I1-I4 and 7 minors; then, 2026-12-17, the text-field gate and the
 confidence fix after the live vision probes; then the US-style layout family, 6 measured iterations). Real test
-counts from the last full run: backend 1143 passed (about 6.5 minutes, 2026-12-22 after the second-engine work); frontend 244 passed in 28 files (`npx tsc -b`,
+counts from the last full run: backend 1148 passed (about 6.5 minutes, 2026-12-22 after the Docker test run); frontend 244 passed in 28 files (`npx tsc -b`,
 `npm run lint`, `npm run build` clean; not touched since).
 Layout corpus (`scripts/evaluate_layouts.py`, 16 synthetic US-style pages, no vision): correct 37.5% (54/144) ->
 98.6% (142/144), wrong 0 -> 0, high confidence 96.5% of correct values; the 40-invoice run below prints the same
@@ -341,8 +342,8 @@ These are synthetic layouts without vision and say nothing about real documents.
   The library PDF is built synchronously. The Library list does not refresh a document still processing.
 - A related-document retry skips a document whose own job is running; the next arrival retries it.
 
-- Second engine limits: the service's Dockerfile was NOT built (no Docker daemon where it was written; its steps were run by
-  hand), the Hugging Face free tier's memory, sleep and rate limits are unverified, and each upload waits up to the timeout
+- Second engine limits: the service's Dockerfile builds and runs (Linux x86_64, peak about 2 GB) but was never deployed to
+  Hugging Face or Cloud Run, the Hugging Face free tier's memory, sleep and rate limits are unverified, and each upload waits up to the timeout
   for the service (about 5 s per page measured locally, plus a cold start on a sleeping host). PaddleOCR must not run
   with OMP_THREAD_LIMIT=1 (garbage output) and needs the page shrunk to 1500 px (a 2339 px page garbled and tried a 20 GB
   allocation); the service does both. A garbled local text field that the remote engine reads cleanly stays unverified (the
