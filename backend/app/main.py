@@ -9,16 +9,19 @@ import secrets
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 import httpx
 from fastapi.exceptions import RequestValidationError
-from fastapi import FastAPI, Header, HTTPException, Request, Response, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, Form, Header, HTTPException, Query, Request, Response, UploadFile
+from fastapi.responses import JSONResponse, RedirectResponse
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from app import business, business_export, signin
+from app.currency import CODES
 from app.db import DocumentSummary, StorageUnavailable, Store
 from app.export import to_csv
 from app.pdf_report import render_pdf
@@ -30,6 +33,7 @@ from app.limits import (
     limit_from_env,
     history_max_from_env,
     max_docs_from_env,
+    max_docs_signed_in_from_env,
     max_ocr_jobs_from_env,
     trust_proxy_from_env,
 )
@@ -40,7 +44,8 @@ from app.loader import encode_page, load_first_page
 from app.remote_ocr import config_from_env as remote_config, wake
 from app.recovery import NullVisionProvider, VisionProvider
 from app.samples import SAMPLE_NAMES, SAMPLES, render_sample
-from app.schema import DocumentResult
+from app.rules import check_gstin
+from app.schema import DocumentKind, DocumentResult
 from app.storage import make_store
 from app.vision import ErrorCollector, InvalidVisionSettings, make_provider, provider_from_request
 
@@ -49,6 +54,7 @@ MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 UPLOAD_OVERHEAD_BYTES = 64 * 1024  # multipart framing around the file
 EXPORT_FORMATS = {"json": "application/json", "csv": "text/csv; charset=utf-8", "pdf": "application/pdf"}
 BUSY_MESSAGE = "The server is busy. Try again in a moment."
+SIGN_INS_PER_10MIN = 60  # per client address: each one makes this server ask Google
 RATE_MESSAGE = "Too many uploads. Wait a few minutes and try again."
 FULL_MESSAGE = "This workspace holds the maximum number of documents. Delete some documents and try again."
 WORKSPACE_COOKIE = "verix_ws"
@@ -83,6 +89,34 @@ def workspace_key(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+Section = Literal["sale", "purchase"]
+Currency = Literal["INR", *sorted(CODES)]
+
+
+class ProfileIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    gstin: Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, max_length=15)] | None = None
+    currency: Currency = "INR"
+    year_start_month: Annotated[int, Field(ge=1, le=12)] = 4
+
+
+class BusinessIn(BaseModel):
+    """The only things a person may set on a document: where it belongs and what it is. Never a value read from it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    section: Section | None = None
+    kind: DocumentKind = "invoice"
+    currency: Currency | None = None
+
+
+def _is_https(request: Request) -> bool:
+    forwarded = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    return request.url.scheme == "https" or forwarded == "https"
+
+
 def create_app(
     data_dir: Path | None = None,
     vision: VisionProvider | None = None,
@@ -108,9 +142,13 @@ def create_app(
     app.state.store = store
     app.state.ocr_slots = threading.BoundedSemaphore(max_ocr_jobs_from_env(os.environ))
     app.state.max_docs = max_docs_from_env(os.environ)
+    app.state.max_docs_signed_in = max_docs_signed_in_from_env(os.environ)
+    google = signin.config_from_env(os.environ)
+    vault = store.backend.vault
     app.state.save_lock = threading.Lock()  # one process; see Known limitations for several workers
     upload_limiter = SlidingWindowLimiter(limit_from_env(os.environ))
     ip_limiter = SlidingWindowLimiter(ip_limit_from_env(os.environ))
+    signin_limiter = SlidingWindowLimiter(SIGN_INS_PER_10MIN)
     trust_proxy = trust_proxy_from_env(os.environ)
     runner = JobRunner(
         store, HealLimits.from_env(os.environ), inline=inline_jobs, slots=app.state.ocr_slots, uploads=uploads,
@@ -130,7 +168,10 @@ def create_app(
         minted = not _TOKEN.fullmatch(token)
         if minted:
             token = secrets.token_urlsafe(32)
-        request.state.workspace = workspace_key(token)
+        request.state.browser_workspace = workspace_key(token)
+        session = signin.read_session(vault, request.cookies.get(signin.SESSION_COOKIE, ""))
+        request.state.session = session
+        request.state.workspace = session["workspace"] if session else request.state.browser_workspace
         declared = request.headers.get("content-length", "")
         if (
             request.method == "POST"
@@ -143,13 +184,9 @@ def create_app(
         else:
             response = await call_next(request)
         if minted:
-            secure = (
-                request.url.scheme == "https"
-                or request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower() == "https"
-            )
             response.set_cookie(
                 WORKSPACE_COOKIE, token, max_age=COOKIE_MAX_AGE, path="/",
-                httponly=True, samesite="lax", secure=secure,
+                httponly=True, samesite="lax", secure=_is_https(request),
             )
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -177,8 +214,18 @@ def create_app(
             raise HTTPException(422, str(exc)) from exc
         return provider, (provider_header or "").strip().lower()
 
+    def address_of(request: Request) -> str:
+        return client_ip(
+            request.client.host if request.client else None, request.headers.get("x-forwarded-for"), trust_proxy,
+        )
+
+    def is_full(request: Request) -> bool:
+        limit = app.state.max_docs_signed_in if request.state.session else app.state.max_docs
+        return bool(limit) and store.stats(request.state.workspace)["documents"] >= limit
+
     def process_bytes(
-        request: Request, data: bytes, filename: str, suffix: str, provider: VisionProvider, label: str
+        request: Request, data: bytes, filename: str, suffix: str, provider: VisionProvider, label: str,
+        section: str | None = None,
     ) -> dict:
         """The one path for uploads and samples: limits, temp file, page decode, a stored stub, then the job.
 
@@ -190,17 +237,12 @@ def create_app(
         handed_over = False
         try:
             # The per-IP limit comes first: a client that sends no cookie gets a new workspace each time.
-            address = client_ip(
-                request.client.host if request.client else None,
-                request.headers.get("x-forwarded-for"),
-                trust_proxy,
-            )
-            wait = ip_limiter.hit(address)
+            wait = ip_limiter.hit(address_of(request))
             if wait is None:
                 wait = upload_limiter.hit(request.state.workspace)
             if wait is not None:
                 raise HTTPException(429, RATE_MESSAGE, headers={"Retry-After": str(wait)})
-            if app.state.max_docs and store.stats(request.state.workspace)["documents"] >= app.state.max_docs:
+            if is_full(request):
                 raise HTTPException(409, FULL_MESSAGE)
             temp = uploads / f"{uuid.uuid4().hex}{suffix}"
             temp.write_bytes(data)
@@ -214,9 +256,10 @@ def create_app(
                     raise HTTPException(500, "Could not store the page image.") from exc
                 doc_id = uuid.uuid4().hex
                 with app.state.save_lock:  # count and insert as one step: two uploads cannot both take the last place
-                    if app.state.max_docs and store.stats(request.state.workspace)["documents"] >= app.state.max_docs:
+                    if is_full(request):
                         raise HTTPException(409, FULL_MESSAGE)
-                    store.save(request.state.workspace, new_stub(doc_id, filename), png)
+                    stub = new_stub(doc_id, filename, section=section, content_hash=hashlib.sha256(data).hexdigest())
+                    store.save(request.state.workspace, stub, png)
                 collector = ErrorCollector(provider, label)
                 vision = None if isinstance(provider, NullVisionProvider) else collector  # none: steps logged as skipped
                 handed_over = True  # submit takes over the temp file and the slot, whatever happens next
@@ -241,10 +284,68 @@ def create_app(
     def health() -> dict:
         return {"status": "ok"}
 
+    @app.get("/api/session")
+    def get_session(request: Request) -> dict:
+        session = request.state.session
+        return {
+            "available": google is not None, "signed_in": session is not None,
+            "email": session["email"] if session else None,
+            # absolute: the answer comes back to this address, and so must the cookie that belongs to it
+            "sign_in_url": f"{google.public_url}/api/session/google" if google else None,
+        }
+
+    @app.delete("/api/session", status_code=204)
+    def sign_out() -> Response:
+        response = Response(status_code=204)
+        response.delete_cookie(signin.SESSION_COOKIE, path="/")
+        return response
+
+    @app.get("/api/session/google")
+    def start_sign_in(request: Request) -> Response:
+        if google is None:
+            raise HTTPException(404, "Sign-in is not set up on this server.")
+        where, flow = signin.start(google, vault)
+        response = RedirectResponse(where, status_code=302)
+        response.set_cookie(
+            signin.FLOW_COOKIE, flow, max_age=signin.FLOW_SECONDS, path="/api/session", httponly=True, samesite="lax",
+            secure=_is_https(request),
+        )
+        return response
+
+    @app.get(signin.CALLBACK)
+    def finish_sign_in(request: Request, code: str = "", state: str = "", error: str = "") -> Response:
+        if google is None:
+            raise HTTPException(404, "Sign-in is not set up on this server.")
+
+        def back(outcome: str = "") -> RedirectResponse:
+            response = RedirectResponse(f"{google.public_url}/{outcome}#/profile", status_code=302)
+            response.delete_cookie(signin.FLOW_COOKIE, path="/api/session")  # one answer per sign-in
+            return response
+
+        if error:
+            return back("?signin=cancelled")
+        if signin_limiter.hit(address_of(request)) is not None:
+            return back("?signin=failed")
+        try:
+            sub, email = signin.finish(
+                google, vault, request.cookies.get(signin.FLOW_COOKIE, ""), code, state, http_client,
+            )
+        except signin.SignInFailed as exc:
+            log.warning("sign-in failed: %s", exc)
+            return back("?signin=failed")
+        store.move(request.state.browser_workspace, signin.workspace_of(sub))
+        response = back()
+        response.set_cookie(
+            signin.SESSION_COOKIE, signin.session_cookie(vault, sub, email), max_age=signin.SESSION_SECONDS, path="/",
+            httponly=True, samesite="lax", secure=_is_https(request),
+        )
+        return response
+
     @app.post("/api/documents", status_code=202)
     def upload_document(
         request: Request,
         file: UploadFile,
+        section: Annotated[Section | None, Form()] = None,
         x_vision_provider: Annotated[str | None, Header()] = None,
         x_vision_key: Annotated[str | None, Header()] = None,
         x_vision_model: Annotated[str | None, Header()] = None,
@@ -257,7 +358,7 @@ def create_app(
         data = file.file.read(MAX_UPLOAD_BYTES + 1)
         if len(data) > MAX_UPLOAD_BYTES:
             raise HTTPException(413, "File is larger than 15 MB.")
-        return process_bytes(request, data, original, suffix, provider, label)
+        return process_bytes(request, data, original, suffix, provider, label, section)
 
     @app.get("/api/samples")
     def list_samples() -> list[dict]:
@@ -301,6 +402,57 @@ def create_app(
         if not store.delete(request.state.workspace, doc_id):
             raise HTTPException(404, "Document not found.")
         return Response(status_code=204)
+
+    @app.put("/api/documents/{doc_id}/business", status_code=204)
+    def set_business(request: Request, doc_id: str, body: BusinessIn) -> Response:
+        def change(result: DocumentResult) -> DocumentResult:
+            if result.processing in ("queued", "running"):
+                raise HTTPException(409, "This document is still being read.")
+            return result.model_copy(update=body.model_dump(exclude_unset=True))
+
+        if store.mutate(request.state.workspace, doc_id, change) is None:
+            raise HTTPException(404, "Document not found.")
+        return Response(status_code=204)
+
+    @app.get("/api/business/profile")
+    def get_profile(request: Request) -> dict:
+        return {"profile": store.profile(request.state.workspace)}
+
+    @app.put("/api/business/profile")
+    def put_profile(request: Request, body: ProfileIn) -> dict:
+        profile = {**body.model_dump(), "gstin": body.gstin or None}
+        if profile["gstin"] and not check_gstin(profile["gstin"]).passed:
+            raise HTTPException(422, "That GSTIN is not valid. Check its 15 characters.")
+        store.save_profile(request.state.workspace, profile)
+        return {"profile": profile}
+
+    @app.get("/api/business/entries")
+    def business_entries(request: Request) -> list[dict]:
+        workspace = request.state.workspace
+        return business.as_rows(business.judge(store.entries(workspace), store.profile(workspace)))
+
+    Year = Annotated[int | None, Query(ge=1900, le=2200)]
+
+    @app.get("/api/business/report")
+    def business_report(request: Request, year: Year = None) -> dict:
+        workspace = request.state.workspace
+        return business.build_report(store.entries(workspace), store.profile(workspace), year, date.today())
+
+    @app.get("/api/business/report/export")
+    def export_business_report(request: Request, year: Year = None, format: str = "pdf") -> Response:
+        if format not in ("pdf", "csv"):
+            raise HTTPException(400, "Unknown format. Use pdf or csv.")
+        workspace = request.state.workspace
+        entries, profile = store.entries(workspace), store.profile(workspace)
+        report = business.build_report(entries, profile, year, date.today())
+        if format == "pdf":
+            stem = "verix-business"
+            body: bytes | str = business_export.to_pdf(report, datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"))
+        else:
+            stem = "verix-invoices"
+            body = business_export.to_csv(business.judge(entries, profile), profile, report["year"])
+        name = f"{stem}-{report['label']}.{format}"
+        return Response(body, media_type=EXPORT_FORMATS[format], headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     def export_response(results: list[DocumentResult] | DocumentResult, fmt: str) -> Response:
         """The same report feeds JSON, CSV and PDF. The filename is ours; a document's name never reaches a header."""

@@ -55,7 +55,11 @@ def para(value: object, style: ParagraphStyle = CELL, empty: str = "") -> Paragr
     return Paragraph(escape(text) if text else escape(empty), style)
 
 
-def _canvas_class(generated: str):
+HEADER = "VERIX — Verification Report"
+FOOTER = "VERIX: only verified values are read directly; filled values are labelled."
+
+
+def _canvas_class(generated: str, header: str, footer: str):
     class NumberedCanvas(Canvas):
         """Two passes: pages are held back until the total is known, so the footer can say 'Page X of Y'."""
 
@@ -81,14 +85,14 @@ def _canvas_class(generated: str):
             self.rect(0, height - 28, width, 28, stroke=0, fill=1)
             self.setFillColor(colors.white)
             self.setFont("Helvetica-Bold", 10)
-            self.drawString(MARGIN_X, height - 18, "VERIX — Verification Report")
+            self.drawString(MARGIN_X, height - 18, header)
             self.setFont("Helvetica", 8)
             self.drawRightString(width - MARGIN_X, height - 18, clean(f"Generated {generated}"))
             self.setStrokeColor(GRID)
             self.line(MARGIN_X, 28, width - MARGIN_X, 28)
             self.setFillColor(MUTED)
             self.setFont("Helvetica", 8)
-            self.drawString(MARGIN_X, 16, "VERIX: only verified values are read directly; filled values are labelled.")
+            self.drawString(MARGIN_X, 16, footer)
             self.drawRightString(width - MARGIN_X, 16, f"Page {self._pageNumber} of {total}")
 
     return NumberedCanvas
@@ -245,17 +249,21 @@ def _library_page(report: dict) -> list:
     return out
 
 
-def render_pdf(report: dict) -> bytes:
-    """A multi-page PDF for a report built by app.report.build_report."""
+def build_pdf(story: list, title: str, generated: str, header: str = HEADER, footer: str = FOOTER) -> bytes:
     buffer = io.BytesIO()
     doc = BaseDocTemplate(
-        buffer, pagesize=PAGE, title=clean(report["title"]), author="VERIX", subject="Verification report",
+        buffer, pagesize=PAGE, title=clean(title), author="VERIX", subject=header.partition(" — ")[2],
         leftMargin=MARGIN_X, rightMargin=MARGIN_X, topMargin=MARGIN_TOP, bottomMargin=MARGIN_BOTTOM,
     )
     frame = Frame(MARGIN_X, MARGIN_BOTTOM, WIDTH, PAGE[1] - MARGIN_TOP - MARGIN_BOTTOM, id="body",
                   leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)
     doc.addPageTemplates([PageTemplate(id="page", frames=[frame])])
+    doc.build(story, canvasmaker=_canvas_class(generated, header, footer))
+    return buffer.getvalue()
 
+
+def render_pdf(report: dict) -> bytes:
+    """A multi-page PDF for a report built by app.report.build_report."""
     story: list = [para(report["title"], H1), para(f"Generated {report['generated_at']}", NOTE)]
     if report["scope"] == "library":
         story += _library_page(report)
@@ -263,5 +271,4 @@ def render_pdf(report: dict) -> bytes:
             story += [PageBreak(), *_section(d)]
     else:
         story += _section(report["documents"][0])
-    doc.build(story, canvasmaker=_canvas_class(report["generated_at"]))
-    return buffer.getvalue()
+    return build_pdf(story, report["title"], report["generated_at"])

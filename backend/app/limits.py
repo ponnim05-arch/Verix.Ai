@@ -11,6 +11,7 @@ DEFAULT_UPLOADS_PER_10MIN = 20
 DEFAULT_UPLOADS_PER_IP_10MIN = 60
 MAX_UPLOADS_PER_10MIN = 10_000
 DEFAULT_MAX_DOCS_PER_WORKSPACE = 200
+DEFAULT_MAX_DOCS_SIGNED_IN = 1000  # a year of a small shop; Turso's free 5 GB are shared by everyone
 DEFAULT_MAX_OCR_JOBS = 2
 MAX_OCR_JOBS = 16
 DEFAULT_HISTORY_MAX_DOCS = 100
@@ -39,6 +40,11 @@ def ip_limit_from_env(env: Mapping[str, str]) -> int:
 def max_docs_from_env(env: Mapping[str, str]) -> int:
     """VERIX_MAX_DOCS_PER_WORKSPACE: stored documents per workspace, 0 = off."""
     return _int_setting(env, "VERIX_MAX_DOCS_PER_WORKSPACE", DEFAULT_MAX_DOCS_PER_WORKSPACE, 1_000_000)
+
+
+def max_docs_signed_in_from_env(env: Mapping[str, str]) -> int:
+    """VERIX_MAX_DOCS_SIGNED_IN: stored documents per signed-in account, 0 = off."""
+    return _int_setting(env, "VERIX_MAX_DOCS_SIGNED_IN", DEFAULT_MAX_DOCS_SIGNED_IN, 1_000_000)
 
 
 def max_ocr_jobs_from_env(env: Mapping[str, str]) -> int:

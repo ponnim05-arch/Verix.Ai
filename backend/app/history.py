@@ -27,10 +27,12 @@ When the field being filled is itself an identifier it is left out of the matchi
 """
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
-from .db import Store
 from .schema import FieldStatus
+
+if TYPE_CHECKING:  # db imports business, which uses normalise_name from here
+    from .db import Store
 
 FILLABLE = ("vendor_name", "vendor_address", "vendor_phone", "vendor_email", "gstin", "customer_name")
 _NOISE = {"pvt", "private", "ltd", "limited", "llp", "inc", "co", "company"}
@@ -157,7 +159,7 @@ def lookup(docs: list[HistoryDoc], current: dict[str, str | None], field: str) -
     return HistoryFill(value, sources, rule)  # type: ignore[arg-type]
 
 
-def load_history(store: Store, workspace: str, exclude_id: str, limit: int) -> list[HistoryDoc]:
+def load_history(store: "Store", workspace: str, exclude_id: str, limit: int) -> list[HistoryDoc]:
     """Verified fields of the newest `limit` documents of THIS workspace, newest first. A row that fails to load is skipped."""
     docs: list[HistoryDoc] = []
     for summary in [s for s in store.list(workspace) if s.id != exclude_id][: max(limit, 0)]:

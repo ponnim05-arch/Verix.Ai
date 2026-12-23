@@ -51,11 +51,14 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def new_stub(doc_id: str, filename: str, now: datetime | None = None) -> DocumentResult:
+def new_stub(
+    doc_id: str, filename: str, now: datetime | None = None, *, section: str | None = None, content_hash: str | None = None,
+) -> DocumentResult:
     """What the request stores before the job starts: the name, no fields yet."""
     event = Event(at=iso_utc(now or utcnow()), kind="upload", message="Document uploaded and queued for reading")
     return DocumentResult(
-        id=doc_id, filename=filename, fields=[], rule_results=[], processing="queued", events=[event]
+        id=doc_id, filename=filename, fields=[], rule_results=[], processing="queued", events=[event],
+        section=section, content_hash=content_hash,
     )
 
 
