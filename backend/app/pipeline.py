@@ -148,8 +148,10 @@ def _initial_read(path: Path, loaded: LoadedPage, today: date) -> tuple[Document
         warnings.append(f"Only {'pages' if len(loaded.numbers) > 1 else 'page'} {read} of {loaded.page_count} processed")
     words = [w for number, top, page in loaded.pages() for w in _placed(_safe_ocr(page, warnings), number, top)]
     candidates = extract_candidates(words)
+    reads = [words]  # one list per read: what a whole LINE says is judged on each, since mixed reads double every word
     if words:  # no words at all = nothing to enhance (a blank page, a failed read)
         words = _fill_missing(loaded, words, candidates)
+        reads.append(words[len(reads[0]):])
     agreed: set[str] = set()
     service = config_from_env(os.environ)
     if service is not None:  # the optional second engine (PaddleOCR service): the page image is sent only when it is set up
@@ -164,10 +166,11 @@ def _initial_read(path: Path, loaded: LoadedPage, today: date) -> tuple[Document
             theirs = extract_candidates(second)
             candidates, agreed = merge_candidates(candidates, theirs, today)
             _confirm_disputed(loaded, candidates, theirs, agreed)
-            words = words + second  # for the page-wide checks below (a GST word, 'inclusive of tax'); nothing re-reads them
+            words = words + second  # for the page-wide word checks below (a GST word); nothing re-reads them
+            reads.append(second)
     if OCR_FAILED_WARNING not in warnings and not any(f in candidates for f in KEY_FIELDS):
         warnings.append(UNREADABLE_WARNING)
-    inclusive = detect_tax_inclusive(words)
+    inclusive = any(detect_tax_inclusive(read) for read in reads)
     # A field the page is expected to carry gets a record even when unread; the GSTIN only on a GST invoice (a US or
     # EU invoice prints none, and its absence must not make the document partial).
     absent = set() if mentions_gst(words) else {"gstin"}
@@ -239,7 +242,7 @@ def _initial_read(path: Path, loaded: LoadedPage, today: date) -> tuple[Document
         rule_results=[run_rule(name, confirmed, today, inclusive=inclusive) for name in RULE_INPUTS
                       if rule_applies(name, records)],
         tax_inclusive=inclusive,
-        kind=document_kind(words),
+        kind=next((kind for read in reads if (kind := document_kind(read)) != "invoice"), "invoice"),
         currency=page_currency(words, texts.get("total")),
         warnings=warnings,
         validated_on=today.isoformat(),

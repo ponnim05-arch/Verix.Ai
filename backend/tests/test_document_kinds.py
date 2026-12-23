@@ -95,3 +95,44 @@ def test_an_unread_tax_line_is_never_taken_for_no_tax():
     assert not _no_tax_printed(unread, page("Subtotal 1,000.00", "G5T 180.00", "Total 1,180.00"))
     named = page("GSTIN 33AABCS1429B1Z1", "Subtotal 1,000.00", "Total 1,000.00")  # a GST page: do not conclude
     assert not _no_tax_printed(extract_candidates(named), named)
+
+
+# --- with the second OCR engine on, every word is read twice
+
+@pytest.fixture
+def two_engines(monkeypatch):
+    """A second engine that reads the same words a pixel or two away, as a real one does."""
+    from app import pipeline
+    from app.remote_ocr import RemoteConfig
+
+    def second(image, config):
+        return [Word(w.text, 1.0, (w.bbox[0] + 2, w.bbox[1] + 1, w.bbox[2] + 2, w.bbox[3] + 1)) for w in pipeline.ocr_page(image)]
+
+    monkeypatch.setattr(pipeline, "config_from_env", lambda env: RemoteConfig("http://ocr:1", "t", 5.0))
+    monkeypatch.setattr(pipeline, "remote_words", second)
+
+
+@pytest.mark.parametrize("file, kind", [("s12.png", "credit_note"), ("x2.png", "proforma"), ("s03.png", "invoice")])
+def test_two_engines_do_not_hide_the_title(two_engines, file, kind):
+    assert read(file)[1].kind == kind
+
+
+def test_only_the_second_engine_reading_the_title_is_enough(monkeypatch, two_engines):
+    from app import pipeline
+    clean = pipeline.ocr_page
+    spoiled = {"CREDIT": "CRFDLT", "NOTE": "N0TF"}
+    calls = []
+
+    def first_read_is_poor(image):
+        calls.append(1)
+        words = clean(image)
+        return [Word(spoiled.get(w.text, w.text), w.conf, w.bbox) for w in words] if len(calls) == 1 else words
+
+    monkeypatch.setattr(pipeline, "ocr_page", first_read_is_poor)
+    assert read("s12.png")[1].kind == "credit_note"
+
+
+def test_two_engines_do_not_hide_that_prices_include_tax(two_engines, monkeypatch):
+    from app import pipeline
+    monkeypatch.setattr(pipeline, "ocr_page", lambda image: page("Asha Traders", "All prices are inclusive of GST", "Total 1,180.00"))
+    assert read("s03.png")[1].tax_inclusive is True
