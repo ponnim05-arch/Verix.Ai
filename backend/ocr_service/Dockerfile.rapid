@@ -1,0 +1,23 @@
+# VERIX's optional second OCR engine for a small host (Render free, 512 MB): RapidOCR instead of PaddleOCR.
+# Build with this folder as the context:  docker build -f Dockerfile.rapid -t verix-ocr-rapid .
+FROM python:3.13-slim
+
+# libgl1 and libglib2.0-0: rapidocr installs the full OpenCV, which loads libGL even without a screen; libgomp1: ONNX Runtime.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libglib2.0-0 libgl1 libgomp1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 1000 ocr
+
+WORKDIR /app
+COPY requirements-rapid.txt .
+RUN pip install --no-cache-dir -r requirements-rapid.txt
+COPY . /app/ocr_service
+
+ENV OCR_ENGINE=rapid PYTHONUNBUFFERED=1
+# Build as root: any missing model is downloaded into the package folder now, so none is fetched at run time.
+RUN python -c "from ocr_service.engine import RapidEngine; RapidEngine()"
+USER ocr
+
+EXPOSE 7860
+# OCR_SERVICE_TOKEN is required (the service refuses to start without it).
+CMD ["sh", "-c", "exec uvicorn ocr_service.server:create_app --factory --host 0.0.0.0 --port ${PORT:-7860}"]

@@ -28,9 +28,9 @@ def create_app(engine=None, token: str | None = None) -> FastAPI:
     if len(token) < 16:
         raise RuntimeError("OCR_SERVICE_TOKEN must be set (at least 16 characters)")
     if engine is None:
-        from ocr_service.engine import PaddleEngine
+        from ocr_service.engine import load_engine
 
-        engine = PaddleEngine()
+        engine = load_engine()
     expected = token.encode()
     busy = threading.Lock()  # one read at a time: the engine is heavy and not meant for parallel use
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)

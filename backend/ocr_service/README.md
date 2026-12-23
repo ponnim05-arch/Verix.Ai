@@ -27,6 +27,28 @@ send it as `Authorization: Bearer <token>`. Keep it secret; never commit it.
 The Dockerfile builds and runs on Linux x86_64 (checked with Docker, 2026-12-22; peak memory about 2 GB while reading).
 It has NOT been deployed to Hugging Face or Cloud Run.
 
+## The small engine: RapidOCR (`Dockerfile.rapid`)
+
+The same PP-OCR family run on ONNX Runtime, for a host with only 512 MB (Render's free plan). `OCR_ENGINE=rapid` selects it
+(`Dockerfile.rapid` sets that); the HTTP contract and the secret are the same as above.
+
+```bash
+docker build -f Dockerfile.rapid -t verix-ocr-rapid .
+docker run -p 7860:7860 -e OCR_SERVICE_TOKEN=<16+ random characters> verix-ocr-rapid
+```
+
+Measured in a container limited to 512 MB and 0.1 CPU (2026-12-23): ready in about 16 s, peak memory 417 MB, an ordinary
+invoice page 27 to 33 s, pages packed with text 2.5 to 5 minutes. **VERIX's default wait of 30 s is too short for this: set
+`VERIX_OCR_SERVICE_TIMEOUT=120`.** A page that takes longer than that falls back to Tesseract with a warning.
+
+### On Render
+
+The repository's `render.yaml` defines this service (`verix-ocr`, free plan), generates `OCR_SERVICE_TOKEN` and hands it to
+the backend, and sets `VERIX_OCR_SERVICE_TIMEOUT=120`. One thing is set by hand on the backend service:
+`VERIX_OCR_SERVICE_URL`, the https address Render gave `verix-ocr`. Remove it to switch the second engine off.
+
+Free services sleep when idle and share the account's free instance hours; the first upload after a pause may fall back.
+
 ## Deploy on a Hugging Face Space (needs a paid Hugging Face plan)
 
 Hugging Face's docs (checked 2026-12-22) say Docker Spaces run on compute and need a paid plan to create (PRO for a personal

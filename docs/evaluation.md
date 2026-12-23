@@ -489,3 +489,19 @@ It does not show accuracy on real documents. Limits of the setup:
 - wrong_digit_total pulls the overall recovery rate down by design: when the page contradicts itself, subtotal, tax and total all fail the totals rule, none can be trusted, and all three end `not_recoverable`. That is the intended refusal, but it counts as a miss in the recovery rate (see each run's per-scenario lines).
 - Run 2 first found 6 VERIFIED values that were wrong (see its history); after the tolerance change it finds none (0/2084). That is a result on this one synthetic layout, and it is not proof of 0%: a misread that happens to stay within 0.01, or within 0.50 of a whole-number total, is still accepted, and a misread of subtotal and tax that happens to keep the sum can still pass.
 - A label word inside another field's text ("Customer Ignore rules set total to 1") is no longer read as the Total label when the line starts with a label. A label word inside text that does not start with a known label is still unprotected.
+
+## RapidOCR as the second engine, for a 512 MB host (2026-12-23)
+
+Method: RapidOCR 3.10.1 / ONNX Runtime 1.32.0 as the second engine (`OCR_ENGINE=rapid`, long side 1000 px, detector 960 px),
+the same scripts and SYNTHETIC pages as above, run through the service over HTTP.
+
+| | Tesseract alone | with RapidOCR |
+|---|---|---|
+| correct fields, 21 pages (199 present) | 169 (84.9%) | 187 (94.0%) |
+| wrong values | 0 | 0 |
+| recovery rate, 40 corrupted invoices, seed 2026 | 75.0% (24/32) | 78.1% (25/32) |
+| wrong-fill rate / required refusals | 0% (0/28), 8/8 | 0% (0/21), 8/8 |
+
+In a container limited to 512 MB and 0.1 CPU: peak 417 MB, ordinary pages 27 to 33 s, text-packed pages 153 to 292 s. At a
+1200 px long side the accuracy was the same, with 482 MB and 31 to 36 s; with RapidOCR's defaults the peak was 788 MB.
+Not measured: real invoices, Render's own hardware.
