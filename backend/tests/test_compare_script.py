@@ -19,7 +19,7 @@ def test_script_exits_clearly_without_a_key():
 def test_script_names_the_nvidia_key_when_nvidia_is_chosen():
     env = {k: v for k, v in os.environ.items() if k != "NVIDIA_API_KEY"}
     run = subprocess.run(
-        [sys.executable, str(SCRIPT), "--provider", "nvidia", "--models", "nvidia/nemotron-nano-12b-v2-vl"],
+        [sys.executable, str(SCRIPT), "--provider", "nvidia", "--models", "nvidia/nemotron-3.5-super-vl-120b-a12b"],
         capture_output=True, text=True, env=env,
     )
     assert run.returncode == 2

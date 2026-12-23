@@ -25,7 +25,7 @@ describe('SettingsPage', () => {
     render(<SettingsPage />)
     pick('nvidia')
     expect(screen.getByLabelText(/api key/i)).toHaveAttribute('type', 'password')
-    expect(screen.getByLabelText(/model/i)).toHaveAttribute('placeholder', 'nvidia/nemotron-nano-12b-v2-vl')
+    expect(screen.getByLabelText(/model/i)).toHaveAttribute('placeholder', 'nvidia/nemotron-3.5-super-vl-120b-a12b')
     pick('openrouter')
     expect(screen.getByLabelText(/model/i)).toHaveAttribute('placeholder', 'qwen/qwen4-35b-a3b')
   })

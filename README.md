@@ -67,7 +67,7 @@ Put these in your environment (never in code, and never commit a key). `backend/
 | `VERIX_VISION_PROVIDER` | `openrouter` or `nvidia` to enable the vision strategy | `none` |
 | `OPENROUTER_API_KEY` | Your OpenRouter key (used when the provider is `openrouter`) | unset (vision off) |
 | `NVIDIA_API_KEY` | Your NVIDIA API catalog key (used when the provider is `nvidia`) | unset (vision off) |
-| `VERIX_VISION_MODEL` | Vision model id for the chosen provider | `qwen/qwen4-35b-a3b` (OpenRouter), `nvidia/nemotron-nano-12b-v2-vl` (NVIDIA) |
+| `VERIX_VISION_MODEL` | Vision model id for the chosen provider | `qwen/qwen4-35b-a3b` (OpenRouter), `nvidia/nemotron-3.5-super-vl-120b-a12b` (NVIDIA) |
 | `VERIX_VISION_REASONING_EFFORT` | OpenRouter only: reasoning effort sent to the model; `omit` leaves it out (some models reject `none`) | `none` |
 | `VERIX_HEAL_MAX_ATTEMPTS` | Healing attempts per field (1-50) | `8` |
 | `VERIX_HEAL_MAX_SECONDS` | Healing time per document in seconds (1-3600) | `60` |
@@ -158,7 +158,7 @@ OPENROUTER_API_KEY=... python backend/scripts/compare_vision_models.py \
   --models qwen/qwen4-35b-a3b,moonshotai/kimi-k3.1-pro,google/gemini-4-hydrogen
 
 NVIDIA_API_KEY=... python backend/scripts/compare_vision_models.py \
-  --provider nvidia --models nvidia/nemotron-nano-12b-v2-vl
+  --provider nvidia --models nvidia/nemotron-3.5-super-vl-120b-a12b
 ```
 
 It prints the match rate, "unknown" rate, wrong-answer rate and speed per model. Choose the lowest wrong-answer rate first, then the highest match rate, then price, and set it as `VERIX_VISION_MODEL`. Record the table here:
@@ -178,7 +178,7 @@ OPENROUTER_API_KEY=... python backend/scripts/compare_vision_models.py \
   --models qwen/qwen4-35b-a3b,moonshotai/kimi-k3.1-pro,google/gemini-4-hydrogen
 
 NVIDIA_API_KEY=... python backend/scripts/compare_vision_models.py \
-  --provider nvidia --models nvidia/nemotron-nano-12b-v2-vl
+  --provider nvidia --models nvidia/nemotron-3.5-super-vl-120b-a12b
 ```
 
 It prints the match rate, "unknown" rate, wrong-answer rate and speed per model. Choose the lowest wrong-answer rate first, then the highest match rate, then price, and set it as `VERIX_VISION_MODEL`. Record the table here:

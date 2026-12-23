@@ -301,7 +301,8 @@ These are synthetic layouts without vision and say nothing about real documents.
   `not_recoverable`, "Readings disagree" (was healed WRONG as 'Pvt Lid'). The model's answers vary between runs (the
   same crop once gave UNKNOWN). Not measured: accuracy over many documents, real scans, the NVIDIA provider (never
   run live). `backend/scripts/compare_vision_models.py` compares models with your own key; a `!` line means a
-  provider problem. The NVIDIA model may need `/no_think`.
+  provider problem. The NVIDIA request turns reasoning off
+  (`enable_thinking: false`); the default is `nvidia/nemotron-3.5-super-vl-120b-a12b`.
 - A text field no rule checks heals only with a second engine (vision or a PDF text layer) or, for the invoice
   number, one OCR reading >= 0.85 with a valid format; without vision most smudged names end `not_recoverable`
   (synthetic: 6 of 10 smudged text fields in Run 3 of `docs/evaluation.md`). Vision for these fields shares the

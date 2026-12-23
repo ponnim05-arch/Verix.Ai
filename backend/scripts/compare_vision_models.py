@@ -8,7 +8,7 @@ Needs a real key in the environment (OPENROUTER_API_KEY, or NVIDIA_API_KEY with
 
 Pick the model with the lowest wrong-answer rate first, then the highest match rate, then price.
 For NVIDIA: NVIDIA_API_KEY=... python backend/scripts/compare_vision_models.py \
-        --provider nvidia --models nvidia/nemotron-nano-12b-v2-vl
+        --provider nvidia --models nvidia/nemotron-3.5-super-vl-120b-a12b
 
 A wrong answer is worse than UNKNOWN (the rules check would still catch it, but a model that
 admits it cannot read is safer).

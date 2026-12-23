@@ -13,7 +13,7 @@ export const DEFAULT_SETTINGS: VisionSettings = { provider: 'server', apiKey: ''
 export const STORAGE_KEY = 'verix.vision'
 export const DEFAULT_MODELS = {
   openrouter: 'qwen/qwen4-35b-a3b',
-  nvidia: 'nvidia/nemotron-nano-12b-v2-vl',
+  nvidia: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
 } as const
 const PROVIDERS: Provider[] = ['server', 'none', 'openrouter', 'nvidia']
 

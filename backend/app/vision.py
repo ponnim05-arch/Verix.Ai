@@ -17,7 +17,7 @@ from app.money import parse_amount
 from app.recovery import NullVisionProvider, VisionProvider
 
 DEFAULT_MODEL = "qwen/qwen4-35b-a3b"
-NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-nano-12b-v2-vl"
+NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 NVIDIA_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
 RESPONSES_URL = "https://openrouter.ai/api/v1/responses"
 MAX_REPLY_CHARS = 64
@@ -152,6 +152,8 @@ class NvidiaVisionProvider:
                     }
                 ],
                 "max_tokens": 64,
+                # reasoning models would spend the 64 tokens thinking and return no value
+                "chat_template_kwargs": {"enable_thinking": False},
                 "temperature": 0,
                 "stream": False,
             }

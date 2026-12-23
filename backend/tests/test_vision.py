@@ -168,7 +168,9 @@ def test_nvidia_sends_a_chat_completions_request_with_the_image_inline():
     assert nvidia_with(handler).read_region(IMAGE, "total") == "25,000.00"
     assert seen["url"] == "https://integrate.api.nvidia.com/v1/chat/completions"
     assert seen["auth"] == f"Bearer {NVIDIA_KEY}"
-    assert seen["body"]["model"] == NVIDIA_DEFAULT_MODEL == "nvidia/nemotron-nano-12b-v2-vl"
+    assert seen["body"]["model"] == NVIDIA_DEFAULT_MODEL == "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    # this model reasons by default, which would use up the 64 reply tokens before any value appears
+    assert seen["body"]["chat_template_kwargs"] == {"enable_thinking": False}
     assert seen["body"]["stream"] is False
     parts = seen["body"]["messages"][0]["content"]
     assert [p["type"] for p in parts] == ["text", "image_url"]
