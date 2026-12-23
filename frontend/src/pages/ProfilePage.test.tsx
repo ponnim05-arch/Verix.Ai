@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../api'
 import type { Session } from '../apitypes'
+import { WorkspaceContext } from '../workspace-context'
 import { ProfilePage } from './ProfilePage'
 
 vi.mock('../api', async (importOriginal) => ({
@@ -24,6 +25,15 @@ describe('account', () => {
     render(<ProfilePage />)
     expect(await screen.findByRole('link', { name: 'Sign in with Google' })).toHaveAttribute('href', 'https://verix.example/api/session/google')
     expect(screen.getByText(/move into your account/)).toBeInTheDocument()
+  })
+
+  it('asks to wait while an invoice is still being read, because that one would stay behind', async () => {
+    const busy = { id: 'a', filename: 'a.png', created_at: '', verified: 0, healed: 0, filled: 0, not_recoverable: 0, processing: 'running' as const }
+    const refresh = vi.fn().mockResolvedValue(undefined)
+    render(<WorkspaceContext.Provider value={{ loaded: true, error: null, stats: null, summaries: [busy], refresh }}><ProfilePage /></WorkspaceContext.Provider>)
+    expect(await screen.findByText(/1 invoice is still being read/)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Sign in with Google' })).not.toBeInTheDocument()
+    expect(refresh).toHaveBeenCalled() // the page looks again rather than trust an old list
   })
 
   it('says plainly when the server has no sign-in', async () => {

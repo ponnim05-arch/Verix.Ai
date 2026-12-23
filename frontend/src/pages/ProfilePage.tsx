@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { getProfile, getSession, saveProfile, signOut } from '../api'
 import type { Profile, Session } from '../apitypes'
 import { GoogleMark } from '../components/Icons'
+import { plural } from '../lib/fields'
 import { longMonth } from '../lib/money'
 import { useToast } from '../toast-context'
 import { useWorkspace } from '../workspace-context'
@@ -22,7 +23,7 @@ function takeOutcome(): string | null {
   return OUTCOMES[outcome] ?? null
 }
 
-function Account({ session, onSignOut }: { session: Session; onSignOut: () => Promise<void> }) {
+function Account({ session, reading, onSignOut, onCheck }: { session: Session; reading: number; onSignOut: () => Promise<void>; onCheck: () => Promise<void> }) {
   if (session.signed_in) {
     return (
       <>
@@ -33,6 +34,14 @@ function Account({ session, onSignOut }: { session: Session; onSignOut: () => Pr
   }
   if (!session.available || !session.sign_in_url) {
     return <p>Sign-in is not set up on this server. Your invoices stay in this browser, and clearing its cookies ends your access to them.</p>
+  }
+  if (reading > 0) {
+    return (
+      <>
+        <p>{plural(reading, 'invoice')} {reading === 1 ? 'is' : 'are'} still being read and would stay behind in this browser. Sign in when that is done.</p>
+        <button type="button" className="btn btn-secondary" onClick={() => void onCheck()}>Check again</button>
+      </>
+    )
   }
   return (
     <>
@@ -47,13 +56,18 @@ function Account({ session, onSignOut }: { session: Session; onSignOut: () => Pr
 }
 
 export function ProfilePage() {
-  const { refresh } = useWorkspace()
+  const { refresh, summaries } = useWorkspace()
+  const reading = summaries.filter((s) => s.processing === 'queued' || s.processing === 'running').length
   const toast = useToast()
   const [outcome] = useState(takeOutcome)
   const [session, setSession] = useState<Session | null>(null)
   const [form, setForm] = useState<Profile | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    void refresh()
+  }, [refresh])
 
   useEffect(() => {
     let live = true
@@ -112,7 +126,7 @@ export function ProfilePage() {
       {session && (
         <section className="panel settings account" aria-labelledby="account-title">
           <h2 id="account-title">Account</h2>
-          <Account session={session} onSignOut={leave} />
+          <Account session={session} reading={reading} onSignOut={leave} onCheck={refresh} />
         </section>
       )}
       {error && !form && <p role="alert" className="form-error">{error}</p>}
