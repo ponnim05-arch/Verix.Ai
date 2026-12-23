@@ -601,7 +601,8 @@ def create_app(
         count_question(request)
         workspace = request.state.workspace
         judged = judged_of(workspace)
-        found = search.find(store, workspace, [j.entry for j in judged], body.question)
+        found = search.find(
+            store, workspace, [j.entry for j in judged], products.Catalogue(store.records(workspace, "product")), body.question)
         rows = {r["id"]: r for r in business.as_rows(judged)}
         return {"entries": [rows[i] for i in found["ids"]], "by_meaning": found["by_meaning"], "pending": found["pending"]}
 

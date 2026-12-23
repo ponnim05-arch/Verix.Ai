@@ -1,0 +1,211 @@
+"""Insights by code, and AI answers that are checked before they are shown. No test calls a real model."""
+
+import json
+from decimal import Decimal
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app import assistant, gst, insights
+from app.business import build_report, judge
+from app.insights import money
+from app.main import create_app
+from app.products import Catalogue
+from app.profit import build
+from app.recovery import NullVisionProvider
+from docfactory import store_doc, verified
+from app.schema import Item
+from test_business import PROFILE
+from test_profit import TODAY, deal, products
+
+KEY = {"X-Vision-Provider": "openrouter", "X-Vision-Key": "sk-test-key-12345"}
+
+
+def trade():
+    """September to November: Grocery falls because of rice, Electrical rises."""
+    catalogue = products(Rice=("Grocery",), Oil=("Grocery",), Fan=("Electrical",))
+    entries = [
+        deal("purchase", "2026-04-02", ("Rice", "100", "5000"), ("Oil", "100", "8000"), ("Fan", "10", "10000")),
+        deal("sale", "2026-10-05", ("Rice", "20", "2000"), ("Oil", "5", "600"), ("Fan", "1", "1500")),
+        deal("sale", "2026-11-05", ("Rice", "5", "500"), ("Oil", "5", "650"), ("Fan", "1", "1600")),
+    ]
+    judged = judge(entries, PROFILE)
+    report = build_report(entries, PROFILE, 2026, TODAY)
+    return judged, report, build(judged, catalogue, [], PROFILE, 2026, TODAY)
+
+
+def test_the_explanation_names_the_cause():
+    texts = [s["text"] for s in insights.explain(*trade())]
+    assert texts[0] == "Sales in November 2026 were ₹2,750, down 32.9% on the month before (₹4,100 in October 2026)."
+    assert "The department that fell most is Grocery: from ₹2,600 to ₹1,150." in texts
+    assert "The product that fell most is Rice: from ₹2,000 to ₹500." in texts
+    assert "The customer who changed most is Lotus Hotel: ₹1,350 less than the month before." in texts
+    assert "Gross profit in 2026-27 is ₹2,800, 40.9% of those sales." in texts  # 6850 - (25*50 + 10*80 + 2*1000)
+    assert texts[-1] == "The best-selling product of 2026-27 is Fan: ₹3,100."
+
+
+def test_one_month_is_not_a_trend():
+    entries = [deal("sale", "2026-11-05", ("Rice", "5", "500"))]
+    judged = judge(entries, PROFILE)
+    said = insights.explain(judged, build_report(entries, PROFILE, 2026, TODAY), build(judged, Catalogue([]), [], PROFILE, 2026, TODAY))
+    assert said[0]["text"] == "Sales in November 2026 were ₹500. There is no earlier month to compare with yet."
+    assert not any(s["tone"] in ("up", "down") for s in said)
+
+
+@pytest.mark.parametrize("value, currency, shown", [
+    ("159000.00", "INR", "₹1,59,000"), ("12345678.5", "INR", "₹1,23,45,678.50"), ("-500", "INR", "-₹500"), ("999", "INR", "₹999"),
+    ("159000.00", "USD", "159,000 USD"),
+])
+def test_money(value, currency, shown):
+    assert money(Decimal(value), currency) == shown
+
+
+# --- numbers
+
+@pytest.mark.parametrize("answer, extra", [
+    ("Sales were ₹2,750 in November 2026.", []), ("Sales were 2750.00.", []), ("Sales fell by 1,350.", ["1,350"]),
+    ("The limit is 40 lakh [1].", []), ("You have 180 days [2].", []), ("It is 41 lakh [1].", ["41"]),
+])
+def test_invented_numbers_are_found(answer, extra):
+    given = "November 2026: sales 2750.00. forty lakh rupees. one hundred and eighty days"
+    assert assistant.invented(answer, given) == extra
+
+
+def test_the_model_never_sees_a_customer_or_a_supplier():
+    judged, report, profit = trade()
+    text = assistant.figures(report, report, profit, insights.explain(judged, report, profit))
+    assert "Grocery" in text and "2750.00" in text
+    assert "Lotus" not in text and "N1" not in text
+
+
+GIVEN = "Department Grocery fell from 2600.00 to 1150.00.\nProduct Oil rose from 600.00 to 650.00. Product Oil: sales 1250.00"
+
+
+@pytest.mark.parametrize("answer, untrue", [
+    ("Grocery fell from 2600.00 to 1150.00.", 0), ("Grocery sales dropped from ₹2,600 in October 2026 to ₹1,150 in November 2026.", 0),
+    ("Oil sales fell from 600.00 to 1250.00 but not enough.", 1),  # a free model really wrote this
+    ("Oil fell from 600.00 to 650.00.", 1), ("Grocery rose from 1150.00 to 2600.00.", 1), ("Grocery was 1150.00.", 0),
+    ("Grocery dropped from 2600.00 in October to 1150.00 in November, and Oil rose from 600.00 to 650.00.", 0),
+])
+def test_two_real_numbers_can_still_be_a_false_sentence(answer, untrue):
+    assert len(assistant.untrue_changes(answer, GIVEN)) == untrue
+
+
+def test_the_changes_are_given_as_finished_sentences():
+    judged, report, profit = trade()
+    text = assistant.figures(report, report, profit, [])
+    assert "Changes, October 2026 to November 2026, the largest first:\nProduct Rice fell from 2000.00 to 500.00.\nDepartment Grocery fell" in text
+    assert assistant.untrue_changes("Rice fell from 2000.00 to 500.00. Total sales fell from ₹4,100 to ₹2,750.", text) == []
+
+
+# --- answers
+
+def replies(*texts):
+    asked = []
+
+    def ask(system, user):
+        asked.append((system, user))
+        return texts[min(len(asked), len(texts)) - 1], None
+
+    return ask, asked
+
+
+def test_a_business_answer_with_an_invented_number_is_asked_again_then_dropped():
+    ask, asked = replies("Sales fell by 999.", "Sales were 2750.00.")
+    assert assistant.about_business("Why?", "sales 2750.00", ask) == {"answer": "Sales were 2750.00.", "problem": None}
+    assert "999" in asked[1][1]
+    ask, asked = replies("Sales fell by 999.")
+    result = assistant.about_business("Why?", "sales 2750.00", ask)
+    assert result["answer"] is None and "did not match" in result["problem"] and len(asked) == 2
+
+
+PASSAGES = [{"source": "Act", "url": "u", "as_of": "2026-01-01", "heading": "H", "text": "The limit is forty lakh rupees.", "score": 1.0}]
+
+
+@pytest.mark.parametrize("reply, answer, found", [
+    ("The limit is 40 lakh rupees [1].", "The limit is 40 lakh rupees [1].", True),
+    ("The limit is 40 lakh rupees.", None, True),  # no source
+    ("The limit is 40 lakh rupees [7].", None, True),  # a source that does not exist
+    ("The limit is 50 lakh rupees [1].", None, True),  # another number
+    ("NOT_IN_DOCUMENTS", None, False),
+])
+def test_a_gst_answer_needs_a_real_source(reply, answer, found):
+    result = assistant.about_gst("What is the limit?", PASSAGES, replies(reply)[0])
+    assert (result["answer"], result["found"]) == (answer, found)
+    assert bool(result["sources"]) is found  # a refused answer still shows the passages
+
+
+def test_without_a_key_the_passages_speak_and_nothing_found_says_so():
+    assert assistant.about_gst("q", PASSAGES, None)["sources"][0]["text"].startswith("The limit")
+    assert assistant.about_gst("q", [], None) == {"answer": None, "problem": None, "found": False, "sources": []}
+
+
+# --- over the API
+
+class Model:
+    def __init__(self, reply="ok", status=200):
+        self.reply, self.status, self.seen = reply, status, []
+        self.client = httpx.Client(transport=httpx.MockTransport(self.answer))
+
+    def answer(self, request):
+        self.seen.append((str(request.url), dict(request.headers), json.loads(request.content)))
+        return httpx.Response(self.status, json={"choices": [{"message": {"content": self.reply}}]})
+
+
+def app_with(tmp_path, model):
+    app = create_app(inline_jobs=True, data_dir=tmp_path / "d", vision=NullVisionProvider(), http_client=model.client)
+    client = TestClient(app)
+    client.get("/api/health")
+    store_doc(client, app, [verified("invoice_number", "A1"), verified("date", "05-05-2026"), verified("customer_name", "Secret Customer"),
+                            verified("tax", "0.00"), verified("total", "500.00")], section="sale", currency="INR",
+              items=[Item(name="Rice", quantity="5", amount="500.00", net="500.00")])
+    return client
+
+
+def test_a_question_uses_a_free_model_and_the_persons_key_only_for_the_call(tmp_path, caplog):
+    model = Model("Sales in May 2026 were 500.00.")
+    client = app_with(tmp_path, model)
+    body = client.post("/api/business/ask", json={"question": "How were sales?"}, headers=KEY).json()
+    assert body == {"answer": "Sales in May 2026 were 500.00.", "problem": None, "needs_key": False}
+    [(url, headers, sent)] = model.seen
+    assert url == "https://openrouter.ai/api/v1/chat/completions" and headers["authorization"] == "Bearer sk-test-key-12345"
+    assert all(m.endswith(":free") for m in sent["models"])
+    assert "Secret Customer" not in json.dumps(sent) and "sk-test" not in json.dumps(sent)
+    assert "sk-test" not in caplog.text
+
+
+def test_without_a_key_nothing_is_sent(tmp_path):
+    model = Model()
+    client = app_with(tmp_path, model)
+    assert client.post("/api/business/ask", json={"question": "How were sales?"}).json()["needs_key"] is True
+    body = client.post("/api/gst/ask", json={"question": "What is the due date of GSTR-3B?"}).json()
+    assert body["needs_key"] is True and body["found"] is True and "20th" in " ".join(s["text"] for s in body["sources"])
+    assert model.seen == []
+
+
+@pytest.mark.parametrize("status, words", [(401, "the key was rejected"), (429, "rate limited"), (500, "provider returned an error")])
+def test_a_provider_failure_is_said_plainly_and_gst_still_shows_its_passages(tmp_path, status, words):
+    client = app_with(tmp_path, Model(status=status))
+    assert words in client.post("/api/business/ask", json={"question": "How were sales?"}, headers=KEY).json()["problem"]
+    gst_body = client.post("/api/gst/ask", json={"question": "What is the due date of GSTR-3B?"}, headers=KEY).json()
+    assert words in gst_body["problem"] and gst_body["sources"]
+
+
+@pytest.mark.parametrize("body", [{}, {"question": "a"}, {"question": "x" * 301}, {"question": "How?", "system": "x"}])
+def test_question_input_is_checked(tmp_path, body):
+    client = app_with(tmp_path, Model())
+    for path in ("/api/business/ask", "/api/gst/ask", "/api/business/search"):
+        assert client.post(path, json=body).status_code == 422
+
+
+def test_insights_over_the_api(tmp_path):
+    body = app_with(tmp_path, Model()).get("/api/business/insights").json()
+    assert body["label"] == "2026-27" and body["sentences"][0]["text"].startswith("Sales in May 2026 were ₹500.")
+
+
+def test_questions_are_limited(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.main.QUESTIONS_PER_10MIN", 2)
+    client = app_with(tmp_path, Model())
+    codes = [client.post("/api/gst/ask", json={"question": "What is GST?"}).status_code for _ in range(3)]
+    assert codes == [200, 200, 429]
