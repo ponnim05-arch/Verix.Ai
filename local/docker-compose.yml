@@ -28,6 +28,9 @@ services:
       VERIX_OCR_SERVICE_URL: http://ocr:7860
       VERIX_OCR_SERVICE_TOKEN: ${OCR_SERVICE_TOKEN}
       VERIX_OCR_SERVICE_TIMEOUT: "60"
+      # Your own machine: many files at once are fine (the public default is 20 per 10 minutes)
+      VERIX_UPLOADS_PER_10MIN: "200"
+      VERIX_UPLOADS_PER_IP_10MIN: "400"
       # Optional: sign in with Google (all three in local/.env; see README.md)
       VERIX_GOOGLE_CLIENT_ID: ${VERIX_GOOGLE_CLIENT_ID:-}
       VERIX_GOOGLE_CLIENT_SECRET: ${VERIX_GOOGLE_CLIENT_SECRET:-}
