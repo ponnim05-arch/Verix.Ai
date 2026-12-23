@@ -11,6 +11,9 @@ describe('parseHash', () => {
     ['#/logs', { name: 'logs' }],
     ['#/reports', { name: 'reports' }],
     ['#/settings', { name: 'settings' }],
+    ['#/books', { name: 'books' }],
+    ['#/business', { name: 'business' }],
+    ['#/profile', { name: 'profile' }],
     ['#/doc/abc123', { name: 'doc', id: 'abc123' }],
   ])('%s', (hash, route) => expect(parseHash(hash)).toEqual(route))
 

@@ -32,6 +32,7 @@ def words(text):
     ("Total £174.00", "GBP"),
     ("GSTIN 27AAPFU0939F1ZV Export invoice Total USD 900.00", "USD"),  # an Indian exporter's invoice in dollars
     ("GSTIN 27AAPFU0939F1ZV Total US$ 900.00", "USD"),
+    ("GST 10% Total $110.00", "USD"),  # Australia and Singapore have a GST too: only Indian words mean rupees
     ("Total 1,180.00", None),  # nothing says which
     ("Total $154.06 or €174.00", "mixed"),  # two signs: not certain
     ("Offers €5", "EUR"),

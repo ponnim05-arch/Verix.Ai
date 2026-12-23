@@ -134,8 +134,8 @@ export function ReportsPage() {
         <h2 id="privacy-title"><LockIcon /> Privacy</h2>
         <p>
           Stored filenames, extracted results and page images are encrypted with AES-256-GCM before they are written to disk.
-          Your documents belong to this browser&apos;s workspace: another visitor cannot list or open them, and clearing your
-          browser cookies ends your access to them.
+          Your documents belong to this browser&apos;s workspace, or to your account when you are signed in: another visitor
+          cannot list or open them. Without an account, clearing your browser cookies ends your access to them.
         </p>
         <DeleteAll onDelete={wipe} />
       </section>

@@ -1,24 +1,29 @@
-import type { DocumentSummary, ExportFormat, Sample, Stats } from './apitypes'
+import type {
+  BusinessEntry, BusinessReport, DocumentKind, DocumentSummary, ExportFormat, Profile, Sample, Section, Session, Stats,
+} from './apitypes'
 import { loadSettings, visionHeaders } from './settings'
 import type { DocumentResult, Processing as ProcessingState } from './types'
 
 export class ApiError extends Error {
   status: number
-  constructor(message: string, status: number) {
+  retryAfter: number // seconds the server asked to wait, 0 when it did not say
+  constructor(message: string, status: number, retryAfter = 0) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.retryAfter = retryAfter
   }
 }
 
 async function failure(response: Response): Promise<ApiError> {
+  const wait = Number(response.headers?.get('Retry-After')) || 0
   try {
     const body = await response.json()
-    if (typeof body.detail === 'string') return new ApiError(body.detail, response.status)
+    if (typeof body.detail === 'string') return new ApiError(body.detail, response.status, wait)
   } catch {
     // not JSON; fall through
   }
-  return new ApiError(`Request failed (${response.status})`, response.status)
+  return new ApiError(`Request failed (${response.status})`, response.status, wait)
 }
 
 // The server sets the workspace cookie on the first response that arrives without one. Parallel first requests
@@ -69,9 +74,10 @@ export interface StartedJob {
   processing: ProcessingState
 }
 
-export async function uploadDocument(file: File): Promise<StartedJob> {
+export async function uploadDocument(file: File, section?: Section): Promise<StartedJob> {
   const form = new FormData()
   form.append('file', file)
+  if (section) form.append('section', section)
   return json('/api/documents', { method: 'POST', body: form, headers: visionHeaders(loadSettings()) })
 }
 
@@ -97,9 +103,36 @@ export const exportUrl = (format: ExportFormat, id?: string) =>
 
 // The report as a file, fetched in the page so a failure can be explained (a bare download link fails silently). The file
 // name is the server's when it is a plain name; anything with a path in it is replaced.
-export async function fetchExport(format: ExportFormat, id?: string): Promise<{ blob: Blob; filename: string }> {
-  const response = await send(exportUrl(format, id))
+export async function fetchExport(format: ExportFormat, url: string): Promise<{ blob: Blob; filename: string }> {
+  const response = await send(url)
   const named = /filename="?([^";]+)"?/.exec(response.headers.get('Content-Disposition') ?? '')?.[1]
   const safe = named && /^[A-Za-z0-9._-]+$/.test(named) && !named.includes('..') ? named : `verix-report.${format}`
   return { blob: await response.blob(), filename: safe }
 }
+
+const put = (body: unknown): RequestInit => ({
+  method: 'PUT', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' },
+})
+
+export const getSession = (): Promise<Session> => json('/api/session')
+
+export async function signOut(): Promise<void> {
+  await send('/api/session', { method: 'DELETE' })
+}
+
+export const getProfile = async (): Promise<Profile | null> => (await json<{ profile: Profile | null }>('/api/business/profile')).profile
+
+export const saveProfile = async (profile: Profile): Promise<Profile> =>
+  (await json<{ profile: Profile }>('/api/business/profile', put(profile))).profile
+
+export const listEntries = (): Promise<BusinessEntry[]> => json('/api/business/entries')
+
+// Where a document belongs and what it is. Only what is given changes; a value read from the page never can.
+export async function setBusiness(id: string, change: { section?: Section | null; kind?: DocumentKind; currency?: string }): Promise<void> {
+  await send(`/api/documents/${id}/business`, put(change))
+}
+
+export const getReport = (year?: number): Promise<BusinessReport> =>
+  json(year === undefined ? '/api/business/report' : `/api/business/report?year=${year}`)
+
+export const reportExportUrl = (format: 'pdf' | 'csv', year: number) => `/api/business/report/export?format=${format}&year=${year}`

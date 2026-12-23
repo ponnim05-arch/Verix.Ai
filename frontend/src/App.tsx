@@ -1,7 +1,11 @@
 import { Shell } from './components/Shell'
+import { BatchProvider } from './batch'
+import { BooksPage } from './pages/BooksPage'
+import { BusinessPage } from './pages/BusinessPage'
 import { LibraryPage } from './pages/LibraryPage'
 import { LogsPage } from './pages/LogsPage'
 import { OverviewPage } from './pages/OverviewPage'
+import { ProfilePage } from './pages/ProfilePage'
 import { ReportsPage } from './pages/ReportsPage'
 import { ResultsPage } from './pages/ResultsPage'
 import { SettingsPage } from './pages/SettingsPage'
@@ -23,6 +27,12 @@ function Page({ route }: { route: Route }) {
       return <ReportsPage />
     case 'settings':
       return <SettingsPage />
+    case 'books':
+      return <BooksPage />
+    case 'business':
+      return <BusinessPage />
+    case 'profile':
+      return <ProfilePage />
     case 'doc':
       return <ResultsPage key={route.id} docId={route.id} />
     default:
@@ -35,9 +45,11 @@ export default function App() {
   return (
     <ToastProvider>
       <WorkspaceProvider>
-        <Shell route={route}>
-          <Page route={route} />
-        </Shell>
+        <BatchProvider>
+          <Shell route={route}>
+            <Page route={route} />
+          </Shell>
+        </BatchProvider>
       </WorkspaceProvider>
     </ToastProvider>
   )

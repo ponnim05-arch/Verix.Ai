@@ -25,6 +25,13 @@ services:
         value: "1"
       - key: VERIX_TRUST_PROXY
         value: "1"
+      # Sign in with Google (optional). Set all three in the dashboard; without them VERIX works per browser.
+      - key: VERIX_GOOGLE_CLIENT_ID
+        sync: false
+      - key: VERIX_GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: VERIX_PUBLIC_URL
+        sync: false
       # 512 MB of RAM: one OCR job at a time (a healing run peaked near 215 MB in a local measurement).
       - key: VERIX_MAX_OCR_JOBS
         value: "1"

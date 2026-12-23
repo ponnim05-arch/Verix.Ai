@@ -28,6 +28,10 @@ services:
       VERIX_OCR_SERVICE_URL: http://ocr:7860
       VERIX_OCR_SERVICE_TOKEN: ${OCR_SERVICE_TOKEN}
       VERIX_OCR_SERVICE_TIMEOUT: "60"
+      # Optional: sign in with Google (all three in local/.env; see README.md)
+      VERIX_GOOGLE_CLIENT_ID: ${VERIX_GOOGLE_CLIENT_ID:-}
+      VERIX_GOOGLE_CLIENT_SECRET: ${VERIX_GOOGLE_CLIENT_SECRET:-}
+      VERIX_PUBLIC_URL: ${VERIX_PUBLIC_URL:-}
       # Optional vision model (your own key, only if you want it):
       # VERIX_VISION_PROVIDER: openrouter
       # OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}

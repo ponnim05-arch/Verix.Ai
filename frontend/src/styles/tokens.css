@@ -34,6 +34,9 @@
   --history-fill: #5d7288;
   --history-text: #3f566b;
   --history-wash: #e6ecf2;
+  /* chart series: checked for colour-blind separation and contrast on --panel; never used for a status */
+  --series-sales: #1f6fb2;
+  --series-purchases: #b0692a;
   --danger: #b3261e;
   --danger-wash: #fdecea;
   --neutral-text: #4f616d;
@@ -94,6 +97,8 @@
   --history-fill: #8ea6bd;
   --history-text: #b4c6d6;
   --history-wash: #1f2f3d;
+  --series-sales: #3f97c4;
+  --series-purchases: #c27f2e;
   --danger: #ff9a92;
   --danger-wash: #3d1d1b;
   --neutral-text: #9bafbc;

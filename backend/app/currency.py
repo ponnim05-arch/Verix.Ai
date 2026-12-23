@@ -1,16 +1,17 @@
 """The currency a page is in, and the rupee sign.
 
 Tesseract has no rupee glyph: it reads the sign as a euro, dollar, percent or copyright sign, or drops it. So a sign
-alone is weak evidence and a written code (Rs., INR, USD) is strong. On a page with a GST word (an Indian invoice) and
-no foreign code, any sign in front of an amount is the rupee sign. An Indian exporter's dollar invoice says USD or US$.
+alone is weak evidence and a written code (Rs., INR, USD) is strong. On a page with a word only Indian invoices print
+(GSTIN, CGST, SGST, IGST) and no foreign code, any sign in front of an amount is the rupee sign. An Indian exporter's dollar invoice says USD or US$.
 """
 
 import re
 
-from app.extract import mentions_gst
+from app.extract import GST_WORDS, _token
 from app.money import _STRAY
 from app.ocr import Word
 
+INDIAN_WORDS = GST_WORDS - {"gst"}  # Australia, Singapore and others print a GST too
 MIXED = "mixed"  # the page shows more than one currency: which one the total is in is not certain
 CODES = frozenset({
     "USD", "EUR", "GBP", "AED", "SGD", "AUD", "CAD", "JPY", "CNY", "CHF", "SAR", "QAR", "OMR", "KWD", "MYR", "NZD",
@@ -49,7 +50,7 @@ def page_currency(words: list[Word], total: str | None = None) -> str | None:
             written.add(found)
     if written:
         return written.pop() if len(written) == 1 else MIXED
-    if mentions_gst(words):
+    if any(_token(w) in INDIAN_WORDS for w in words):
         return "INR"
     signs = {SIGNS[m.group(1) or m.group(2)] for t in texts if (m := _SIGN.search(t.strip("():;,")))}
     if not signs:

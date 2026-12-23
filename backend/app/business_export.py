@@ -5,6 +5,8 @@ import io
 from calendar import month_name
 from decimal import Decimal
 
+from reportlab.platypus import Spacer
+
 from app.business import Judged, invoices_of
 from app.export import neutralise
 from app.pdf_report import H1, H2, NOTE, _heading, _table, build_pdf, para
@@ -56,6 +58,7 @@ def to_pdf(report: dict, generated: str) -> bytes:
              for s in (totals, before)],
             [80, 110, 110, 130, 110, 110],
         ),
+        Spacer(0, 6),
         para("Sales minus purchases is not profit: unsold stock and expenses such as rent are not in it. "
              "The tax columns add up what the invoices print; they are not a tax return.", NOTE),
         *_heading("Month by month"),

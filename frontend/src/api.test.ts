@@ -168,7 +168,7 @@ describe('fetchExport', () => {
 
   it('returns the file and the name the server chose', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(file('attachment; filename="verix-report-abc.pdf"')))
-    const out = await fetchExport('pdf', 'abc')
+    const out = await fetchExport('pdf', exportUrl('pdf', 'abc'))
     expect(out.filename).toBe('verix-report-abc.pdf')
     expect(await out.blob.text()).toBe('%PDF-')
     expect(vi.mocked(fetch).mock.calls[0][0]).toBe('/api/documents/abc/export?format=pdf')
@@ -176,14 +176,14 @@ describe('fetchExport', () => {
 
   it('falls back to a plain name when the header is missing or unsafe', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(file(null)))
-    expect((await fetchExport('csv')).filename).toBe('verix-report.csv')
+    expect((await fetchExport('csv', '/api/export?format=csv')).filename).toBe('verix-report.csv')
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(file('attachment; filename="../../x.pdf"')))
-    expect((await fetchExport('pdf')).filename).toBe('verix-report.pdf')
+    expect((await fetchExport('pdf', '/api/export?format=pdf')).filename).toBe('verix-report.pdf')
   })
 
   it('throws the server message on a failure', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(file(null, false, 503)))
-    const error = await fetchExport('pdf').catch((e) => e)
+    const error = await fetchExport('pdf', '/api/export?format=pdf').catch((e) => e)
     expect(error).toBeInstanceOf(ApiError)
     expect(error.message).toBe('Storage is unavailable. Try again in a moment.')
   })

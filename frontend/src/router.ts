@@ -7,6 +7,9 @@ export type Route =
   | { name: 'logs' }
   | { name: 'reports' }
   | { name: 'settings' }
+  | { name: 'books' }
+  | { name: 'business' }
+  | { name: 'profile' }
   | { name: 'doc'; id: string }
 
 const SIMPLE: Record<string, Route> = {
@@ -16,6 +19,9 @@ const SIMPLE: Record<string, Route> = {
   logs: { name: 'logs' },
   reports: { name: 'reports' },
   settings: { name: 'settings' },
+  books: { name: 'books' },
+  business: { name: 'business' },
+  profile: { name: 'profile' },
 }
 const ID = /^[A-Za-z0-9_-]+$/
 const OVERVIEW: Route = { name: 'overview' }
@@ -46,6 +52,9 @@ const TITLES: Record<Route['name'], string> = {
   logs: 'Recovery logs',
   reports: 'Reports',
   settings: 'Settings',
+  books: 'Sales and purchases',
+  business: 'Business report',
+  profile: 'Business profile',
   doc: 'Document',
 }
 

@@ -41,7 +41,7 @@ Each is test-first and ends in a commit.
 - **0.1** `vercel.json`: no deployments for this branch (a preview would write to the live backend).
 - **0.2** `app/currency.py`: `page_currency(words) -> str | None`, `with_rupee_sign(text)`; `DocumentResult.currency`;
   the PDF prints the rupee sign as `Rs.`.
-- **0.3** `tests/business_set.py` + `scripts/make_business_set.py`: 26 synthetic invoices with a hand-checkable answer.
+- **0.3** `tests/business_set.py` + `scripts/make_business_set.py`: 25 synthetic invoices with a hand-checkable answer.
 - **2.1** `DocumentResult.section`, `kind`, `content_hash`; `extract.document_kind(words)`; credit note numbers; jobs keep them.
 - **2.2** `documents.facts` (added in place on SQLite and Turso) and `profiles`; `Store.entries/profile/save_profile/move`.
 - **1.1** `app/signin.py` + `/api/session*`; the middleware picks the workspace; the higher cap for signed-in users.

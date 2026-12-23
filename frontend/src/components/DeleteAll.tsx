@@ -26,7 +26,7 @@ export function DeleteAll({ onDelete }: { onDelete: () => Promise<void> }) {
   return (
     <form className="danger-zone" onSubmit={submit}>
       <h3>Delete all my data</h3>
-      <p className="muted-text">Removes every document, result and page image in this workspace. This cannot be undone.</p>
+      <p className="muted-text">Removes every document, result and page image in this workspace, and your business profile. This cannot be undone.</p>
       <div className="confirm-inline">
         <label htmlFor={id} className="visually-hidden">Type DELETE to confirm</label>
         <input id={id} className="input mono" value={typed} autoComplete="off" spellCheck={false} placeholder="Type DELETE to confirm" onChange={(e) => setTyped(e.target.value)} />

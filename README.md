@@ -35,6 +35,24 @@ shipping, tax rate, tax and total (line items are not extracted).
 A PDF of several pages is read as one document (header from the first page, amounts from the last; up to 4 pages:
 the first three and the last). Sideways, upside-down, tilted and shadowed images are straightened first.
 
+## Business report (branch `business-insights`, not on `main` yet)
+
+Three pages turn checked invoices into business figures. No AI is involved: every figure is plain addition in code.
+
+- **Business profile**: your business name, GSTIN, currency and the month your financial year starts. Optional Google sign-in
+  keeps your invoices in an account, so you can open them on any device.
+- **Sales and purchases**: put invoices you gave under Sales and bills you got under Purchases, several files at once.
+- **Business report**: sales and purchases before tax by month and financial year, changes, tax printed on the invoices, the
+  invoices behind each month, a PDF report and a CSV invoice list.
+
+How it counts: an invoice uploaded twice counts once; a credit note subtracts; proforma invoices, quotations and debit notes are
+left out; an invoice whose date, total or tax could not be read is left out and listed with the reason; currencies are never
+added together. Sales minus purchases is not profit (unsold stock and expenses are not in it) and the tax is not a tax return.
+
+To try it: `cd backend && python scripts/make_business_set.py /tmp/shop` writes 25 synthetic invoices of a small shop and
+`answers.csv`. Google sign-in needs `VERIX_GOOGLE_CLIENT_ID`, `VERIX_GOOGLE_CLIENT_SECRET` and `VERIX_PUBLIC_URL` (see
+`backend/.env.example`); without them everything works per browser.
+
 ## Install
 
 You need Python 3.11+, Node 20+, and Tesseract (`apt install tesseract-ocr`, or `brew install tesseract`).

@@ -6,13 +6,14 @@ import type { ExportFormat } from '../apitypes'
 interface Props {
   format: ExportFormat
   id?: string // a single document; omitted for the whole library
+  url?: string // another export than a document's or the library's
   className?: string
   children: ReactNode
 }
 
 // A same-origin download link. With scripts it fetches the file itself so that a failure (a 503, a lost connection) shows a
 // sentence instead of a browser's silent "failed" download; without them the link still downloads.
-export function DownloadLink({ format, id, className = 'btn btn-secondary', children }: Props) {
+export function DownloadLink({ format, id, url = exportUrl(format, id), className = 'btn btn-secondary', children }: Props) {
   const busy = useRef(false)
   const [working, setWorking] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -24,13 +25,13 @@ export function DownloadLink({ format, id, className = 'btn btn-secondary', chil
     setWorking(true)
     setError(null)
     try {
-      const { blob, filename } = await fetchExport(format, id)
-      const url = URL.createObjectURL(blob)
+      const { blob, filename } = await fetchExport(format, url)
+      const made = URL.createObjectURL(blob)
       const anchor = document.createElement('a')
-      anchor.href = url
+      anchor.href = made
       anchor.download = filename
       anchor.click()
-      setTimeout(() => URL.revokeObjectURL(url), 10_000)
+      setTimeout(() => URL.revokeObjectURL(made), 10_000)
     } catch (e) {
       setError(`The ${format.toUpperCase()} report could not be made. ${e instanceof Error ? e.message : 'Try again in a moment.'}`)
     } finally {
@@ -41,7 +42,7 @@ export function DownloadLink({ format, id, className = 'btn btn-secondary', chil
 
   return (
     <>
-      <a className={className} href={exportUrl(format, id)} download aria-busy={working ? true : undefined} onClick={(e) => void download(e)}>
+      <a className={className} href={url} download aria-busy={working ? true : undefined} onClick={(e) => void download(e)}>
         {children}
       </a>
       {error && <span role="alert" className="form-error download-error">{error}</span>}

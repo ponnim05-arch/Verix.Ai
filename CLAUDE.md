@@ -2,7 +2,7 @@
 
 VERIX is an autonomous, self-healing document-verification app (invoices first). You upload a document and the
 agent reads it, fills missing details, clarifies unclear data, checks its own work and heals its own mistakes.
-No person reviews, approves, corrects or types anything. The design is in
+No person reviews, approves, corrects or types a value (the business part takes only a profile, a section and a kind). The design is in
 `docs/superpowers/plans/2026-12-17-autonomous-healing.md`; that plan overrides every older plan and spec that
 sent fields to a person.
 
@@ -221,6 +221,31 @@ lowercase letters and a trailing '#'):
 - CGST and SGST/UTGST printed on separate lines are summed into tax (the field keeps a note saying so); a printed total
   tax wins. Extra labels (bill/receipt no., taxable value, net payable, party name, buyer, packing, transport) came
   from hand-written test layouts (`tests/test_unfamiliar_layouts.py`), not from real invoices.
+
+## Business part (branch `business-insights`; plan `docs/superpowers/plans/2026-12-23-business-insights.md`)
+Owner's rules: free plans only; `main` is not touched and no merge is proposed until the owner says the application is
+complete. `vercel.json` turns off deployments of this branch (a preview would write to the live backend).
+- `business.py` (pure, `Decimal`, no AI): `facts(result)` is stored encrypted in `documents.facts` at EVERY write by both
+  backends, so a report never loads whole results. `judge(entries, profile)` decides what counts, oldest first; `build_report`
+  makes the year. Net = total - tax. A figure is never guessed: what is missing leaves the invoice out, with a reason shown to
+  the person. `tax` None = not read; "0" = the page prints no tax (`pipeline._no_tax_printed`: no tax word at all and the
+  subtotal alone gives the total).
+- A person may set only `section`, `kind` and `currency` (`PUT /api/documents/{id}/business`), never a value that was read.
+- Duplicates: the same file (`content_hash`), or section + kind + number + date + total and, for purchases, no sign of two
+  different sellers. The first copy that CAN be counted counts. A wrong section is a warning, never a silent move.
+- `extract.document_kind`: from a title line of its own on page 1. `currency.py`: Tesseract cannot read the rupee sign, so on a
+  page with GSTIN/CGST/SGST/IGST and no written foreign code the sign is shown as the rupee sign (`final_value` only). "GST"
+  alone is not enough (Australia, Singapore).
+- `signin.py`: Google's server flow (state, nonce, PKCE; ID token straight from Google over TLS, so no signature check). The
+  session is a sealed cookie, workspace = SHA-256 of `google:<sub>`. Signing in moves the browser's FINISHED documents and
+  profile into the account; signing out cannot revoke a copied cookie before its 30 days end.
+- API: `/api/session` (GET, DELETE), `/api/session/google` and `/callback`, `/api/business/profile` (GET, PUT),
+  `/api/business/entries`, `/api/business/report?year=`, `/api/business/report/export?format=pdf|csv&year=`; `section` on upload.
+- Frontend: `#/books`, `#/business`, `#/profile`; `batch.tsx` uploads several files one after another, above the pages.
+- Test data: `tests/business_set.py` (25 synthetic invoices; the expected sums in `tests/test_business.py` were added by hand).
+- Limits: "today" is the server's UTC date; a bill with a GSTIN but no tax line (composition dealer) is left out, because its tax
+  is unknown; a negative printed total is not read; real shop invoices are untested; the Google flow is tested against a
+  stand-in, not with a real client.
 
 ## Run and test
 ```

@@ -32,7 +32,7 @@ describe('DownloadLink', () => {
     render(<DownloadLink format="pdf">Download PDF</DownloadLink>)
     await userEvent.click(screen.getByRole('link', { name: 'Download PDF' }))
     await waitFor(() => expect(click).toHaveBeenCalled())
-    expect(api.fetchExport).toHaveBeenCalledWith('pdf', undefined)
+    expect(api.fetchExport).toHaveBeenCalledWith('pdf', '/api/export?format=pdf')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
