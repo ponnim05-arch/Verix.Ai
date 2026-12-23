@@ -17,9 +17,12 @@ from contextlib import contextmanager
 
 import httpx
 
+from app.business import Entry
 from app.crypto import DecryptionError, Vault
 from app.db import StorageUnavailable
-from app.sqlite_backend import _SCHEMA, _UPDATE, _aad
+from app.sqlite_backend import (
+    _SCHEMA, _UPDATE, ADD_FACTS, DELETE_PROFILE, GET_PROFILE, LIST_ENTRIES, MOVE_DOCUMENTS, PUT_PROFILE, Sealed,
+)
 
 log = logging.getLogger("verix.storage")
 _TRIES = 5  # how often a change is recomputed when another writer got in first
@@ -51,9 +54,9 @@ class _SqlError(Exception):
     """Turso answered a statement with an error (its text is never kept: it can name the table or the host)."""
 
 
-class TursoBackend:
+class TursoBackend(Sealed):
     def __init__(self, url: str, token: str, vault: Vault, transport: httpx.BaseTransport | None = None):
-        self._vault = vault
+        self.vault = vault
         self._client = httpx.Client(
             base_url=url.rstrip("/"),
             headers={"Authorization": f"Bearer {token}"},
@@ -62,6 +65,16 @@ class TursoBackend:
             follow_redirects=False,
         )
         self._send("open", [(sql.strip(), ()) for sql in _SCHEMA.split(";") if sql.strip()])
+        if not self._has_facts():
+            try:
+                self._send("add_facts", [(ADD_FACTS, ())])
+            except StorageUnavailable:  # another process starting at the same moment may have added it first
+                if not self._has_facts():
+                    raise
+
+    def _has_facts(self) -> bool:
+        rows = self._one("columns", "SELECT name FROM pragma_table_info('documents')")["rows"]
+        return any(_val(r[0]) == "facts" for r in rows)
 
     def close(self) -> None:
         self._client.close()
@@ -93,12 +106,6 @@ class TursoBackend:
             log.error("storage operation %s failed: %s", operation, type(exc).__name__)
             raise StorageUnavailable(f"Storage request failed: {operation}") from None
 
-    def _enc(self, column: str, doc_id: str, data: bytes) -> bytes:
-        return self._vault.encrypt(data, _aad(column, doc_id))
-
-    def _dec(self, column: str, doc_id: str, blob: bytes) -> bytes:
-        return self._vault.decrypt(blob, _aad(column, doc_id))
-
     def _one(self, operation: str, sql: str, *args) -> dict:
         return self._send(operation, [(sql, args)])[0]
 
@@ -107,14 +114,15 @@ class TursoBackend:
         self._one(
             "insert_document",
             "INSERT INTO documents"
-            " (id, workspace, filename, result, image, verified, healed, filled, not_recoverable, processing)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " (id, workspace, filename, result, image, verified, healed, filled, not_recoverable, processing, facts)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             doc_id, workspace,
             self._enc("filename", doc_id, row["filename"].encode()),
             self._enc("result", doc_id, json.dumps(row["result"]).encode()),
             self._enc("image", doc_id, row["image"]),
             int(row["verified"]), int(row["healed"]), int(row["filled"]), int(row["not_recoverable"]),
             row.get("processing", "done"),
+            self._enc_facts(doc_id, row["result"]),
         )
 
     def get_document(self, workspace: str, doc_id: str) -> dict | None:
@@ -163,7 +171,7 @@ class TursoBackend:
     ) -> bool:
         done = self._one(
             "update_result", _UPDATE,
-            self._enc("result", doc_id, json.dumps(result).encode()),
+            self._enc("result", doc_id, json.dumps(result).encode()), self._enc_facts(doc_id, result),
             int(verified), int(healed), int(filled), int(not_recoverable), processing, workspace, doc_id,
         )
         return done["affected_row_count"] > 0
@@ -186,10 +194,10 @@ class TursoBackend:
                 result, verified, healed, filled, not_recoverable, processing = change(
                     json.loads(self._dec("result", doc_id, old))
                 )
-                new = self._enc("result", doc_id, json.dumps(result).encode())
+                new, new_facts = self._enc("result", doc_id, json.dumps(result).encode()), self._enc_facts(doc_id, result)
             done = self._one(
                 "mutate_result", _UPDATE + " AND result = ?",
-                new, int(verified), int(healed), int(filled), int(not_recoverable), processing, workspace, doc_id, old,
+                new, new_facts, int(verified), int(healed), int(filled), int(not_recoverable), processing, workspace, doc_id, old,
             )
             if done["affected_row_count"] == 1:
                 return True
@@ -200,9 +208,10 @@ class TursoBackend:
         return done["affected_row_count"] > 0
 
     def delete_workspace(self, workspace: str) -> int:
-        return self._one("delete_workspace", "DELETE FROM documents WHERE workspace = ?", workspace)[
-            "affected_row_count"
-        ]
+        done = self._send("delete_workspace", [
+            ("DELETE FROM documents WHERE workspace = ?", (workspace,)), (DELETE_PROFILE, (workspace,)),
+        ])
+        return done[0]["affected_row_count"]
 
     def stats(self, workspace: str) -> dict:
         r = [
@@ -223,3 +232,23 @@ class TursoBackend:
             "SELECT workspace, id FROM documents WHERE processing IN ('queued', 'running') ORDER BY created_at, id",
         )["rows"]
         return [(_val(r[0]), _val(r[1])) for r in rows]
+
+    def list_entries(self, workspace: str) -> list[Entry]:
+        rows = self._one("list_entries", LIST_ENTRIES, workspace)["rows"]
+        return [e for cells in rows if (e := self._entry(tuple(_val(c) for c in cells)))]
+
+    def get_profile(self, workspace: str) -> dict | None:
+        rows = self._one("get_profile", GET_PROFILE, workspace)["rows"]
+        if not rows:
+            return None
+        with self._guard("get_profile"):
+            return self._open_profile(workspace, _val(rows[0][0]))
+
+    def put_profile(self, workspace: str, profile: dict) -> None:
+        self._one("put_profile", PUT_PROFILE, workspace, self._seal_profile(workspace, profile))
+
+    def delete_profile(self, workspace: str) -> None:
+        self._one("delete_profile", DELETE_PROFILE, workspace)
+
+    def move_documents(self, source: str, target: str) -> int:
+        return self._one("move_documents", MOVE_DOCUMENTS, target, source)["affected_row_count"]

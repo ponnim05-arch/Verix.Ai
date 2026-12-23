@@ -244,6 +244,7 @@ class JobRunner:
 
             def finish(stored: DocumentResult) -> DocumentResult:
                 result.id, result.filename, result.processing = doc_id, stored.filename, "done"
+                result.section, result.content_hash = stored.section, stored.content_hash
                 result.warnings = list(result.warnings) + extra_warnings
                 # the live timeline (upload, page reading, every healing step in the healer's words) is kept and
                 # closed with the rule lines and the counts; it is never rebuilt from the attempts
@@ -353,6 +354,7 @@ def _retry_one(store: Store, workspace: str, doc_id: str, limits: HealLimits, hi
         if current.processing != "done" or current.fields != stored.fields:
             return current  # it changed since it was read: the next arrival retries it
         healed.events = list(current.events)
+        healed.section, healed.kind, healed.currency = current.section, current.kind, current.currency
         for event in [Event(at=iso_utc(now()), kind="recovery", message=RETRY_MESSAGE), *steps]:
             if len(healed.events) < MAX_EVENTS:
                 append_event(healed, event)

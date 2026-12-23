@@ -757,6 +757,18 @@
   },
   "additionalProperties": false,
   "properties": {
+    "content_hash": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Content Hash"
+    },
     "currency": {
       "anyOf": [
         {
@@ -844,6 +856,22 @@
       },
       "title": "Rule Results",
       "type": "array"
+    },
+    "section": {
+      "anyOf": [
+        {
+          "enum": [
+            "sale",
+            "purchase"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Section"
     },
     "summary": {
       "anyOf": [

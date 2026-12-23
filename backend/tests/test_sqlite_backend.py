@@ -292,7 +292,7 @@ def test_new_database_has_the_new_columns(tmp_path):
     SqliteBackend(tmp_path / "n.sqlite3", Vault(os.urandom(32))).close()
     assert set(columns(tmp_path / "n.sqlite3")) == {
         "id", "workspace", "created_at", "filename", "result", "image",
-        "verified", "healed", "filled", "not_recoverable", "processing"}
+        "verified", "healed", "filled", "not_recoverable", "processing", "facts"}
 
 
 def test_old_table_is_migrated_in_place_keeping_every_row(tmp_path):

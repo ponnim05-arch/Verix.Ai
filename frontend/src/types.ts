@@ -5,6 +5,7 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
+export type ContentHash = string | null;
 export type Currency = string | null;
 export type At = string;
 export type Field = string | null;
@@ -96,6 +97,7 @@ export type Fields1 = string[];
 export type Name1 = string;
 export type Passed = boolean;
 export type RuleResults = RuleResult[];
+export type Section = ("sale" | "purchase") | null;
 export type Attempts = number;
 export type Derived = number;
 export type Fields2 = number;
@@ -121,6 +123,7 @@ export type Validations = Validation[];
 export type Warnings = string[];
 
 export interface DocumentResult {
+  content_hash?: ContentHash;
   currency?: Currency;
   events?: Events;
   fields: Fields;
@@ -131,6 +134,7 @@ export interface DocumentResult {
   processing?: Processing;
   recovery_events?: RecoveryEvents;
   rule_results: RuleResults;
+  section?: Section;
   summary?: Summary | null;
   tax_inclusive?: TaxInclusive;
   validated_on?: ValidatedOn;

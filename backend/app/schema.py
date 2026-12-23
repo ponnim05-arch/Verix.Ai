@@ -189,8 +189,10 @@ class DocumentResult(_Model):
     recovery_events: list[RecoveryEvent] = Field(default_factory=list)
     processing: ProcessingState = "done"
     tax_inclusive: bool = False  # the page says its prices include tax: the totals check does not add the tax
+    section: Literal["sale", "purchase"] | None = None  # chosen by the person, never read from the page
     kind: DocumentKind = "invoice"
     currency: str | None = None  # ISO code, "mixed", or None when the page does not say (see app.currency)
+    content_hash: str | None = None  # SHA-256 of the uploaded file: the same file twice is one invoice
     outcome: Literal["processing", "complete", "partial", "failed"] | None = None  # derived
     summary: Summary | None = None  # derived
     validated_on: str | None = None  # ISO date the rules were last evaluated on; None for rows stored before it existed

@@ -1,6 +1,6 @@
-"""Encrypted SQLite storage, one row per document, scoped by workspace.
+"""Encrypted SQLite storage, one row per document (and one profile per workspace), scoped by workspace.
 
-filename, result and image are AES-256-GCM encrypted with the place (column and id) as associated data.
+filename, result, image, facts and the profile are AES-256-GCM encrypted with the place (column and id) as associated data.
 Plaintext columns: id, workspace (a hash), created_at, the four counts and the job state (`processing`),
 which the library and the startup queue need. All SQL is parameterised.
 """
@@ -14,6 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TypeVar
 
+from app.business import Entry, facts
 from app.crypto import DecryptionError, Vault
 from app.db import LEGACY_COLUMN_RENAMES, LEGACY_REQUEUE_COLUMN, StorageUnavailable
 
@@ -32,7 +33,12 @@ CREATE TABLE IF NOT EXISTS documents (
     healed INT NOT NULL DEFAULT 0,
     filled INT NOT NULL DEFAULT 0,
     not_recoverable INT NOT NULL DEFAULT 0,
-    processing TEXT NOT NULL DEFAULT 'done'
+    processing TEXT NOT NULL DEFAULT 'done',
+    facts BLOB
+);
+CREATE TABLE IF NOT EXISTS profiles (
+    workspace TEXT PRIMARY KEY,
+    data BLOB NOT NULL
 );
 CREATE INDEX IF NOT EXISTS documents_workspace_created
     ON documents (workspace, created_at DESC);
@@ -40,18 +46,67 @@ CREATE INDEX IF NOT EXISTS documents_workspace_created
 
 
 _UPDATE = (
-    "UPDATE documents SET result = ?, verified = ?, healed = ?, filled = ?, not_recoverable = ?, processing = ?"
+    "UPDATE documents SET result = ?, facts = ?, verified = ?, healed = ?, filled = ?, not_recoverable = ?, processing = ?"
     " WHERE workspace = ? AND id = ?"
 )
+
+
+# Added to a table made before the business part existed (both backends).
+ADD_FACTS = "ALTER TABLE documents ADD COLUMN facts BLOB"
+LIST_ENTRIES = (
+    "SELECT id, filename, created_at, processing, facts FROM documents WHERE workspace = ? ORDER BY created_at, id"
+)
+GET_PROFILE = "SELECT data FROM profiles WHERE workspace = ?"
+PUT_PROFILE = "INSERT INTO profiles (workspace, data) VALUES (?, ?) ON CONFLICT (workspace) DO UPDATE SET data = excluded.data"
+DELETE_PROFILE = "DELETE FROM profiles WHERE workspace = ?"
+MOVE_DOCUMENTS = "UPDATE documents SET workspace = ? WHERE workspace = ? AND processing IN ('done', 'failed')"
 
 
 def _aad(column: str, doc_id: str) -> bytes:
     return f"documents:{column}:{doc_id}".encode()
 
 
-class SqliteBackend:
+class Sealed:
+    """What both backends encrypt and decrypt the same way. `vault` also seals the session cookie (app.signin)."""
+
+    vault: Vault
+
+    def _enc(self, column: str, doc_id: str, data: bytes) -> bytes:
+        return self.vault.encrypt(data, _aad(column, doc_id))
+
+    def _dec(self, column: str, doc_id: str, blob: bytes) -> bytes:
+        return self.vault.decrypt(blob, _aad(column, doc_id))
+
+    def _enc_facts(self, doc_id: str, result: dict) -> bytes:
+        return self._enc("facts", doc_id, json.dumps(facts(result)).encode())
+
+    def _entry(self, row: tuple) -> Entry | None:
+        """None when the row's name cannot be decrypted (the library skips such a row too). Unreadable facts leave the
+        document visible with nothing known about it, so it is listed as left out, never silently dropped."""
+        doc_id, filename, created_at, processing, blob = row
+        try:
+            name = self._dec("filename", doc_id, filename).decode()
+        except (DecryptionError, UnicodeDecodeError) as exc:
+            log.error("skipping an unreadable document row: %s", type(exc).__name__)
+            return None
+        known = {}
+        if blob is not None:
+            try:
+                known = json.loads(self._dec("facts", doc_id, blob))
+            except (DecryptionError, ValueError) as exc:
+                log.error("the facts of a document could not be read: %s", type(exc).__name__)
+        return Entry(id=doc_id, filename=name, created_at=created_at, processing=processing, **known)
+
+    def _seal_profile(self, workspace: str, profile: dict) -> bytes:
+        return self.vault.encrypt(json.dumps(profile).encode(), f"profiles:data:{workspace}".encode())
+
+    def _open_profile(self, workspace: str, blob: bytes) -> dict:
+        return json.loads(self.vault.decrypt(blob, f"profiles:data:{workspace}".encode()))
+
+
+class SqliteBackend(Sealed):
     def __init__(self, path: Path | str, vault: Vault):
-        self._vault = vault
+        self.vault = vault
         self._lock = threading.Lock()
         self._run("open", self._open, path)
 
@@ -80,7 +135,7 @@ class SqliteBackend:
         """
         columns = {row[1] for row in self._conn.execute("PRAGMA table_info(documents)")}
         old = [(was, now) for was, now in LEGACY_COLUMN_RENAMES if was in columns]
-        if not old and {"filled", "processing"} <= columns:
+        if not old and {"filled", "processing", "facts"} <= columns:
             return
         self._conn.execute("BEGIN IMMEDIATE")
         try:
@@ -90,6 +145,8 @@ class SqliteBackend:
                 self._conn.execute("ALTER TABLE documents ADD COLUMN filled INT NOT NULL DEFAULT 0")
             if "processing" not in columns:
                 self._conn.execute("ALTER TABLE documents ADD COLUMN processing TEXT NOT NULL DEFAULT 'done'")
+            if "facts" not in columns:
+                self._conn.execute(ADD_FACTS)
             if LEGACY_REQUEUE_COLUMN in columns:
                 self._conn.execute("UPDATE documents SET processing = 'queued' WHERE not_recoverable > 0")
             self._conn.commit()
@@ -110,19 +167,13 @@ class SqliteBackend:
             log.error("storage operation %s failed: %s", operation, type(exc).__name__)
             raise StorageUnavailable(f"Storage request failed: {operation}") from None
 
-    def _enc(self, column: str, doc_id: str, data: bytes) -> bytes:
-        return self._vault.encrypt(data, _aad(column, doc_id))
-
-    def _dec(self, column: str, doc_id: str, blob: bytes) -> bytes:
-        return self._vault.decrypt(blob, _aad(column, doc_id))
-
     def insert_document(self, workspace: str, row: dict) -> None:
         def work() -> None:
             doc_id = row["id"]
             self._conn.execute(
                 "INSERT INTO documents"
-                " (id, workspace, filename, result, image, verified, healed, filled, not_recoverable, processing)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " (id, workspace, filename, result, image, verified, healed, filled, not_recoverable, processing, facts)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     doc_id,
                     workspace,
@@ -134,6 +185,7 @@ class SqliteBackend:
                     int(row["filled"]),
                     int(row["not_recoverable"]),
                     row.get("processing", "done"),
+                    self._enc_facts(doc_id, row["result"]),
                 ),
             )
             self._conn.commit()
@@ -210,7 +262,7 @@ class SqliteBackend:
     ) -> bool:
         def work() -> bool:
             cur = self._conn.execute(_UPDATE, (
-                self._enc("result", doc_id, json.dumps(result).encode()),
+                self._enc("result", doc_id, json.dumps(result).encode()), self._enc_facts(doc_id, result),
                 int(verified), int(healed), int(filled), int(not_recoverable), processing, workspace, doc_id,
             ))
             self._conn.commit()
@@ -235,7 +287,7 @@ class SqliteBackend:
                 json.loads(self._dec("result", doc_id, found[0]))
             )
             self._conn.execute(_UPDATE, (
-                self._enc("result", doc_id, json.dumps(result).encode()),
+                self._enc("result", doc_id, json.dumps(result).encode()), self._enc_facts(doc_id, result),
                 int(verified), int(healed), int(filled), int(not_recoverable), processing, workspace, doc_id,
             ))
             self._conn.commit()
@@ -256,6 +308,7 @@ class SqliteBackend:
     def delete_workspace(self, workspace: str) -> int:
         def work() -> int:
             cur = self._conn.execute("DELETE FROM documents WHERE workspace = ?", (workspace,))
+            self._conn.execute(DELETE_PROFILE, (workspace,))
             self._conn.commit()
             return cur.rowcount
 
@@ -283,3 +336,33 @@ class SqliteBackend:
             return [(r[0], r[1]) for r in rows]
 
         return self._run("iter_queued", work)
+
+    def list_entries(self, workspace: str) -> list[Entry]:
+        """Every document of the workspace with its facts, oldest first."""
+        rows = self._run("list_entries", lambda: self._conn.execute(LIST_ENTRIES, (workspace,)).fetchall())
+        return [e for row in rows if (e := self._entry(row))]
+
+    def get_profile(self, workspace: str) -> dict | None:
+        def work() -> dict | None:
+            found = self._conn.execute(GET_PROFILE, (workspace,)).fetchone()
+            return None if found is None else self._open_profile(workspace, found[0])
+
+        return self._run("get_profile", work)
+
+    def _write(self, operation: str, sql: str, *args) -> int:
+        def work() -> int:
+            cur = self._conn.execute(sql, args)
+            self._conn.commit()
+            return cur.rowcount
+
+        return self._run_write(operation, work)
+
+    def put_profile(self, workspace: str, profile: dict) -> None:
+        self._write("put_profile", PUT_PROFILE, workspace, self._seal_profile(workspace, profile))
+
+    def delete_profile(self, workspace: str) -> None:
+        self._write("delete_profile", DELETE_PROFILE, workspace)
+
+    def move_documents(self, source: str, target: str) -> int:
+        """Give the finished documents of one workspace to another. One still being read stays: its job writes to it."""
+        return self._write("move_documents", MOVE_DOCUMENTS, target, source)

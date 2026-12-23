@@ -10,6 +10,7 @@ from typing import Protocol
 
 from pydantic import BaseModel
 
+from app.business import Entry
 from app.derived import ensure_derived
 from app.schema import DocumentResult, FieldStatus, ProcessingState
 
@@ -56,6 +57,16 @@ class Backend(Protocol):
     def stats(self, workspace: str) -> dict: ...
 
     def iter_queued(self) -> list[tuple[str, str]]: ...
+
+    def list_entries(self, workspace: str) -> list[Entry]: ...
+
+    def get_profile(self, workspace: str) -> dict | None: ...
+
+    def put_profile(self, workspace: str, profile: dict) -> None: ...
+
+    def delete_profile(self, workspace: str) -> None: ...
+
+    def move_documents(self, source: str, target: str) -> int: ...
 
 
 REQUEUED = "Re-queued for automatic healing"
@@ -234,3 +245,23 @@ class Store:
 
     def stats(self, workspace: str) -> dict:
         return self.backend.stats(workspace)
+
+    def entries(self, workspace: str) -> "list[Entry]":
+        """Every document of the workspace as the business part sees it, oldest first."""
+        return self.backend.list_entries(workspace)
+
+    def profile(self, workspace: str) -> dict | None:
+        return self.backend.get_profile(workspace)
+
+    def save_profile(self, workspace: str, profile: dict) -> None:
+        self.backend.put_profile(workspace, profile)
+
+    def move(self, source: str, target: str) -> int:
+        """At sign-in: the browser's finished documents, and its profile if the account has none, become the account's."""
+        moved = self.backend.move_documents(source, target)
+        profile = self.backend.get_profile(source)
+        if profile is not None:
+            if self.backend.get_profile(target) is None:
+                self.backend.put_profile(target, profile)
+            self.backend.delete_profile(source)
+        return moved
