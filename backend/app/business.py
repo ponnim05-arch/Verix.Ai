@@ -33,6 +33,7 @@ class Entry:
     buyer: str | None = None
     tax: str | None = None  # plain decimal text; "0" = the page prints no tax
     total: str | None = None
+    items: tuple[tuple[str, str | None, str | None, str], ...] = ()  # (name, quantity, unit, value before tax)
 
 
 def facts(result: dict) -> dict:
@@ -54,6 +55,7 @@ def facts(result: dict) -> dict:
         "buyer": fields.get("customer_name"),
         "tax": amount("tax") if "tax" in fields or not fields else "0",
         "total": amount("total"),
+        "items": [(i["name"], i.get("quantity"), i.get("unit"), i["net"]) for i in result.get("items") or []],
     }
 
 

@@ -61,6 +61,15 @@ export type FieldStatus = "verified" | "healed" | "derived" | "from_history" | "
 export type Fields = FieldRecord[];
 export type Filename = string;
 export type Id = string;
+export type Amount = string;
+export type Name1 = string;
+export type Net = string;
+export type Quantity = string | null;
+export type Rate = string | null;
+export type Sure = boolean;
+export type Unit = string | null;
+export type Items = Item[];
+export type ItemsNote = string | null;
 export type Kind2 = "invoice" | "credit_note" | "debit_note" | "proforma";
 export type Outcome = ("processing" | "complete" | "partial" | "failed") | null;
 export type Processing = "queued" | "running" | "done" | "failed";
@@ -94,7 +103,7 @@ export type ValidationResult = "passed" | "failed" | "not_checked";
 export type RecoveryEvents = RecoveryEvent[];
 export type Detail = string;
 export type Fields1 = string[];
-export type Name1 = string;
+export type Name2 = string;
 export type Passed = boolean;
 export type RuleResults = RuleResult[];
 export type Section = ("sale" | "purchase") | null;
@@ -129,6 +138,8 @@ export interface DocumentResult {
   fields: Fields;
   filename: Filename;
   id: Id;
+  items?: Items;
+  items_note?: ItemsNote;
   kind?: Kind2;
   outcome?: Outcome;
   processing?: Processing;
@@ -204,6 +215,18 @@ export interface Source {
   page: Page1;
 }
 /**
+ * One line of an item table whose amounts add up to the invoice (see app.items). Decimal text.
+ */
+export interface Item {
+  amount: Amount;
+  name: Name1;
+  net: Net;
+  quantity?: Quantity;
+  rate?: Rate;
+  sure?: Sure;
+  unit?: Unit;
+}
+/**
  * One recovery step on one field (filled by the recovery engine; run 0 is the initial pipeline).
  */
 export interface RecoveryEvent {
@@ -226,7 +249,7 @@ export interface RecoveryEvent {
 export interface RuleResult {
   detail: Detail;
   fields: Fields1;
-  name: Name1;
+  name: Name2;
   passed: Passed;
 }
 export interface Summary {

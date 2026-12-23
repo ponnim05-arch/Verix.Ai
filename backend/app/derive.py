@@ -95,6 +95,8 @@ def derive(field: str, values: dict[str, str | None], *, inclusive: bool = False
                          lambda total, subtotal, discount, shipping: total - subtotal + discount - shipping)
         by_rate = build("tax = (subtotal - discount) * tax_rate / 100", ("subtotal", "discount", "tax_rate"),
                         lambda subtotal, discount, tax_rate: (subtotal - discount) * tax_rate / 100)
+        if read("shipping"):  # delivery may or may not be taxed with the goods: the rate alone gives two answers
+            by_rate = None
         if by_total and by_rate and abs(parse_amount(by_total.value) - parse_amount(by_rate.value)) > AGREEMENT:
             return None  # the printed amounts and the printed rate give two answers: no single value
         return by_total or by_rate

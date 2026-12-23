@@ -153,3 +153,32 @@ def test_a_database_made_by_the_version_on_main_gains_the_column_and_keeps_its_r
     store = Store(connect())
     store.mutate(ME, doc_id, lambda r: r.model_copy(update={"section": "sale"}))
     assert store.entries(ME)[0].total == "1180.00"
+
+
+def test_records_are_encrypted_scoped_replaced_and_deleted(store):
+    store.save_records(ME, "expense", [("1" * 32, {"note": "Rent"}), ("2" * 32, {"note": "Power"})])
+    store.save_records(ME, "expense", [("1" * 32, {"note": "Shop rent"})])
+    assert store.records(ME, "expense") == [("1" * 32, {"note": "Shop rent"}), ("2" * 32, {"note": "Power"})]
+    assert store.records(OTHER, "expense") == [] and store.records(ME, "product") == []
+    assert not any(b"ent" in bytes(r[0]) for r in store.backend.raw.execute("SELECT data FROM records"))
+    assert store.delete_record(OTHER, "expense", "1" * 32) is False
+    assert store.delete_record(ME, "expense", "1" * 32) is True
+
+
+def test_records_follow_the_documents(store):
+    doc = document()
+    store.save(ME, doc, b"png")
+    store.save_records(ME, "vector", [(doc.id, {"v": "x"})])
+    store.save_records(ME, "product", [("3" * 32, {"name": "Rice"})])
+    store.move(ME, OTHER)
+    assert store.records(OTHER, "product") == [("3" * 32, {"name": "Rice"})] and store.records(ME, "product") == []
+    store.delete(OTHER, doc.id)
+    assert store.records(OTHER, "vector") == []
+    store.delete_all(OTHER)
+    assert store.records(OTHER, "product") == []
+
+
+def test_many_documents_are_saved_at_once(store):
+    docs = [document() for _ in range(120)]
+    store.save_many(ME, [(d, b"") for d in docs])
+    assert len(store.entries(ME)) == 120 and store.image_bytes(ME, docs[0].id) == b""

@@ -21,7 +21,8 @@ from app.business import Entry
 from app.crypto import DecryptionError, Vault
 from app.db import StorageUnavailable
 from app.sqlite_backend import (
-    _SCHEMA, _UPDATE, ADD_FACTS, DELETE_PROFILE, GET_PROFILE, LIST_ENTRIES, MOVE_DOCUMENTS, PUT_PROFILE, Sealed,
+    _SCHEMA, _UPDATE, ADD_FACTS, DELETE_PROFILE, DELETE_RECORD, DELETE_RECORDS, GET_PROFILE, INSERT_DOCUMENT, LIST_ENTRIES,
+    LIST_RECORDS, MOVE_DOCUMENTS, MOVE_RECORDS, PUT_PROFILE, PUT_RECORD, Sealed,
 )
 
 log = logging.getLogger("verix.storage")
@@ -110,20 +111,14 @@ class TursoBackend(Sealed):
         return self._send(operation, [(sql, args)])[0]
 
     def insert_document(self, workspace: str, row: dict) -> None:
-        doc_id = row["id"]
-        self._one(
-            "insert_document",
-            "INSERT INTO documents"
-            " (id, workspace, filename, result, image, verified, healed, filled, not_recoverable, processing, facts)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            doc_id, workspace,
-            self._enc("filename", doc_id, row["filename"].encode()),
-            self._enc("result", doc_id, json.dumps(row["result"]).encode()),
-            self._enc("image", doc_id, row["image"]),
-            int(row["verified"]), int(row["healed"]), int(row["filled"]), int(row["not_recoverable"]),
-            row.get("processing", "done"),
-            self._enc_facts(doc_id, row["result"]),
-        )
+        self.insert_documents(workspace, [row])
+
+    def insert_documents(self, workspace: str, rows: list[dict]) -> None:
+        self._send_all("insert_document", [(INSERT_DOCUMENT, self._document_values(workspace, row)) for row in rows])
+
+    def _send_all(self, operation: str, statements: list[tuple[str, tuple]]) -> None:
+        for i in range(0, len(statements), 50):  # one HTTP request for up to 50 rows
+            self._send(operation, statements[i : i + 50])
 
     def get_document(self, workspace: str, doc_id: str) -> dict | None:
         rows = self._one(
@@ -204,12 +199,16 @@ class TursoBackend(Sealed):
         raise StorageUnavailable("Storage request failed: mutate_result")
 
     def delete_document(self, workspace: str, doc_id: str) -> bool:
-        done = self._one("delete_document", "DELETE FROM documents WHERE workspace = ? AND id = ?", workspace, doc_id)
-        return done["affected_row_count"] > 0
+        done = self._send("delete_document", [
+            ("DELETE FROM documents WHERE workspace = ? AND id = ?", (workspace, doc_id)),
+            (DELETE_RECORD, (workspace, "vector", doc_id)),
+        ])
+        return done[0]["affected_row_count"] > 0
 
     def delete_workspace(self, workspace: str) -> int:
         done = self._send("delete_workspace", [
             ("DELETE FROM documents WHERE workspace = ?", (workspace,)), (DELETE_PROFILE, (workspace,)),
+            (DELETE_RECORDS, (workspace,)),
         ])
         return done[0]["affected_row_count"]
 
@@ -252,3 +251,16 @@ class TursoBackend(Sealed):
 
     def move_documents(self, source: str, target: str) -> int:
         return self._one("move_documents", MOVE_DOCUMENTS, target, source)["affected_row_count"]
+
+    def list_records(self, workspace: str, kind: str) -> list[tuple[str, dict]]:
+        rows = self._one("list_records", LIST_RECORDS, workspace, kind)["rows"]
+        return self._open_records(kind, [(_val(r[0]), _val(r[1])) for r in rows])
+
+    def put_records(self, workspace: str, kind: str, records: list[tuple[str, dict]]) -> None:
+        self._send_all("put_records", [(PUT_RECORD, (workspace, kind, i, self._seal_record(kind, i, d))) for i, d in records])
+
+    def delete_record(self, workspace: str, kind: str, record_id: str) -> bool:
+        return self._one("delete_record", DELETE_RECORD, workspace, kind, record_id)["affected_row_count"] > 0
+
+    def move_records(self, source: str, target: str) -> None:
+        self._one("move_records", MOVE_RECORDS, target, source)

@@ -30,8 +30,9 @@ from app.heal import (  # noqa: F401  (field_confidence is re-exported for calle
     AWAITING_HEALING, NOT_FOUND, RULE_FIELDS, HealLimits, confident_note, field_confidence, heal_document, judge, utcnow,
 )
 from app.history import HistoryDoc
+from app.items import read_tables, settle
 from app.loader import LoadedPage, load_first_page
-from app.ocr import CONFIRM_PASSES, SHARPEN_PASSES, Word, ocr_page, ocr_page_enhanced
+from app.ocr import CONFIRM_PASSES, SHARPEN_PASSES, Word, erase_rules, ocr_page, ocr_page_enhanced
 from app.recovery import VisionProvider
 from app.remote_ocr import RULE_PREFERRED, config_from_env, merge_candidates, remote_words, same_text
 from app.rules import RULE_INPUTS, amounts_agree, rule_applies, run_rule, text_problem
@@ -141,7 +142,7 @@ def _no_tax_printed(candidates: dict[str, Candidate], words: list[Word]) -> bool
     return amounts_agree(amounts["subtotal"] - amounts.get("discount", 0) + amounts.get("shipping", 0), amounts["total"])
 
 
-def _initial_read(path: Path, loaded: LoadedPage, today: date) -> tuple[DocumentResult, list[Word]]:
+def _initial_read(path: Path, loaded: LoadedPage, today: date) -> tuple[DocumentResult, list[Word], list[list[Word]]]:
     warnings = []
     if loaded.page_count > len(loaded.numbers):
         read = ", ".join(str(n) for n in loaded.numbers)
@@ -247,7 +248,7 @@ def _initial_read(path: Path, loaded: LoadedPage, today: date) -> tuple[Document
         warnings=warnings,
         validated_on=today.isoformat(),
     )
-    return ensure_derived(result, today), words
+    return ensure_derived(result, today), words, reads
 
 
 def _show_rupees(result: DocumentResult) -> None:
@@ -259,6 +260,21 @@ def _show_rupees(result: DocumentResult) -> None:
             record.evidence.inputs = {
                 k: with_rupee_sign(v) if k in AMOUNT_FIELDS else v for k, v in record.evidence.inputs.items()
             }
+
+
+def _items_without_grid(loaded: LoadedPage, result: DocumentResult) -> None:
+    """One more read for the item list alone, with the grid lines erased, on a page that has them."""
+    try:
+        words = [
+            w for number, top, page in loaded.pages() if (plain := erase_rules(page)) is not None
+            for w in _placed(ocr_page(plain), number, top)
+        ]
+    except Exception:  # a bonus read: without it the invoice simply has no item list
+        return
+    if words:
+        items, note = settle([read_tables(words)], result)
+        if items:
+            result.items, result.items_note = items, note
 
 
 def process_document(path: Path, *, today: date | None = None, loaded: LoadedPage | None = None) -> DocumentResult:
@@ -287,20 +303,25 @@ def run_document(
     path = Path(path)
     today = today or date.today()
     loaded = loaded or load_first_page(path)
-    initial, words = _initial_read(path, loaded, today)
+    initial, words, reads = _initial_read(path, loaded, today)
     if progress is not None:
         for event in read_events(initial, (now or utcnow)()):
             progress(event)
+    layer = text_words(path, loaded)
     extra = {"clock": clock} if clock is not None else {}
     if now is not None:
         extra["now"] = now
     try:
         result = heal_document(
-            initial, loaded.image, words=words, text_words=text_words(path, loaded), vision=vision, history=history,
+            initial, loaded.image, words=words, text_words=layer, vision=vision, history=history,
             limits=limits or HealLimits(), progress=progress, today=today, **extra,
         )
     except pytesseract.TesseractNotFoundError as exc:
         raise OcrUnavailable("Tesseract OCR is not installed or not on the PATH") from exc
     if result.currency == "INR":
         _show_rupees(result)
+    # the PDF's own text first, then the second engine, then Tesseract: the first list that adds up is used
+    result.items, result.items_note = settle([read_tables(read) for read in [layer or [], *reversed(reads)]], result)
+    if not result.items:
+        _items_without_grid(loaded, result)
     return result, loaded.image

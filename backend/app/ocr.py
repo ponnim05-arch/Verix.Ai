@@ -35,6 +35,21 @@ class Word:
     page: int = 1  # the document page it was read on (boxes are in the stacked image's coordinates)
 
 
+def erase_rules(image: np.ndarray) -> np.ndarray | None:
+    """The page with the long straight lines of a table's grid painted over, or None when it has none. Tesseract drops
+    whole rows that stand between grid lines."""
+    ink = cv2.threshold(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)[1]
+    height, width = ink.shape
+    across = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, max(width // 8, 40)), np.uint8))
+    down = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((max(height // 30, 40), 1), np.uint8))
+    rules = cv2.dilate(across | down, np.ones((3, 3), np.uint8))
+    if not across.any() or not down.any() or rules.mean() > 25:  # no grid, or a dark block rather than lines
+        return None
+    out = image.copy()
+    out[rules > 0] = 255
+    return out
+
+
 def ocr_words(image: np.ndarray, psm: int = 6, whitelist: str | None = None) -> list[Word]:
     """Tesseract words; `whitelist` limits the characters it may read (a field with a known alphabet)."""
     rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)

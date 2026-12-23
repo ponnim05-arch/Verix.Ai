@@ -218,3 +218,15 @@ def test_gst_rate_accepts_tax_charged_on_the_subtotal_before_the_discount():
 
 def test_gst_rate_still_rejects_a_misread_tax_with_a_discount():
     assert check_gst_rate(Decimal("29280"), Decimal("5000"), Decimal("2800")).passed is False
+
+
+def test_tax_charged_on_goods_and_delivery_is_a_known_rate():
+    texts = {"subtotal": "3,700.00", "shipping": "300.00", "tax": "720.00", "total": "4,720.00"}
+    assert run_rule("gst_rate", texts, date(2026, 12, 23)).passed  # 18% of 4,000
+    assert run_rule("gst_rate", {**texts, "tax": "666.00"}, date(2026, 12, 23)).passed  # 18% of the goods alone
+    assert not run_rule("gst_rate", {**texts, "tax": "300.00"}, date(2026, 12, 23)).passed
+
+
+def test_the_40_percent_rate_of_2025_is_known():
+    assert run_rule("gst_rate", {"subtotal": "1,000.00", "tax": "400.00"}, date(2026, 12, 23)).passed
+    assert check_tax_rate(Decimal("40")).passed

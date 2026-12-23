@@ -18,9 +18,9 @@ RULE_INPUTS: dict[str, tuple[str, ...]] = {
 # Optional inputs of a rule: they take part only when the document prints that label (the key is in `texts`).
 OPTIONAL_INPUTS: dict[str, tuple[str, ...]] = {"totals": ("discount", "shipping"), "gst_rate": ("discount",)}
 AMOUNT_FIELDS = {"subtotal", "tax", "total", "discount", "shipping"}
-_GST_RATES = (0, 5, 12, 18, 28)
+_GST_RATES = (0, 5, 12, 18, 28, 40)  # 12 and 28 ended on 22 Sep 2025 (older invoices print them); 40 began then
 # Rates an invoice may print (the tax_rate check); 0.25 and 3 are the special precious-goods slabs.
-PRINTED_RATES = (Decimal("0"), Decimal("0.25"), Decimal("3"), Decimal("5"), Decimal("12"), Decimal("18"), Decimal("28"))
+PRINTED_RATES = (Decimal("0"), Decimal("0.25"), Decimal("3"), Decimal("5"), Decimal("12"), Decimal("18"), Decimal("28"), Decimal("40"))
 _GST_TOLERANCE_POINTS = Decimal("0.5")
 # Day before month first; month/day/year (US) only when the day-first reading is impossible ("02/26/2019").
 _DATE_FORMATS = (
@@ -106,6 +106,7 @@ def check_gst_rate(
     discount: Decimal | None = None,
     inclusive: bool = False,
     printed: Decimal | None = None,
+    shipping: Decimal | None = None,
 ) -> RuleResult:
     """Plausibility hint: tax over the taxable base is a standard GST slab or, when the page prints a rate
     (`printed`: 'Sales Tax 6.25%', 'VAT 20%'), that printed rate. The base is the subtotal less any discount (and,
@@ -120,6 +121,8 @@ def check_gst_rate(
     bases = [subtotal - (discount or Decimal(0)) - taken]
     if discount:
         bases.append(subtotal - taken)
+    if shipping:  # delivery billed by the seller is taxed with the goods
+        bases.append(bases[0] + shipping)
     if bases[0] == 0:
         return RuleResult(
             name="gst_rate", passed=False, detail="subtotal is zero", fields=fields
@@ -265,6 +268,7 @@ def run_rule(
         printed = parse_rate(texts.get("tax_rate"))
         return check_gst_rate(
             amount("subtotal"), amount("tax"), discount, inclusive, Decimal(f"{printed:g}") if printed is not None else None,
+            amount("shipping"),
         )
     if name == "date":
         return check_date(texts.get("date") or None, today)

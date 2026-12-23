@@ -374,6 +374,72 @@
       "title": "FieldStatus",
       "type": "string"
     },
+    "Item": {
+      "additionalProperties": false,
+      "description": "One line of an item table whose amounts add up to the invoice (see app.items). Decimal text.",
+      "properties": {
+        "amount": {
+          "title": "Amount",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "net": {
+          "title": "Net",
+          "type": "string"
+        },
+        "quantity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Quantity"
+        },
+        "rate": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rate"
+        },
+        "sure": {
+          "default": true,
+          "title": "Sure",
+          "type": "boolean"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit"
+        }
+      },
+      "required": [
+        "name",
+        "amount",
+        "net"
+      ],
+      "title": "Item",
+      "type": "object"
+    },
     "RecoveryEvent": {
       "additionalProperties": false,
       "description": "One recovery step on one field (filled by the recovery engine; run 0 is the initial pipeline).",
@@ -802,6 +868,25 @@
     "id": {
       "title": "Id",
       "type": "string"
+    },
+    "items": {
+      "items": {
+        "$ref": "#/$defs/Item"
+      },
+      "title": "Items",
+      "type": "array"
+    },
+    "items_note": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Items Note"
     },
     "kind": {
       "default": "invoice",

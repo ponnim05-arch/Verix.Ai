@@ -178,6 +178,18 @@ class FieldRecord(_Model):
         return self
 
 
+class Item(_Model):
+    """One line of an item table whose amounts add up to the invoice (see app.items). Decimal text."""
+
+    name: str
+    quantity: str | None = None  # None = not printed, or quantity x rate does not give the amount
+    unit: str | None = None
+    rate: str | None = None
+    amount: str  # as printed on the line
+    net: str  # its share of the invoice's amount before tax and delivery
+    sure: bool = True  # False: the name was hard to read (the numbers are checked either way)
+
+
 class DocumentResult(_Model):
     id: str
     filename: str
@@ -192,6 +204,8 @@ class DocumentResult(_Model):
     section: Literal["sale", "purchase"] | None = None  # chosen by the person, never read from the page
     kind: DocumentKind = "invoice"
     currency: str | None = None  # ISO code, "mixed", or None when the page does not say (see app.currency)
+    items: list[Item] = Field(default_factory=list)  # only a list that adds up is kept
+    items_note: str | None = None  # why there is no item list
     content_hash: str | None = None  # SHA-256 of the uploaded file: the same file twice is one invoice
     outcome: Literal["processing", "complete", "partial", "failed"] | None = None  # derived
     summary: Summary | None = None  # derived

@@ -40,6 +40,13 @@ CREATE TABLE IF NOT EXISTS profiles (
     workspace TEXT PRIMARY KEY,
     data BLOB NOT NULL
 );
+CREATE TABLE IF NOT EXISTS records (
+    workspace TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    id TEXT NOT NULL,
+    data BLOB NOT NULL,
+    PRIMARY KEY (workspace, kind, id)
+);
 CREATE INDEX IF NOT EXISTS documents_workspace_created
     ON documents (workspace, created_at DESC);
 """
@@ -59,6 +66,20 @@ LIST_ENTRIES = (
 GET_PROFILE = "SELECT data FROM profiles WHERE workspace = ?"
 PUT_PROFILE = "INSERT INTO profiles (workspace, data) VALUES (?, ?) ON CONFLICT (workspace) DO UPDATE SET data = excluded.data"
 DELETE_PROFILE = "DELETE FROM profiles WHERE workspace = ?"
+# Small encrypted records of the business part: kind = "product", "apart", "expense" or "vector" (id = the document's).
+LIST_RECORDS = "SELECT id, data FROM records WHERE workspace = ? AND kind = ? ORDER BY id"
+PUT_RECORD = (
+    "INSERT INTO records (workspace, kind, id, data) VALUES (?, ?, ?, ?)"
+    " ON CONFLICT (workspace, kind, id) DO UPDATE SET data = excluded.data"
+)
+DELETE_RECORD = "DELETE FROM records WHERE workspace = ? AND kind = ? AND id = ?"
+DELETE_RECORDS = "DELETE FROM records WHERE workspace = ?"
+MOVE_RECORDS = "UPDATE OR REPLACE records SET workspace = ? WHERE workspace = ?"
+INSERT_DOCUMENT = (
+    "INSERT INTO documents"
+    " (id, workspace, filename, result, image, verified, healed, filled, not_recoverable, processing, facts)"
+    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+)
 MOVE_DOCUMENTS = "UPDATE documents SET workspace = ? WHERE workspace = ? AND processing IN ('done', 'failed')"
 
 
@@ -96,6 +117,30 @@ class Sealed:
             except (DecryptionError, ValueError) as exc:
                 log.error("the facts of a document could not be read: %s", type(exc).__name__)
         return Entry(id=doc_id, filename=name, created_at=created_at, processing=processing, **known)
+
+    def _document_values(self, workspace: str, row: dict) -> tuple:
+        doc_id = row["id"]
+        return (
+            doc_id, workspace,
+            self._enc("filename", doc_id, row["filename"].encode()),
+            self._enc("result", doc_id, json.dumps(row["result"]).encode()),
+            self._enc("image", doc_id, row["image"]),
+            int(row["verified"]), int(row["healed"]), int(row["filled"]), int(row["not_recoverable"]),
+            row.get("processing", "done"),
+            self._enc_facts(doc_id, row["result"]),
+        )
+
+    def _seal_record(self, kind: str, record_id: str, data: dict) -> bytes:
+        return self.vault.encrypt(json.dumps(data).encode(), f"records:{kind}:{record_id}".encode())
+
+    def _open_records(self, kind: str, rows: list[tuple]) -> list[tuple[str, dict]]:
+        out = []
+        for record_id, blob in rows:
+            try:
+                out.append((record_id, json.loads(self.vault.decrypt(blob, f"records:{kind}:{record_id}".encode()))))
+            except (DecryptionError, ValueError) as exc:  # one damaged record must not lock the page
+                log.error("skipping an unreadable %s record: %s", kind, type(exc).__name__)
+        return out
 
     def _seal_profile(self, workspace: str, profile: dict) -> bytes:
         return self.vault.encrypt(json.dumps(profile).encode(), f"profiles:data:{workspace}".encode())
@@ -168,26 +213,11 @@ class SqliteBackend(Sealed):
             raise StorageUnavailable(f"Storage request failed: {operation}") from None
 
     def insert_document(self, workspace: str, row: dict) -> None:
+        self.insert_documents(workspace, [row])
+
+    def insert_documents(self, workspace: str, rows: list[dict]) -> None:
         def work() -> None:
-            doc_id = row["id"]
-            self._conn.execute(
-                "INSERT INTO documents"
-                " (id, workspace, filename, result, image, verified, healed, filled, not_recoverable, processing, facts)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    doc_id,
-                    workspace,
-                    self._enc("filename", doc_id, row["filename"].encode()),
-                    self._enc("result", doc_id, json.dumps(row["result"]).encode()),
-                    self._enc("image", doc_id, row["image"]),
-                    int(row["verified"]),
-                    int(row["healed"]),
-                    int(row["filled"]),
-                    int(row["not_recoverable"]),
-                    row.get("processing", "done"),
-                    self._enc_facts(doc_id, row["result"]),
-                ),
-            )
+            self._conn.executemany(INSERT_DOCUMENT, [self._document_values(workspace, row) for row in rows])
             self._conn.commit()
 
         self._run_write("insert_document", work)
@@ -300,6 +330,7 @@ class SqliteBackend(Sealed):
             cur = self._conn.execute(
                 "DELETE FROM documents WHERE workspace = ? AND id = ?", (workspace, doc_id)
             )
+            self._conn.execute(DELETE_RECORD, (workspace, "vector", doc_id))
             self._conn.commit()
             return cur.rowcount > 0
 
@@ -309,6 +340,7 @@ class SqliteBackend(Sealed):
         def work() -> int:
             cur = self._conn.execute("DELETE FROM documents WHERE workspace = ?", (workspace,))
             self._conn.execute(DELETE_PROFILE, (workspace,))
+            self._conn.execute(DELETE_RECORDS, (workspace,))
             self._conn.commit()
             return cur.rowcount
 
@@ -366,3 +398,20 @@ class SqliteBackend(Sealed):
     def move_documents(self, source: str, target: str) -> int:
         """Give the finished documents of one workspace to another. One still being read stays: its job writes to it."""
         return self._write("move_documents", MOVE_DOCUMENTS, target, source)
+
+    def list_records(self, workspace: str, kind: str) -> list[tuple[str, dict]]:
+        rows = self._run("list_records", lambda: self._conn.execute(LIST_RECORDS, (workspace, kind)).fetchall())
+        return self._open_records(kind, rows)
+
+    def put_records(self, workspace: str, kind: str, records: list[tuple[str, dict]]) -> None:
+        def work() -> None:
+            self._conn.executemany(PUT_RECORD, [(workspace, kind, i, self._seal_record(kind, i, d)) for i, d in records])
+            self._conn.commit()
+
+        self._run_write("put_records", work)
+
+    def delete_record(self, workspace: str, kind: str, record_id: str) -> bool:
+        return self._write("delete_record", DELETE_RECORD, workspace, kind, record_id) > 0
+
+    def move_records(self, source: str, target: str) -> None:
+        self._write("move_records", MOVE_RECORDS, target, source)

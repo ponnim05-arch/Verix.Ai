@@ -68,6 +68,16 @@ class Backend(Protocol):
 
     def move_documents(self, source: str, target: str) -> int: ...
 
+    def insert_documents(self, workspace: str, rows: list[dict]) -> None: ...
+
+    def list_records(self, workspace: str, kind: str) -> list[tuple[str, dict]]: ...
+
+    def put_records(self, workspace: str, kind: str, records: list[tuple[str, dict]]) -> None: ...
+
+    def delete_record(self, workspace: str, kind: str, record_id: str) -> bool: ...
+
+    def move_records(self, source: str, target: str) -> None: ...
+
 
 REQUEUED = "Re-queued for automatic healing"
 # Columns of the previous table layout and what they became (used by the SQLite migration).
@@ -161,11 +171,14 @@ class Store:
         self.backend = backend
 
     def save(self, workspace: str, result: DocumentResult, page_png: bytes) -> None:
-        result = ensure_derived(result)
-        verified, healed, filled, not_recoverable, processing = _counts(result)
-        self.backend.insert_document(
-            workspace,
-            {
+        self.save_many(workspace, [(result, page_png)])
+
+    def save_many(self, workspace: str, documents: "list[tuple[DocumentResult, bytes]]") -> None:
+        rows = []
+        for result, page_png in documents:
+            result = ensure_derived(result)
+            verified, healed, filled, not_recoverable, processing = _counts(result)
+            rows.append({
                 "id": result.id,
                 "filename": result.filename,
                 "result": result.model_dump(mode="json"),
@@ -175,8 +188,8 @@ class Store:
                 "filled": filled,
                 "not_recoverable": not_recoverable,
                 "processing": processing,
-            },
-        )
+            })
+        self.backend.insert_documents(workspace, rows)
 
     def get(self, workspace: str, doc_id: str) -> DocumentResult | None:
         if not _ID.fullmatch(doc_id):
@@ -259,9 +272,20 @@ class Store:
     def move(self, source: str, target: str) -> int:
         """At sign-in: the browser's finished documents, and its profile if the account has none, become the account's."""
         moved = self.backend.move_documents(source, target)
+        self.backend.move_records(source, target)
         profile = self.backend.get_profile(source)
         if profile is not None:
             if self.backend.get_profile(target) is None:
                 self.backend.put_profile(target, profile)
             self.backend.delete_profile(source)
         return moved
+
+    def records(self, workspace: str, kind: str) -> "list[tuple[str, dict]]":
+        return self.backend.list_records(workspace, kind)
+
+    def save_records(self, workspace: str, kind: str, records: "list[tuple[str, dict]]") -> None:
+        if records:
+            self.backend.put_records(workspace, kind, records)
+
+    def delete_record(self, workspace: str, kind: str, record_id: str) -> bool:
+        return self.backend.delete_record(workspace, kind, record_id)

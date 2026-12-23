@@ -30,7 +30,7 @@ def test_discount_and_shipping_absent_from_values_means_unknown_not_zero():
 
 
 def test_inputs_hold_only_the_inputs_used():
-    d = derive("tax", {"subtotal": "1,000.00", "discount": "0.00", "tax_rate": "18%", "total": "9.99", "shipping": "5.00"})
+    d = derive("tax", {"subtotal": "1,000.00", "discount": "0.00", "tax_rate": "18%", "total": "9.99", "shipping": "0.00"})
     assert set(d.inputs) == {"subtotal", "discount", "tax_rate"}
 
 
@@ -156,3 +156,8 @@ def test_rate_of_an_inclusive_price():
 ])
 def test_rate_is_not_calculated_when_it_is_not_certain(values):
     assert derive("tax_rate", values) is None
+
+
+def test_the_rate_gives_no_tax_when_delivery_is_billed():
+    """Delivery is often taxed with the goods: 18% of 3,700 is not the 720 the page charges."""
+    assert derive("tax", {"subtotal": "3,700.00", "discount": "0.00", "shipping": "300.00", "tax_rate": "18%"}) is None

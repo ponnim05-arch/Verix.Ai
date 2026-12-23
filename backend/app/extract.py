@@ -553,8 +553,8 @@ def _extract_page(words: list[Word]) -> dict[str, Candidate]:
         leads = any(tuple(tokens[: len(label)]) == label and not _followed(tokens, len(label), field)
                     for field, label in spellings)
         for field, label in spellings:
-            if field in found:
-                continue
+            if field in found and (found[field].text or field not in AMOUNT_FIELDS):
+                continue  # an amount label with nothing after it may be a column heading: a later line can still state it
             for start in range(len(line) - len(label) + 1):
                 if tuple(tokens[start : start + len(label)]) != label:
                     continue
@@ -601,10 +601,10 @@ def _extract_page(words: list[Word]) -> dict[str, Candidate]:
                 else:
                     _, y0, _, y1 = _union(label_words)
                     x0 = right + ESTIMATED_VALUE_GAP
-                    found[field] = Candidate(
+                    found.setdefault(field, Candidate(
                         field=field, text="", conf=0.0,
                         bbox=(x0, y0, x0 + ESTIMATED_VALUE_WIDTH, y1),
-                    )
+                    ))
                 break
     _split_tax(lines, found)
     _block_candidates(lines, found)
