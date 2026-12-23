@@ -82,7 +82,6 @@ export function EvidencePanel({ field, imageUrl, docName, events = [] }: Props) 
             ) : (
               <p className="evidence-none">No source region was found for this field</p>
             )}
-            <p className="muted-text evidence-note">Only page 1 of a document is read</p>
           </div>
           <dl className="evidence-values">
             {field.status === 'healed' ? (

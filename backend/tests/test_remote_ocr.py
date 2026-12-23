@@ -182,6 +182,7 @@ from pathlib import Path  # noqa: E402
 
 from app import pipeline  # noqa: E402
 from app.loader import LoadedPage  # noqa: E402
+from app import remote_ocr  # noqa: E402
 from app.remote_ocr import RemoteConfig
 
 
@@ -248,3 +249,101 @@ def test_a_service_that_does_not_answer_leaves_the_result_as_it_was_with_a_plain
     down, result, calls = _read(monkeypatch, local, None)
     assert len(calls) == 1 and pipeline.REMOTE_FAILED_WARNING in result.warnings
     assert {k: v.final_value for k, v in down.items()} == {k: v.final_value for k, v in base.items()}
+
+
+# --- a name the blurry first read disagrees on: a sharpened pass may side with the second engine, letter for letter -----
+def _read_enhanced(monkeypatch, local, remote, enhanced):
+    passes = []
+
+    def fake(image, index):
+        passes.append(index)
+        return enhanced[index] if index < len(enhanced) else []
+
+    monkeypatch.setattr(pipeline, "ocr_page_enhanced", fake)
+    fields, _, _ = _read(monkeypatch, local, remote)
+    return fields["customer_name"], passes
+
+
+def _customer(*name, conf=0.5):
+    return _line(10, "Customer", *name, conf=conf)
+
+
+def test_a_sharpened_pass_that_matches_the_second_engine_verifies_the_name(monkeypatch):
+    record, passes = _read_enhanced(
+        monkeypatch, _customer("Retesh", "Exterprses", conf=0.4), _customer("Rakesh", "Enterprises", conf=1.0),
+        [_customer("Rakesh", "Enterprses", conf=0.7), _customer("Rakesh", "Enterprises", conf=0.6)],
+    )
+    assert (record.status.value, record.final_value) == ("verified", "Rakesh Enterprises")
+    assert any("two independent OCR engines" in n for n in record.checks_passed)
+    assert passes == [0, 1]  # stops as soon as the two engines agree
+
+
+def test_a_name_no_pass_confirms_stays_unaccepted(monkeypatch):
+    record, passes = _read_enhanced(
+        monkeypatch, _customer("Retesh", "Exterprses"), _customer("Mukesh", "Enterprises", conf=1.0),
+        [_customer("Rakesh", "Enterprises"), _customer("Rakesh", "Enterprises"), _customer("Rakesh", "Enterprses")],
+    )
+    assert record.status.value == "not_recoverable"
+    assert passes == [0, 1, 2, 3]  # every pass tried, none accepted
+
+
+def test_no_extra_reading_when_the_engines_already_agree(monkeypatch):
+    record, passes = _read_enhanced(
+        monkeypatch, _customer("Rakesh", "Enterprises", conf=0.7), _customer("Rakesh", "Enterprises", conf=1.0), [],
+    )
+    assert record.status.value == "verified" and passes == []
+
+
+# --- a service on a free host sleeps: wait for it to wake, within the timeout, and nudge it early ----------------------
+PATIENT = RemoteConfig(CONFIG.url, CONFIG.token, 30.0)  # the default timeout
+
+
+def _sequence(*replies):
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        reply = replies[min(len(calls), len(replies)) - 1]
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    return calls, _client(handler)
+
+
+@pytest.fixture
+def naps(monkeypatch):
+    slept = []
+    monkeypatch.setattr(remote_ocr, "_sleep", slept.append)
+    return slept
+
+
+@pytest.mark.parametrize("starting", [httpx.Response(502), httpx.Response(503), httpx.Response(504), httpx.ConnectError("refused")])
+def test_a_service_that_is_still_starting_is_asked_again(starting, naps):
+    calls, client = _sequence(starting, starting, httpx.Response(200, json={"words": [{"text": "A", "conf": 1.0, "bbox": [1, 1, 9, 9]}]}))
+    words = remote_words(IMAGE, PATIENT, client=client)
+    assert [w.text for w in words] == ["A"] and len(calls) == 3 and len(naps) == 2
+
+
+@pytest.mark.parametrize("final", [httpx.Response(401), httpx.Response(500), httpx.ReadTimeout("slow")])
+def test_a_real_failure_is_not_retried(final, naps):
+    calls, client = _sequence(final)
+    assert remote_words(IMAGE, PATIENT, client=client) is None and len(calls) == 1 and naps == []
+
+
+def test_the_retries_stay_within_the_timeout(naps):
+    calls, client = _sequence(httpx.Response(503))
+    assert remote_words(IMAGE, RemoteConfig(CONFIG.url, CONFIG.token, 12.0), client=client) is None
+    assert sum(naps) < 12.0 and len(calls) == len(naps) + 1
+
+
+def test_waking_asks_the_health_route_without_the_secret_and_never_raises(monkeypatch):
+    seen = []
+
+    def get(url, **kwargs):
+        seen.append((url, kwargs.get("headers")))
+        raise httpx.ConnectError("asleep")
+
+    monkeypatch.setattr(remote_ocr.httpx, "get", get)
+    remote_ocr.wake(CONFIG).join(5)
+    assert seen == [("https://ocr.example.com/health", None)]

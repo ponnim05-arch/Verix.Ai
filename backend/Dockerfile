@@ -2,7 +2,7 @@ FROM python:3.13-slim
 
 # Tesseract is the OCR engine VERIX needs; libglib is required by opencv-headless.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng libglib2.0-0 \
+    && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-osd libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 10001 verix \
     && mkdir /data && chown verix /data

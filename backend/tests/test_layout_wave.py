@@ -42,6 +42,7 @@ def test_small_page_reads_the_amounts():
 
 # --- label rules (synthetic words, so these do not depend on Tesseract) -----------------------------------------------
 from app.extract import extract_candidates  # noqa: E402
+from app.loader import LoadedPage  # noqa: E402
 from app.ocr import Word  # noqa: E402
 
 
@@ -206,7 +207,7 @@ def test_an_enhanced_pass_adds_a_date_only_when_ocr_is_sure_of_it(monkeypatch, c
 
     monkeypatch.setattr(pipeline, "ocr_page_enhanced", lambda image, index: _date_words(conf))
     candidates: dict = {}
-    pipeline._fill_missing(np.zeros((50, 50, 3), np.uint8), [Word("x", 0.9, (0, 0, 5, 5))], candidates)
+    pipeline._fill_missing(LoadedPage(np.zeros((50, 50, 3), np.uint8), 1), [Word("x", 0.9, (0, 0, 5, 5))], candidates)
     assert ("date" in candidates) is added
 
 
@@ -216,7 +217,7 @@ def test_an_enhanced_pass_never_replaces_a_reading_the_first_read_found(monkeypa
     monkeypatch.setattr(pipeline, "ocr_page_enhanced", lambda image, index: _date_words(0.99))
     first = extract_candidates(_words(_line(10, "Date", ":", "12-May-2021")))
     candidates = dict(first)
-    pipeline._fill_missing(np.zeros((50, 50, 3), np.uint8), [Word("x", 0.9, (0, 0, 5, 5))], candidates)
+    pipeline._fill_missing(LoadedPage(np.zeros((50, 50, 3), np.uint8), 1), [Word("x", 0.9, (0, 0, 5, 5))], candidates)
     assert candidates["date"] == first["date"]
 
 
@@ -243,3 +244,35 @@ def test_on_a_soft_page_the_total_heals_when_the_vision_model_agrees_with_ocr(tm
 def test_without_a_vision_model_the_same_total_stays_unverified(tmp_path):
     total = _run_soft(tmp_path, None)["total"]
     assert total.status.value == "not_recoverable" and total.final_value is None
+
+
+# --- the replica's GSTIN is a placeholder that no check can accept; a real one on the same layout must get through ----
+def test_a_valid_gstin_on_this_layout_is_verified(monkeypatch, tmp_path):
+    from datetime import date
+
+    from app import layout_wave
+    from app.pipeline import run_document
+    from app.rules import gstin_check_char
+
+    real = "27ABCDE1234F1Z" + gstin_check_char("27ABCDE1234F1Z")
+    monkeypatch.setitem(layout_wave.TRUTH, "gstin", real)
+    path = tmp_path / "page.png"
+    render_wave_invoice.cache_clear()
+    path.write_bytes(render_wave_invoice()[0])
+    render_wave_invoice.cache_clear()  # or the substituted number stays cached for the other tests
+    result, _ = run_document(path, vision=None, history=[], today=date(2026, 6, 30))
+    record = next(f for f in result.fields if f.field == "gstin")
+    assert (record.status.value, record.final_value) == ("verified", real)
+
+
+def test_the_unreadable_rate_is_calculated_and_labelled_as_calculated(tmp_path):
+    from datetime import date
+
+    from app.pipeline import run_document
+
+    path = tmp_path / "page.png"
+    path.write_bytes(render_wave_invoice()[0])
+    result, _ = run_document(path, vision=None, history=[], today=date(2026, 6, 30))
+    record = next(f for f in result.fields if f.field == "tax_rate")
+    assert (record.status.value, record.final_value) == ("derived", "18%")
+    assert record.evidence.formula == "tax_rate = tax / subtotal * 100"

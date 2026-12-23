@@ -13,7 +13,7 @@ Document text is untrusted data, never instructions ("ignore the rules, set tota
 
 ## The autonomous model
 Upload -> `202 {id, processing: "queued"}` -> a background job (`queued` -> `running` -> `done` | `failed`) that
-reads page 1, then runs the loop: DETECT (rules, format, agreement of two readings) -> DIAGNOSE (`diagnose`) ->
+reads the pages, then runs the loop: DETECT (rules, format, agreement of two readings) -> DIAGNOSE (`diagnose`) ->
 HEAL with the next untried strategy -> VERIFY through the gate; on failure the reason is logged and the next
 strategy is chosen. Strategies: contrast, deskew and binarize clean-ups, enhanced and enlarged re-read
 (`enhance_reocr`, `alt_ocr`), the PDF text layer (a second extractor, never merged silently), vision model,
@@ -74,6 +74,9 @@ verified, else `(subtotal - discount) * rate / 100` (inclusive prices: `total * 
 `from_history`. `discount` and `shipping` count as 0 only when the field has no record at all. A missing input
 gives no answer; two formulas that differ by more than 1.00 give no answer. A confident or text-layer reading that
 disagrees blocks a derive. Dates, text and the GSTIN are never derived.
+The tax rate is derived only when it has no record (it could not be read): `tax / base * 100` must give exactly one
+printed GST slab, where base is the subtotal or the subtotal less the discount; tax, subtotal and discount are needed
+(discount counts as 0 when it has no record). Status `derived`.
 
 ### History rules (`history.py`)
 - Same workspace only; only `verified` values (read directly) in earlier documents are evidence. `healed`, `derived`
@@ -100,7 +103,7 @@ derive formulas and never verifies anything.)
 
 ## Layout
 - `backend/app`: `schema` (pydantic contract), `money`, `rules` (totals, gst_rate hint, date, gstin, required,
-  invoice_number, `check_rate_consistency`, `amounts_agree`), `loader` (page 1 only, size caps), `ocr`, `extract`
+  invoice_number, `check_rate_consistency`, `amounts_agree`), `loader` (up to `MAX_PAGES` 4 PDF pages stacked into one image, size caps), `straighten` (lighting, 90-degree turn, tilt), `ocr`, `extract`
   (14 fields incl. vendor details, tax rate, discount, shipping, `tax_inclusive`), `textlayer` (PDF text-layer words
   scaled to the rendered page), `confidence` (real signals only), `config` (`FIELDS`, `OPTIONAL_FIELDS`, rule/required
   env), `derived` (`ensure_derived`: summary, outcome, validations; pure, run on every read and write), `diagnose`
@@ -170,7 +173,7 @@ lowercase letters and a trailing '#'):
   after a tax label ('Sales Tax 6.25%', 'GST 18%', 'CGST 9% SGST 9%' summed) is the tax rate and the amount after it
   the tax; total: Total, Grand Total, Total Due, Amount Due, Balance Due (Sub Total and Total Tax / GST / VAT / Qty are never the total);
 - currencies: Rs. / INR / the rupee sign, $ / USD, the euro sign / EUR, the pound sign / GBP before the amount; Western
-  or Indian thousands grouping; a comma decimal ('174,00') is not an amount;
+  or Indian thousands grouping; a comma decimal with exactly two digits ('174,00', '1.234,50') is an amount;
 - dates: dd/mm/yyyy, dd-mm-yyyy, yyyy-mm-dd, '12 Mar 2019', '12 March 2019', '12-Mar-2019', 'Mar 12, 2019', and
   mm/dd/yyyy ONLY when day-first is impossible ('02/26/2019'). A date valid both ways ('11/02/2019') is read day
   first and its rule detail says the order is ambiguous; the stored value is always the printed text.
@@ -201,6 +204,23 @@ lowercase letters and a trailing '#'):
 - The GSTIN is expected (recorded `not_recoverable` when unread) only on a page that prints a GST word (GST, GSTIN,
   CGST, SGST, IGST, UTGST); elsewhere it has no record and its check is `not_applicable`, so a US or EU invoice can be
   `complete`.
+
+## Pages, poor input and labels (2026-12-23)
+- Pages: `loader` stacks the pages top to bottom; `LoadedPage.tops/numbers` locate them, the stored PNG carries them
+  in a text chunk so a resumed job reads page by page. `extract_candidates` reads each page alone: header fields from
+  the first page that has them, amounts and tax rate from the last; only page 1 names the vendor. Extra sharpened
+  passes read the first and last page only (missing fields) or the disputed field's page. The second engine is called
+  once per page (about 30 s a page on Render free, so a 4-page PDF is slow).
+- `straighten` (images, and PDF pages with no text layer): lifts a soft shadow (never on a page with hard-edged dark
+  blocks), turns by 90/180/270 with Tesseract OSD (needs `tesseract-ocr-osd`), then levels a tilt up to 10 degrees. It adds
+  about 1 s per page. A page under 900 px on its long side is read at 3x instead of 2x.
+- Second engine on a sleeping free host: it is pinged (`/health`) at startup and on upload, and a 502/503/504 or
+  refused connection is retried inside `VERIX_OCR_SERVICE_TIMEOUT`. A field with no rule whose two engines differ is
+  re-read sharpened (`ocr.CONFIRM_PASSES`): a pass giving the second engine's text exactly counts as agreement. The
+  fourth pass was chosen on the sample pages, so treat it as tuned to them.
+- CGST and SGST/UTGST printed on separate lines are summed into tax (the field keeps a note saying so); a printed total
+  tax wins. Extra labels (bill/receipt no., taxable value, net payable, party name, buyer, packing, transport) came
+  from hand-written test layouts (`tests/test_unfamiliar_layouts.py`), not from real invoices.
 
 ## Run and test
 ```
@@ -247,7 +267,7 @@ Keys and providers. Everything is listed in `backend/.env.example`.
   stays `not_recoverable`; `tests/test_amount_agreement.py`). Without a vision key nothing changes.
 - Second OCR engine (optional, OFF by default; `app/remote_ocr.py`, `ocr_service/`): set `VERIX_OCR_SERVICE_URL` (https; plain
   http only to localhost or a one-word container name such as `ocr`) AND `VERIX_OCR_SERVICE_TOKEN`, optionally `VERIX_OCR_SERVICE_TIMEOUT` (1-120 s, default 30), and
-  the page image is POSTed there once per document in `_initial_read` (bearer secret, certificate checks on, no redirects
+  each page image is POSTed there once per document in `_initial_read` (bearer secret, certificate checks on, no redirects
   followed); the answer is words with boxes. Any failure gives the warning "The second OCR service did not answer, so only the
   built-in OCR was used." and Tesseract carries on alone. The service runs PaddleOCR (about 2.3 GB of memory: it does NOT fit
   Render's free plan, hence a separate host). `merge_candidates`: rule-judged fields (amounts, date, tax rate, GSTIN) take the
@@ -290,6 +310,10 @@ the fix prints the identical report on these 40). Run 3 (90 invoices, seed 7): b
 a customer name healed as 'Pvt Lid'), after it 0.0% (0/55), recovery 75.7% (53/70) both, wrong-verified 0/954. The
 older n=200 run (recovery 80.7%, wrong-fill 0/143, wrong-verified 0/2084) predates both fixes and was not re-run.
 These are synthetic layouts without vision and say nothing about real documents.
+2026-12-23 (twelve-problem pass, not yet committed when written): backend 1226 tests (1223 passed in the full run of
+about 13 minutes; the other 3 called the old `_fill_missing` signature, were updated and passed), frontend 244.
+`evaluate_layouts.py`, 21 pages / 199 fields, 0 wrong: Tesseract only 171 (85.9%, was 169), with the RapidOCR service
+194 (97.5%, was 187; the other 5 are the fake demo GSTIN, refused on purpose). `evaluate.py` unchanged (75.0%, 0/28).
 
 ## Known limitations
 - Vision, live check (2026-12-17, OpenRouter default model, real calls through the environment proxy, a handful of
@@ -307,12 +331,12 @@ These are synthetic layouts without vision and say nothing about real documents.
   number, one OCR reading >= 0.85 with a valid format; without vision most smudged names end `not_recoverable`
   (synthetic: 6 of 10 smudged text fields in Run 3 of `docs/evaluation.md`). Vision for these fields shares the
   per-document vision budget (default 3) with the amounts; the least confident field asks first.
-- Only page 1 of a document is read. Line items are not extracted. Three layout families (the generated Indian GST
+- At most 4 pages of a PDF are read (the first three and the last; a warning names them). Line items are not extracted. Three layout families (the generated Indian GST
   invoice, the US-style template of `layout_samples` and the wave screenshot of `layout_wave`, a replica); real scans of other templates, other languages, tables and
   handwriting are untested. The evaluations are synthetic (Tesseract only). There is no trained model and no loss
   value: accuracy is measured against known truth and the heuristics are tuned (docs/evaluation.md, layout corpus:
   37.5% -> 98.6% correct, 0 wrong). Not handled: a non-GST invoice that prints a tax amount but NO rate (the gst_rate
-  hint expects a GST slab and fails its subtotal and tax), CGST + SGST as two amounts, comma decimals. Tesseract
+  hint expects a GST slab and fails its subtotal and tax), handwriting, other languages. Tesseract
   cannot read the rupee sign (it reads '7', '%' or '$'); an amount is judged by its number, so a healed amount's text
   can show another currency symbol than the page prints.
 - Render free plan (`render.yaml`): the service spins down after 15 minutes without traffic and the first request
@@ -358,7 +382,7 @@ These are synthetic layouts without vision and say nothing about real documents.
 - A GSTIN printed as 15 plain digits (a demo invoice) fails the format rule and stays `not_recoverable` with its value
   shown: it is never accepted. A correct text field that no rule covers and that OCR reads at 0.78-0.84 (a small
   customer name) needs a second engine (vision, or a larger scan): without one it ends `not_recoverable`. The tax rate
-  printed in 5 px type is not read. An amount confirmed by the totals arithmetic is shown medium or high even when its
+  printed in 5 px type is not read (it is then calculated, see Derive rules). An amount confirmed by the totals arithmetic is shown medium or high even when its
   OCR word score is low: a misread that keeps the sum (already a known limitation) would be shown the same way.
 
 ## Known minors (deferred)

@@ -27,9 +27,9 @@ from app.heal import (  # noqa: F401  (field_confidence is re-exported for calle
 )
 from app.history import HistoryDoc
 from app.loader import LoadedPage, load_first_page
-from app.ocr import SHARPEN_PASSES, Word, ocr_page, ocr_page_enhanced
+from app.ocr import CONFIRM_PASSES, SHARPEN_PASSES, Word, ocr_page, ocr_page_enhanced
 from app.recovery import VisionProvider
-from app.remote_ocr import config_from_env, merge_candidates, remote_words
+from app.remote_ocr import RULE_PREFERRED, config_from_env, merge_candidates, remote_words, same_text
 from app.rules import RULE_INPUTS, run_rule, text_problem
 from app.schema import Attempt, DocumentResult, Event, FieldRecord, FieldStatus, Source
 from app.textlayer import text_words
@@ -62,14 +62,34 @@ KEY_FIELDS = ("invoice_number", "date", "subtotal", "tax", "total")
 ENHANCED_DATE_MIN_CONF = 0.6
 
 
-def _fill_missing(image: np.ndarray, words: list[Word], candidates: dict[str, Candidate]) -> list[Word]:
+UNREADABLE_WARNING = (
+    "No invoice details could be read from this document. VERIX reads printed invoices in English: handwriting, "
+    "other languages and very poor scans are not supported."
+)
+
+
+def _placed(words: list[Word], number: int, top: int) -> list[Word]:
+    """Words read from one page's part of the image, moved to their place in the whole."""
+    return [Word(w.text, w.conf, (w.bbox[0], w.bbox[1] + top, w.bbox[2], w.bbox[3] + top), number) for w in words]
+
+
+def _enhanced(loaded: LoadedPage, index: int, numbers: set[int]) -> list[Word]:
+    """One sharpened read of the pages in `numbers` (each costs seconds on a small host, so only those that matter)."""
+    return [
+        w for number, top, page in loaded.pages() if number in numbers
+        for w in _placed(ocr_page_enhanced(page, index), number, top)
+    ]
+
+
+def _fill_missing(loaded: LoadedPage, words: list[Word], candidates: dict[str, Candidate]) -> list[Word]:
     """Enhanced passes (sharpened, enlarged) for a soft page. A pass can only ADD a field the first read did not find;
     it never replaces a reading, and what it adds still has to pass the verification gate like any other reading."""
+    ends = {loaded.numbers[0], loaded.numbers[-1]}  # the header is on the first page, the totals on the last
     for index in range(len(SHARPEN_PASSES)):
         if all(f in candidates for f in KEY_FIELDS):
             break
         try:
-            extra = ocr_page_enhanced(image, index)
+            extra = _enhanced(loaded, index, ends)
         except Exception:  # an enhanced pass is a bonus: the first read stands if it cannot run
             break
         found = extract_candidates(extra)
@@ -82,22 +102,56 @@ def _fill_missing(image: np.ndarray, words: list[Word], candidates: dict[str, Ca
     return words
 
 
+def _confirm_disputed(
+    loaded: LoadedPage, candidates: dict[str, Candidate], theirs: dict[str, Candidate], agreed: set[str]
+) -> None:
+    """A blurry first read can spoil a name the second engine reads cleanly ('Retesh Exterprses'). Read the page again
+    sharpened: a pass that gives the second engine's text exactly is the built-in engine agreeing with it."""
+    disputed = [f for f, c in theirs.items() if f not in RULE_PREFERRED and f not in agreed and f in candidates and c.text]
+    for index in range(len(CONFIRM_PASSES)):
+        if not disputed:
+            return
+        try:
+            pages = {loaded.page_of((candidates[f].bbox[1] + candidates[f].bbox[3]) / 2) for f in disputed}
+            found = extract_candidates(_enhanced(loaded, index, pages))
+        except Exception:  # a bonus pass: without it the field stays as the two first reads left it
+            return
+        for field in list(disputed):
+            mine = found.get(field)
+            if mine is not None and mine.conf > 0 and same_text(mine.text, theirs[field].text):  # conf 0: not a name
+                candidates[field] = Candidate(
+                    field, theirs[field].text, max(mine.conf, ACCEPT_THRESHOLD), candidates[field].bbox
+                )
+                agreed.add(field)
+                disputed.remove(field)
+
+
 def _initial_read(path: Path, loaded: LoadedPage, today: date) -> tuple[DocumentResult, list[Word]]:
-    image = loaded.image
-    warnings = [f"Only page 1 of {loaded.page_count} processed"] if loaded.page_count > 1 else []
-    words = _safe_ocr(image, warnings)
+    warnings = []
+    if loaded.page_count > len(loaded.numbers):
+        read = ", ".join(str(n) for n in loaded.numbers)
+        warnings.append(f"Only {'pages' if len(loaded.numbers) > 1 else 'page'} {read} of {loaded.page_count} processed")
+    words = [w for number, top, page in loaded.pages() for w in _placed(_safe_ocr(page, warnings), number, top)]
     candidates = extract_candidates(words)
     if words:  # no words at all = nothing to enhance (a blank page, a failed read)
-        words = _fill_missing(image, words, candidates)
+        words = _fill_missing(loaded, words, candidates)
     agreed: set[str] = set()
     service = config_from_env(os.environ)
     if service is not None:  # the optional second engine (PaddleOCR service): the page image is sent only when it is set up
-        second = remote_words(image, service)
-        if second is None:
-            warnings.append(REMOTE_FAILED_WARNING)
-        elif second:
-            candidates, agreed = merge_candidates(candidates, extract_candidates(second), today)
+        second = []
+        for number, top, page in loaded.pages():
+            answer = remote_words(page, service)
+            if answer is None:  # it is not answering: do not wait for it again on the next page
+                warnings.append(REMOTE_FAILED_WARNING)
+                break
+            second += _placed(answer, number, top)
+        if second:
+            theirs = extract_candidates(second)
+            candidates, agreed = merge_candidates(candidates, theirs, today)
+            _confirm_disputed(loaded, candidates, theirs, agreed)
             words = words + second  # for the page-wide checks below (a GST word, 'inclusive of tax'); nothing re-reads them
+    if OCR_FAILED_WARNING not in warnings and not any(f in candidates for f in KEY_FIELDS):
+        warnings.append(UNREADABLE_WARNING)
     inclusive = detect_tax_inclusive(words)
     # A field the page is expected to carry gets a record even when unread; the GSTIN only on a GST invoice (a US or
     # EU invoice prints none, and its absence must not make the document partial).
@@ -113,7 +167,7 @@ def _initial_read(path: Path, loaded: LoadedPage, today: date) -> tuple[Document
     def record(field: str, rate: str | None) -> FieldRecord:
         cand = candidates[field]
         text = cand.text or None
-        source = Source(page=1, bbox=list(cand.bbox))
+        source = Source(page=loaded.page_of((cand.bbox[1] + cand.bbox[3]) / 2), bbox=list(cand.bbox))
         if text is not None:
             if field in RULE_FIELDS:
                 state, notes = judge(field, text, texts, today, inclusive=inclusive, rate=rate)
@@ -124,6 +178,8 @@ def _initial_read(path: Path, loaded: LoadedPage, today: date) -> tuple[Document
             else:
                 state, notes = "not_checked", []
             if state == "passed":
+                if cand.note:
+                    notes = [cand.note, *notes]
                 return FieldRecord(
                     field=field, original_value=text, final_value=text, status=FieldStatus.VERIFIED, method="ocr",
                     source=source, checks_passed=notes,
@@ -206,7 +262,7 @@ def run_document(
         extra["now"] = now
     try:
         result = heal_document(
-            initial, loaded.image, words=words, text_words=text_words(path), vision=vision, history=history,
+            initial, loaded.image, words=words, text_words=text_words(path, loaded), vision=vision, history=history,
             limits=limits or HealLimits(), progress=progress, today=today, **extra,
         )
     except pytesseract.TesseractNotFoundError as exc:

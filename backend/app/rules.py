@@ -20,7 +20,7 @@ OPTIONAL_INPUTS: dict[str, tuple[str, ...]] = {"totals": ("discount", "shipping"
 AMOUNT_FIELDS = {"subtotal", "tax", "total", "discount", "shipping"}
 _GST_RATES = (0, 5, 12, 18, 28)
 # Rates an invoice may print (the tax_rate check); 0.25 and 3 are the special precious-goods slabs.
-_PRINTED_RATES = (Decimal("0"), Decimal("0.25"), Decimal("3"), Decimal("5"), Decimal("12"), Decimal("18"), Decimal("28"))
+PRINTED_RATES = (Decimal("0"), Decimal("0.25"), Decimal("3"), Decimal("5"), Decimal("12"), Decimal("18"), Decimal("28"))
 _GST_TOLERANCE_POINTS = Decimal("0.5")
 # Day before month first; month/day/year (US) only when the day-first reading is impossible ("02/26/2019").
 _DATE_FORMATS = (
@@ -95,7 +95,7 @@ def check_tax_rate(rate: Decimal | None) -> RuleResult:
     absent = _missing("tax_rate", fields, tax_rate=rate)
     if absent:
         return absent
-    if rate in _PRINTED_RATES:
+    if rate in PRINTED_RATES:
         return RuleResult(name="tax_rate", passed=True, detail=f"{rate:g}% is a standard GST slab", fields=fields)
     return RuleResult(name="tax_rate", passed=False, detail=f"{rate:g}% is not a standard GST slab", fields=fields)
 

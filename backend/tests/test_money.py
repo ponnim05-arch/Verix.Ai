@@ -24,7 +24,7 @@ def test_parse_amount_handles_indian_formats(text, expected):
     [
         "25,OOO", "", "abc", "Rs.", "2l,000",
         "21,186,00",  # decimal point read as a comma
-        "25.000,00",  # European grouping
+        "25.000,0", "25.00,00", "25.000,000",  # not European grouping with two decimals
         "2,5,0,0",  # stray commas
         "1,2345",
         "٢٥٠٠٠",  # non-ASCII digits
@@ -64,3 +64,18 @@ def test_parse_amount_tolerates_a_misread_currency_glyph(text, expected):
 @pytest.mark.parametrize("text", ["32,250.4%", "18%", "-%32", "%", ": ", "% ab"])
 def test_a_stray_glyph_never_makes_a_number_out_of_nothing(text):
     assert parse_amount(text) is None
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("25.000,00", Decimal("25000.00")),  # European: the dots group, the comma is the decimal point
+        ("1.234.567,89", Decimal("1234567.89")),
+        ("174,00", Decimal("174.00")),  # also what OCR makes of 174.00: the same number either way
+        ("1234,5", None),
+        ("1.234,56 €", Decimal("1234.56")),
+        ("1,234", Decimal("1234")),  # three digits after a comma are still thousands
+    ],
+)
+def test_parse_amount_reads_a_two_digit_comma_decimal(text, expected):
+    assert parse_amount(text) == expected

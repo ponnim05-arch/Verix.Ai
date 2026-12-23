@@ -510,7 +510,7 @@ class _Healer:
         old = track.record
         bbox = reading.bbox or (list(old.source.bbox) if old.source else None)
         source = old.source or (Source(page=1, bbox=bbox) if bbox else None)
-        evidence = Evidence(kind="document", page=1, bbox=bbox) if status == FieldStatus.HEALED and bbox else None
+        evidence = Evidence(kind="document", page=source.page, bbox=bbox) if status == FieldStatus.HEALED and bbox else None
         return FieldRecord(
             field=field, original_value=old.original_value, final_value=reading.text, status=status,
             method=reading.method, source=source, evidence=evidence, checks_passed=notes,
@@ -702,10 +702,8 @@ class _Healer:
             self.log(field, diag, method, reading.text, reading.conf, state, "unsuccessful", verdict)
         return False
 
-    def derive(self, field: str) -> bool:
-        if field not in self.tracks or not self.open(field) or not self.can_try(field, offline=True):
-            return False
-        track = self.tracks[field]
+    def inputs(self) -> Texts:
+        """The values a calculation may start from: verified or healed only."""
         values = {
             name: t.record.final_value for name, t in self.tracks.items()
             if name in AMOUNT_FIELDS | {"tax_rate"} and t.record.status in (FieldStatus.VERIFIED, FieldStatus.HEALED)
@@ -713,7 +711,28 @@ class _Healer:
         for optional in ("discount", "shipping"):
             if optional not in self.tracks:  # the page prints no such line
                 values[optional] = "0.00"
-        found = derive(field, values, inclusive=self.inclusive)
+        return values
+
+    def add_rate(self) -> None:
+        """A rate printed too small to read has no record at all: add one when the amounts give a certain answer."""
+        if "tax_rate" in self.tracks:
+            return
+        found = derive("tax_rate", self.inputs(), inclusive=self.inclusive)
+        if found is None:
+            return
+        record = FieldRecord(
+            field="tax_rate", original_value=None, final_value=found.value, status=FieldStatus.DERIVED,
+            method="derive", evidence=Evidence(kind="formula", formula=found.formula, inputs=found.inputs,
+                                               note="calculated from verified amounts of this document"),
+        )
+        self.tracks["tax_rate"] = _Track(record, [], [], None)
+        self.say("tax_rate", "recovery", f"Tax rate calculated from verified amounts -> {found.value}")
+
+    def derive(self, field: str) -> bool:
+        if field not in self.tracks or not self.open(field) or not self.can_try(field, offline=True):
+            return False
+        track = self.tracks[field]
+        found = derive(field, self.inputs(), inclusive=self.inclusive)
         if found is None:
             note = "it cannot be calculated, because the amounts it needs are not verified"
             if note not in track.notes:
@@ -725,10 +744,11 @@ class _Healer:
         track.tried.add(key)
         track.made += 1
         diag = self.diagnosis(field)
-        value = parse_amount(found.value)
+        number = parse_rate if field == "tax_rate" else parse_amount
+        value = number(found.value)
         clash = next((
             r for r in track.readings
-            if r.text and (amount := parse_amount(r.text)) is not None and abs(amount - value) > AGREEMENT
+            if r.text and (amount := number(r.text)) is not None and abs(amount - value) > (0 if field == "tax_rate" else AGREEMENT)
             and (r.method == "text_layer" or (r.conf is not None and r.conf >= ACCEPT_THRESHOLD))
         ), None)
         if clash is not None:  # the page clearly shows something else: calculating would replace it silently
@@ -828,13 +848,14 @@ class _Healer:
             changed = False
             for name in self.order() if self.rereads else ():
                 changed |= self.reread(name)
-            for name in DERIVABLE:
+            for name in (*DERIVABLE, "tax_rate"):
                 changed |= self.derive(name)
             for name in FIELDS:
                 if name in FILLABLE:
                     changed |= self.fill(name)
             if not changed or self.timed_out:
                 break
+        self.add_rate()
         return self.finish(before)
 
     def order(self) -> list[str]:

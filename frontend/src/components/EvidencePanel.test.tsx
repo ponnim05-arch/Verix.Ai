@@ -21,7 +21,6 @@ describe('EvidencePanel', () => {
     expect(screen.getByRole('heading', { name: 'Evidence for Total' })).toBeInTheDocument()
     expect(screen.getByRole('img', { name: 'Source region for Total in a.png' })).toBeInTheDocument()
     expect(screen.getByText('Page 1')).toBeInTheDocument()
-    expect(screen.getByText('Only page 1 of a document is read')).toBeInTheDocument()
     expect(screen.getByText('Verified')).toBeInTheDocument()
   })
 

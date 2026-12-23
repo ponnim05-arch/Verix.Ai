@@ -14,7 +14,6 @@ from pathlib import Path
 
 from typing import Annotated
 
-import cv2
 import httpx
 from fastapi.exceptions import RequestValidationError
 from fastapi import FastAPI, Header, HTTPException, Request, Response, UploadFile
@@ -37,7 +36,8 @@ from app.limits import (
 from app.loader import SUPPORTED_SUFFIXES, UnsupportedDocument
 from app.heal import HealLimits
 from app.jobs import STALE_UPLOAD_SECONDS, JobRunner, new_stub
-from app.loader import load_first_page
+from app.loader import encode_page, load_first_page
+from app.remote_ocr import config_from_env as remote_config, wake
 from app.recovery import NullVisionProvider, VisionProvider
 from app.samples import SAMPLE_NAMES, SAMPLES, render_sample
 from app.schema import DocumentResult
@@ -99,6 +99,10 @@ def create_app(
     if store is None:
         store = make_store(os.environ, data_dir)
     server_default = vision or make_provider(os.environ, client=http_client)
+
+    second_engine = remote_config(os.environ)
+    if second_engine is not None:  # a free host sleeps: start waking it now, not when the first page needs it
+        wake(second_engine)
 
     app = FastAPI(title="VERIX")
     app.state.store = store
@@ -201,15 +205,18 @@ def create_app(
             temp = uploads / f"{uuid.uuid4().hex}{suffix}"
             temp.write_bytes(data)
             try:
+                if second_engine is not None:
+                    wake(second_engine)
                 loaded = load_first_page(temp)
-                ok, png = cv2.imencode(".png", loaded.image)
-                if not ok:
-                    raise HTTPException(500, "Could not store the page image.")
+                try:
+                    png = encode_page(loaded)
+                except ValueError as exc:
+                    raise HTTPException(500, "Could not store the page image.") from exc
                 doc_id = uuid.uuid4().hex
                 with app.state.save_lock:  # count and insert as one step: two uploads cannot both take the last place
                     if app.state.max_docs and store.stats(request.state.workspace)["documents"] >= app.state.max_docs:
                         raise HTTPException(409, FULL_MESSAGE)
-                    store.save(request.state.workspace, new_stub(doc_id, filename), png.tobytes())
+                    store.save(request.state.workspace, new_stub(doc_id, filename), png)
                 collector = ErrorCollector(provider, label)
                 vision = None if isinstance(provider, NullVisionProvider) else collector  # none: steps logged as skipped
                 handed_over = True  # submit takes over the temp file and the slot, whatever happens next

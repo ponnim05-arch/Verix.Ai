@@ -8,6 +8,8 @@ the two engines' candidates become (see its docstring). Never raises.
 
 import math
 import re
+import threading
+import time
 from dataclasses import dataclass
 from datetime import date
 from urllib.parse import urlsplit
@@ -29,6 +31,10 @@ MAX_WORD_CHARS = 200
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 UNTRUSTED_CONF = ACCEPT_THRESHOLD - 0.01  # a text reading only one engine vouches for stays below the accept level
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+# A free host puts the service to sleep; while it wakes, the platform answers these. Waited out inside the timeout.
+STARTING = frozenset({502, 503, 504})
+RETRY_PAUSES = (3.0, 7.0, 15.0, 30.0)
+_sleep = time.sleep
 
 
 @dataclass(frozen=True)
@@ -82,6 +88,44 @@ def _word(raw, width: int, height: int) -> Word | None:
     return Word(text.strip(), max(0.0, min(1.0, float(conf))), (x0, y0, x1, y1))
 
 
+def wake(config: RemoteConfig) -> threading.Thread:
+    """Nudge a sleeping service (its health route needs no secret) without waiting for it. Never raises."""
+    def ping() -> None:
+        try:
+            httpx.get(f"{config.url}/health", timeout=config.timeout)
+        except Exception:  # still asleep or unreachable: the real request will say so if it matters
+            pass
+
+    thread = threading.Thread(target=ping, daemon=True, name="verix-wake-ocr")
+    thread.start()
+    return thread
+
+
+def _post(http: httpx.Client, config: RemoteConfig, png: bytes) -> httpx.Response | None:
+    """One answer from the service, asking again while it is still starting and the timeout allows."""
+    started, waited = time.monotonic(), 0.0
+
+    def left() -> float:
+        return config.timeout - max(waited, time.monotonic() - started)
+
+    for pause in (*RETRY_PAUSES, None):
+        try:
+            response = http.post(
+                f"{config.url}/ocr", content=png,
+                headers={"authorization": f"Bearer {config.token}", "content-type": "image/png"},
+                timeout=max(1.0, left()),
+            )
+        except httpx.ConnectError:
+            response = None
+        if response is not None and response.status_code not in STARTING:
+            return response
+        if pause is None or pause >= left():
+            return response
+        _sleep(pause)
+        waited += pause
+    return None
+
+
 def remote_words(image: np.ndarray, config: RemoteConfig, client: httpx.Client | None = None) -> list[Word] | None:
     """The service's words for `image` (page coordinates), or None when it could not be reached or answered badly."""
     try:
@@ -91,14 +135,11 @@ def remote_words(image: np.ndarray, config: RemoteConfig, client: httpx.Client |
         own = client is None
         http = client or httpx.Client(timeout=config.timeout)
         try:
-            response = http.post(
-                f"{config.url}/ocr", content=png.tobytes(), headers={"authorization": f"Bearer {config.token}", "content-type": "image/png"},
-                timeout=config.timeout,
-            )
+            response = _post(http, config, png.tobytes())
         finally:
             if own:
                 http.close()
-        if response.status_code != 200:
+        if response is None or response.status_code != 200:
             return None
         body = response.json()
         raw = body.get("words") if isinstance(body, dict) else None
@@ -127,6 +168,11 @@ def _plausible(field: str, text: str, today: date) -> bool:
 
 def _key(text: str) -> str:
     return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def same_text(one: str, other: str) -> bool:
+    """Two readings of a text field are the same letters and digits (case, spaces and punctuation aside)."""
+    return bool(_key(one)) and _key(one) == _key(other)
 
 
 def merge_candidates(

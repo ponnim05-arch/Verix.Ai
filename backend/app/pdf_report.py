@@ -173,7 +173,7 @@ def _actual(v: dict) -> str:
 def _section(doc: dict) -> list:
     out: list = [CondPageBreak(160), para(f"Document: {doc['filename']}", DOC_H)]
     out.append(_pairs([
-        ("Document ID", doc["id"]), ("Pages processed", "Page 1 only"), ("Outcome", doc["outcome_label"]),
+        ("Document ID", doc["id"]), ("Pages processed", doc["pages"]), ("Outcome", doc["outcome_label"]),
     ]))
     out += [*_heading("Summary", 120), _pairs(_summary_rows({**doc["summary"], "outcome_label": doc["outcome_label"]}), 2)]
 

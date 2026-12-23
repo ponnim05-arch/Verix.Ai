@@ -2,11 +2,11 @@ from decimal import Decimal
 
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from app.config import OPTIONAL_FIELDS
 from app.heal import HealLimits
-from app.pipeline import FIELDS, process_document, run_document
+from app.pipeline import FIELDS, UNREADABLE_WARNING, process_document, run_document
 from app.recovery import NullVisionProvider
 from app.confidence import ACCEPT_THRESHOLD
 from app.schema import FieldStatus
@@ -145,12 +145,12 @@ def test_blank_page_all_not_recoverable_no_crash(tmp_path):
     assert all(f.final_value is None and f.original_value is None for f in result.fields)
 
 
-def test_multipage_pdf_warns(clean_png, tmp_path):
+def test_a_two_page_pdf_is_read_in_full(clean_png, tmp_path):
     pdf = tmp_path / "two.pdf"
     first = Image.open(clean_png).convert("RGB")
     first.save(pdf, "PDF", resolution=200.0, save_all=True, append_images=[first.copy()])
     result = process_document(pdf)
-    assert any("Only page 1 of 2" in w for w in result.warnings)
+    assert not any("Only page" in w for w in result.warnings)
     assert by_field(result)["total"].status == FieldStatus.VERIFIED
 
 
@@ -464,3 +464,18 @@ def test_receipt_reads_vendor_rate_and_total_without_inventing_the_rest(tmp_path
         assert got[field].status == FieldStatus.NOT_RECOVERABLE and got[field].original_value is None, field
     # no subtotal on a receipt, so the totals check cannot run: the printed rate links tax and total instead
     assert got["total"].status == got["tax"].status == FieldStatus.VERIFIED
+
+
+# --- a page VERIX cannot read says why, instead of showing only empty fields ------------------------------------------
+def test_a_page_with_no_invoice_details_explains_what_verix_can_read(tmp_path):
+    path = tmp_path / "scribble.png"
+    image = Image.new("RGB", (900, 900), "white")
+    draw = ImageDraw.Draw(image)
+    for i in range(12):  # scrawl: no printed text at all
+        draw.line([(60 + 7 * i, 80 + 60 * i), (400, 40 + 70 * i), (820 - 9 * i, 110 + 55 * i)], fill="black", width=4)
+    image.save(path)
+    assert UNREADABLE_WARNING in process_document(path).warnings
+
+
+def test_a_readable_invoice_carries_no_such_warning(clean_png):
+    assert UNREADABLE_WARNING not in process_document(clean_png).warnings

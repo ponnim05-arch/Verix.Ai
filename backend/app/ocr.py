@@ -19,6 +19,12 @@ REGION_PAD = 4
 # no better). A 200 dpi PDF page (2339 px) is already large enough and is read as is.
 SMALL_PAGE_SIDE = 2200
 PAGE_UPSCALE = 2
+TINY_PAGE_SIDE, TINY_UPSCALE = 900, 3  # a page this small needs 3x (measured on a 550 px wide invoice: 6/8 -> 8/8)
+
+
+def _upscale(image: np.ndarray) -> int:
+    side = max(image.shape[:2])
+    return 1 if side >= SMALL_PAGE_SIDE else TINY_UPSCALE if side < TINY_PAGE_SIDE else PAGE_UPSCALE
 
 
 @dataclass(frozen=True)
@@ -26,6 +32,7 @@ class Word:
     text: str
     conf: float
     bbox: BBox
+    page: int = 1  # the document page it was read on (boxes are in the stacked image's coordinates)
 
 
 def ocr_words(image: np.ndarray, psm: int = 6, whitelist: str | None = None) -> list[Word]:
@@ -46,11 +53,12 @@ def ocr_words(image: np.ndarray, psm: int = 6, whitelist: str | None = None) -> 
 
 def ocr_page(image: np.ndarray) -> list[Word]:
     """The first, whole-page read: a small page is enlarged before Tesseract sees it; boxes come back in page space."""
-    if max(image.shape[:2]) >= SMALL_PAGE_SIDE:
+    factor = _upscale(image)
+    if factor == 1:
         return ocr_words(image)
-    big = cv2.resize(image, None, fx=PAGE_UPSCALE, fy=PAGE_UPSCALE, interpolation=cv2.INTER_CUBIC)
+    big = cv2.resize(image, None, fx=factor, fy=factor, interpolation=cv2.INTER_CUBIC)
     return [
-        Word(w.text, w.conf, tuple(round(v / PAGE_UPSCALE) for v in w.bbox))  # type: ignore[arg-type]
+        Word(w.text, w.conf, tuple(round(v / factor) for v in w.bbox))  # type: ignore[arg-type]
         for w in ocr_words(big)
     ]
 
@@ -59,6 +67,9 @@ def ocr_page(image: np.ndarray) -> list[Word]:
 # enlargement brought the fields back on blurred and re-compressed copies of the wave page. No single setting wins on
 # every copy (measured), so several are tried, one at a time, only while a key field is still missing.
 SHARPEN_PASSES = ((3.0, 1.5), (2.0, 2.0), (2.0, 1.2))  # (Gaussian sigma at 2x, amount) of an unsharp mask
+# The passes used to CONFIRM a name the second engine read: the three above plus a harder one (Lanczos enlargement),
+# picked on the softened sample page. It can only agree letter for letter, so it cannot make a wrong name easier to get.
+CONFIRM_PASSES = (*((sigma, amount, cv2.INTER_CUBIC) for sigma, amount in SHARPEN_PASSES), (1.5, 2.5, cv2.INTER_LANCZOS4))
 
 
 def _sharpen(image: np.ndarray, sigma: float, amount: float) -> np.ndarray:
@@ -66,11 +77,11 @@ def _sharpen(image: np.ndarray, sigma: float, amount: float) -> np.ndarray:
 
 
 def ocr_page_enhanced(image: np.ndarray, index: int) -> list[Word]:
-    """Pass number `index` (0 <= index < len(SHARPEN_PASSES)): the page enlarged to PAGE_UPSCALE, unsharp-masked, read
+    """Pass number `index` (0 <= index < len(CONFIRM_PASSES)): the page enlarged to PAGE_UPSCALE, unsharp-masked, read
     as one block; boxes in page space. A page that is already large is only sharpened."""
-    sigma, amount = SHARPEN_PASSES[index]
-    factor = 1 if max(image.shape[:2]) >= SMALL_PAGE_SIDE else PAGE_UPSCALE
-    big = cv2.resize(image, None, fx=factor, fy=factor, interpolation=cv2.INTER_CUBIC) if factor != 1 else image
+    sigma, amount, interpolation = CONFIRM_PASSES[index]
+    factor = _upscale(image)
+    big = cv2.resize(image, None, fx=factor, fy=factor, interpolation=interpolation) if factor != 1 else image
     return [
         Word(w.text, w.conf, tuple(round(v / factor) for v in w.bbox))  # type: ignore[arg-type]
         for w in ocr_words(_sharpen(big, sigma, amount))

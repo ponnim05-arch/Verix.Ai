@@ -129,6 +129,7 @@ def _document(result: DocumentResult) -> dict:
     return {
         "id": result.id,
         "filename": result.filename,
+        "pages": next((w for w in result.warnings if w.startswith("Only page")), "All pages"),
         "outcome": result.outcome,
         "outcome_label": OUTCOME_LABELS.get(result.outcome or "", "Unknown"),
         "summary": summary,

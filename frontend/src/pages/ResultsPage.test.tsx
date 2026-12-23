@@ -95,7 +95,6 @@ describe('ResultsPage evidence, summary and checks', () => {
     vi.mocked(api.getDocument).mockResolvedValue(rich)
     render(<ResultsPage docId="d2" />)
     expect(await screen.findByRole('heading', { name: 'Evidence for GST' })).toBeInTheDocument()
-    expect(screen.getByText('Only page 1 of a document is read')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Date' }))
     expect(screen.getByRole('heading', { name: 'Evidence for Date' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Date' })).toHaveAttribute('aria-pressed', 'true')

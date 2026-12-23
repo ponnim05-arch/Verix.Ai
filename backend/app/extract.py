@@ -3,7 +3,7 @@
 import re
 from dataclasses import dataclass
 
-from app.money import CURRENCY, parse_amount
+from app.money import CURRENCY, format_amount, parse_amount
 from app.ocr import BBox, Word
 
 # field -> label tokens (lowercase letters, and a trailing '#': "Invoice #"), matched as an exact token sequence
@@ -21,25 +21,44 @@ LABELS: dict[str, tuple[str, ...]] = {
 }
 # Extra spellings of a label ("Sub Total" is the subtotal, never the total).
 ALIASES: dict[str, tuple[tuple[str, ...], ...]] = {
-    "invoice_number": (("invoice", "#"), ("invoice#",), ("invoice", "number"), ("inv", "no"), ("inv", "#"), ("inv#",)),
-    "subtotal": (("sub", "total"),),
+    "invoice_number": (
+        ("invoice", "#"), ("invoice#",), ("invoice", "number"), ("inv", "no"), ("inv", "#"), ("inv#",),
+        ("bill", "no"), ("bill", "number"), ("bill", "#"), ("receipt", "no"), ("receipt", "number"), ("receipt", "#"),
+    ),
+    "date": (("dated",),),
+    "gstin": (("gstinuin",), ("gst", "no"), ("gst", "number")),
+    "subtotal": (
+        ("sub", "total"), ("taxable", "value"), ("taxable", "amount"), ("total", "taxable", "value"),
+        ("total", "taxable", "amount"), ("amount", "before", "tax"), ("total", "before", "tax"),
+    ),
     "tax": (("igst",), ("vat",), ("tax",)),
-    "total": (("amount", "due"), ("balance", "due")),
-    "shipping": (("freight",), ("delivery",)),
+    "total": (("amount", "due"), ("balance", "due"), ("net", "payable"), ("amount", "payable")),
+    "shipping": (
+        ("freight",), ("delivery",), ("packing", "charges"), ("packing", "", "forwarding"),
+        ("transport", "charges"), ("transportation", "charges"),
+    ),
     "vendor_phone": (("tel",), ("telephone",), ("mobile",), ("ph",)),
 }
 # Labels of a block whose value is the line UNDER the label, in the label's column (or right after it on its line):
 # "BILL TO" / "John Smith" next to a "SHIP TO" block. Never a leading label of its line.
 BLOCK_LABELS: dict[str, tuple[tuple[str, ...], ...]] = {
-    "customer_name": (("bill", "to"), ("billto",), ("billed", "to"), ("sold", "to")),
+    "customer_name": (
+        ("bill", "to"), ("billto",), ("billed", "to"), ("sold", "to"), ("party", "name"), ("buyer",), ("client",),
+    ),
 }
+# One-word block labels count only at the start of their line ("Copy for Buyer" is not a customer block).
+LEADING_ONLY = frozenset({("buyer",), ("client",)})
 BLOCK_GAP = 2  # in label heights: a wider gap ends the value (the next column) or separates the line under it
+COLUMN_GAP = 3  # in label heights: a label with a colon after a gap this wide starts a second column on the line
 # Words dropped from the front of a value: "Shipping Charges Rs. 50", "Discount (10%) Rs. 100", "Mobile No 98..."
 FILLER: dict[str, frozenset[str]] = {
     "total": frozenset({"due", "amount", "payable"}),
     "discount": frozenset({"charges", "charge", "amount"}),
     "shipping": frozenset({"charges", "charge", "fee", "fees"}),
     "vendor_phone": frozenset({"no", "number"}),
+    "customer_name": frozenset({"name"}),
+    "gstin": frozenset({"no", "number", "uin"}),
+    "date": frozenset({"of", "issue"}),
 }
 AMOUNT_FIELDS = frozenset({"subtotal", "discount", "shipping", "tax", "total"})
 _CURRENCY_WORD = re.compile(rf"^{CURRENCY}$", re.IGNORECASE)
@@ -47,7 +66,10 @@ _SEPARATOR = re.compile(r"^[:;]+$")  # a label's colon that OCR read as a word o
 # A bare invoice number printed in the page header with no label: INV-000125, INV/2024/17, INVOICE-0042.
 _INV_NO = re.compile(r"^(?:inv|invoice|bill|receipt)[-/#]?[A-Za-z0-9/-]*\d{3,}$", re.IGNORECASE)
 HEADER_LINES = 8  # an unlabelled invoice number is looked for in the first lines of the page only
-_META_LEADS = (("date",), ("invoice", "date"), ("invoice", "no"), ("invoice", "#"), ("invoice#",), ("invoice", "number"))
+_META_LEADS = (
+    ("date",), ("dated",), ("invoice", "date"), ("invoice", "no"), ("invoice", "#"), ("invoice#",), ("invoice", "number"),
+    ("bill", "no"), ("bill", "number"), ("bill", "date"), ("receipt", "no"), ("receipt", "number"),
+)
 # Table-header words that name the amount columns of a line-items table, and the field a column's TOTAL fills.
 COLUMN_FIELDS = {"rate": "subtotal", "discount": "discount", "tax": "tax"}
 HEADER_SEARCH = 14  # lines above a totals row searched for the table header (item rows are several lines tall)
@@ -81,13 +103,16 @@ _GSTIN = re.compile(r"^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$")
 MIN_LETTER_SHARE = 0.7
 # Token that, directly before a label, makes it a different label ("Due Date" is not the date).
 NOT_BEFORE: dict[str, frozenset[str]] = {
-    "date": frozenset({"due"}),
+    "date": frozenset({"due", "order", "delivery", "ship", "dispatch", "note"}),
+    "invoice_number": frozenset({"way", "eway", "po", "lr", "challan", "delivery"}),  # "E-Way Bill No", "PO Bill No"
     "total": frozenset({"sub"}),
 }
 # Token that, directly after a label, makes it something else ("Tax Invoice", "Tax ID", "VAT No" are not the tax).
 NOT_AFTER: dict[str, frozenset[str]] = {
     "tax": frozenset({"invoice", "id", "no", "number", "reg", "registration", "exempt"}),
-    "total": frozenset({"tax", "gst", "vat", "qty", "quantity", "items"}),  # "Total Tax 9.06" is the tax line
+    "total": frozenset({"tax", "gst", "vat", "qty", "quantity", "items", "taxable", "before"}),  # "Total Tax 9.06"
+    "customer_name": frozenset({"gstin", "gst", "id", "code", "no", "number", "order", "signature", "pan", "address"}),
+    "shipping": frozenset({"note", "date", "address", "to"}),  # "Delivery Note 123" is not a delivery charge
 }
 # Value region assumed when a label is found but nothing readable follows it.
 ESTIMATED_VALUE_GAP = 10
@@ -100,6 +125,7 @@ class Candidate:
     text: str
     conf: float
     bbox: BBox
+    note: str = ""  # how a value that is not printed as such was put together
 
 
 def _token(word: Word) -> str:
@@ -131,6 +157,31 @@ def _group_lines(words: list[Word]) -> list[list[Word]]:
         else:
             lines.append([word])
     return sorted(lines, key=lambda line: _center(line[0]))
+
+
+def _spellings() -> list[tuple[str, ...]]:
+    return [*LABELS.values(), *(a for group in ALIASES.values() for a in group), *(b for group in BLOCK_LABELS.values() for b in group)]
+
+
+def _opens_label(words: list[Word]) -> bool:
+    """`words` start with a known label written with its colon ("Invoice No:")."""
+    tokens = [_token(w) for w in words]
+    for label in _spellings():
+        n = len(label)
+        if tuple(tokens[:n]) == label and (words[n - 1].text.endswith(":") or (len(words) > n and words[n].text.startswith(":"))):
+            return True
+    return False
+
+
+def _columns(line: list[Word]) -> list[list[Word]]:
+    """A line holding two header columns ("GSTIN: x      Invoice No: y"), split before the second label. A label word
+    without the gap and the colon stays part of the value it is in."""
+    parts, start = [], 0
+    for i in range(1, len(line)):
+        if line[i].bbox[0] - line[i - 1].bbox[2] > COLUMN_GAP * _height(line[i]) and _opens_label(line[i:]):
+            parts.append(line[start:i])
+            start = i
+    return [*parts, line[start:]]
 
 
 def parse_rate(text: str | None) -> float | None:
@@ -235,6 +286,48 @@ def _rate_line(line: list[Word], tokens: list[str]) -> tuple[Candidate, list[Wor
     return None
 
 
+_SPLIT_TAX = (("CGST", frozenset({"cgst"})), ("SGST", frozenset({"sgst", "utgst"})))
+
+
+def _split_tax(lines: list[list[Word]], found: dict[str, Candidate]) -> None:
+    """CGST and SGST (or UTGST) on a line each: the tax is the two amounts added, the rate the two rates added. If one
+    amount is unreadable, no tax is read at all: half of it must never stand as the tax."""
+    parts = []
+    for name, names in _SPLIT_TAX:
+        others = frozenset().union(*(n for _, n in _SPLIT_TAX)) - names
+        for line in lines:
+            tokens = [_token(w) for w in line]
+            at = next((i for i, t in enumerate(tokens) if t in names), None)
+            if at is None or others & set(tokens):  # both on one line: the rate line already adds them
+                continue
+            rest = line[at + 1 :]
+            percent = [w for w in rest if _PERCENT.match(w.text)]
+            if percent or any(_has_digit(w) for w in rest):  # a header cell ("CGST") has neither
+                amount = rest[-1] if rest and _is_amount(rest[-1]) else None
+                parts.append((name, line, amount, percent[0] if percent else None))
+                break
+    if len(parts) != 2:
+        return
+    half_lines = [line for _, line, _, _ in parts]
+    tax = found.get("tax")
+    if tax and not any(_union(line)[1] <= (tax.bbox[1] + tax.bbox[3]) / 2 <= _union(line)[3] for line in half_lines):
+        return  # the page prints the whole tax on a line of its own ("Total GST"): that is the reading
+    words = [w for line in half_lines for w in line]
+    amounts = [amount for _, _, amount, _ in parts]
+    if all(amounts):
+        total = sum(parse_amount(a.text) for a in amounts)
+        note = "tax is " + " + ".join(f"{name} {a.text}" for name, _, a, _ in parts)
+        found["tax"] = Candidate("tax", format_amount(total), min(a.conf for a in amounts), _union(amounts), note)
+    else:
+        found["tax"] = Candidate("tax", "", 0.0, _union(words))
+    rates = [rate for _, _, _, rate in parts]
+    if all(rates):
+        total_rate = sum(float(_PERCENT.match(r.text).group(1)) for r in rates)
+        found["tax_rate"] = Candidate("tax_rate", f"{total_rate:g}%", min(r.conf for r in rates), _union(rates))
+    else:
+        found.pop("tax_rate", None)  # one half's rate is not the rate
+
+
 def _followed(tokens: list[str], end: int, field: str) -> bool:
     """The token after a label (at `end`) turns it into another label ("Tax Invoice", "VAT No")."""
     return end < len(tokens) and tokens[end] in NOT_AFTER.get(field, frozenset())
@@ -252,10 +345,8 @@ def _is_title(tokens: list[str]) -> bool:
 def _line_has_label(line: list[Word], tokens: list[str]) -> bool:
     if any(_EMAIL.match(w.text.strip("<>(),;:")) for w in line) or _rate_line(line, tokens):
         return True
-    spellings = [label for label in LABELS.values()] + [a for aliases in ALIASES.values() for a in aliases]
-    spellings += [b for blocks in BLOCK_LABELS.values() for b in blocks]
     return any(
-        tuple(tokens[i : i + len(label)]) == label for label in spellings for i in range(len(tokens) - len(label) + 1)
+        tuple(tokens[i : i + len(label)]) == label for label in _spellings() for i in range(len(tokens) - len(label) + 1)
     )
 
 
@@ -322,10 +413,13 @@ def _block_candidates(lines: list[list[Word]], found: dict[str, Candidate]) -> N
         for index, line in enumerate(lines):
             tokens = [_token(w) for w in line]
             at = next(((s, n) for n in (len(b) for b in labels) for s in range(len(tokens) - n + 1)
-                       if tuple(tokens[s : s + n]) in labels), None)
+                       if tuple(tokens[s : s + n]) in labels and not _followed(tokens, s + n, field)
+                       and (s == 0 or tuple(tokens[s : s + n]) not in LEADING_ONLY)), None)
             if at is None:
                 continue
-            value = _block_value(lines, index, line[at[0] : at[0] + at[1]])
+            value = _block_value(lines, index, line[at[0] : at[0] + at[1]]) or []
+            while value and (_SEPARATOR.match(value[0].text) or _token(value[0]) in FILLER.get(field, frozenset())):
+                value = value[1:]  # "Party Name : Kumar"
             if value:
                 found[field] = _candidate(field, value)
                 if not _looks_like_name(value):  # an address or a date where the name should be: never accepted
@@ -383,7 +477,28 @@ def _vendor_header(lines: list[list[Word]]) -> dict[str, Candidate]:
     return out
 
 
+LATEST_WINS = AMOUNT_FIELDS | {"tax_rate"}  # over several pages the summary at the end states the amounts
+FIRST_PAGE_ONLY = frozenset({"vendor_name", "vendor_address"})  # the first line of a later page is not the vendor
+
+
 def extract_candidates(words: list[Word]) -> dict[str, Candidate]:
+    """The labelled values of a document, read page by page. Header fields come from the first page that has them,
+    amounts from the last one that does (a page-1 "total carried forward" is not the invoice total)."""
+    numbers = sorted({w.page for w in words})
+    if len(numbers) <= 1:
+        return _extract_page(words)
+    merged: dict[str, Candidate] = {}
+    for index, number in enumerate(numbers):
+        for field, candidate in _extract_page([w for w in words if w.page == number]).items():
+            if field in FIRST_PAGE_ONLY and index:
+                continue
+            held = merged.get(field)
+            if held is None or (candidate.text and (field in LATEST_WINS or not held.text)):
+                merged[field] = candidate
+    return merged
+
+
+def _extract_page(words: list[Word]) -> dict[str, Candidate]:
     found: dict[str, Candidate] = {}
     lines = _group_lines(words)
     for line in lines:
@@ -392,7 +507,7 @@ def extract_candidates(words: list[Word]) -> dict[str, Candidate]:
             if "vendor_email" not in found and _EMAIL.match(email):
                 found["vendor_email"] = Candidate("vendor_email", email, word.conf, word.bbox)
     totals_rows: list[tuple[int, list[Word]]] = []
-    for line_no, line in enumerate(lines):
+    for line_no, line in [(n, part) for n, whole in enumerate(lines) for part in _columns(whole)]:
         tokens = [_token(w) for w in line]
         if _is_title(tokens):
             continue  # "TAX INVOICE" is the page title, not the tax line
@@ -464,6 +579,7 @@ def extract_candidates(words: list[Word]) -> dict[str, Candidate]:
                         bbox=(x0, y0, x0 + ESTIMATED_VALUE_WIDTH, y1),
                     )
                 break
+    _split_tax(lines, found)
     _block_candidates(lines, found)
     for index, row in totals_rows:
         _column_totals(lines, index, row, found)
@@ -473,6 +589,6 @@ def extract_candidates(words: list[Word]) -> dict[str, Candidate]:
             if bare is not None:
                 found["invoice_number"] = _candidate("invoice_number", [bare])
                 break
-    for name, candidate in _vendor_header(lines).items():
+    for name, candidate in _vendor_header([_columns(line)[0] for line in lines]).items():  # the vendor block is left
         found.setdefault(name, candidate)
     return found

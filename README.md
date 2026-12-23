@@ -30,7 +30,10 @@ When a related document arrives later, earlier documents with open fields are re
 A printed amount and a calculated one agree only within 0.01, or within 0.50 when the printed total is a whole number.
 
 Fields: invoice number, date, vendor name, address, phone and e-mail, GSTIN, customer name, subtotal, discount,
-shipping, tax rate, tax and total (page 1 only; line items are not extracted).
+shipping, tax rate, tax and total (line items are not extracted).
+
+A PDF of several pages is read as one document (header from the first page, amounts from the last; up to 4 pages:
+the first three and the last). Sideways, upside-down, tilted and shadowed images are straightened first.
 
 ## Install
 
@@ -203,7 +206,7 @@ cd frontend && npx tsc -b && npm run lint && npm test && npm run build
 
 ## Limitations
 
-- Page 1 only; line items are not extracted; one currency (Rs.); real scans, other languages, tables and handwriting are untested.
+- At most 4 pages of a PDF; line items are not extracted. Printed invoices in English only: handwriting and other languages are not supported, and a page with no readable invoice details says so. Real scans are untested.
 - The vision providers have never run live from this workspace; the vision strategy is tested with stubs only.
 - Jobs run in threads of one process. The live site serves the frontend on Vercel and proxies `/api/` (frontend/nginx.conf) to a free Render service whose documents are kept in Turso (`render.yaml`). On any host whose disk is ephemeral and whose background threads are frozen after the response (Vercel functions), set `VERIX_INLINE_JOBS=1`; otherwise use a long-running process with Turso or a persistent volume.
 - A vendor name that contains a street word (Street, Road, St) is rejected as a name; a misread within 0.01 (or 0.50 of a whole-number total) is still accepted.

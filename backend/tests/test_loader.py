@@ -62,7 +62,7 @@ def test_ground_truth_matches_printed_strings(tmp_path):
     }
 
 
-def test_pdf_renders_only_the_first_page_but_counts_all(tmp_path, monkeypatch):
+def test_a_long_pdf_renders_only_the_pages_it_reads_but_counts_all(tmp_path, monkeypatch):
     import pymupdf
 
     pdf = tmp_path / "many.pdf"
@@ -77,7 +77,7 @@ def test_pdf_renders_only_the_first_page_but_counts_all(tmp_path, monkeypatch):
     )
     loaded = load_first_page(pdf)
     assert loaded.page_count == 60
-    assert rendered == [0]
+    assert rendered == [0, 1, 2, 59]  # never all 60
 
 
 def test_oversized_pdf_page_is_rejected_before_rendering(tmp_path):

@@ -1,5 +1,7 @@
 from decimal import Decimal
 
+import pytest
+
 from app.derive import Derived, derive
 from app.money import parse_amount
 
@@ -98,7 +100,7 @@ def test_never_derives_date_text_or_gstin():
     everything = {"subtotal": "1,000.00", "tax": "180.00", "total": "1,180.00", "tax_rate": "18%", **ZERO,
                   "date": "2025-01-01", "invoice_number": "INV-1", "gstin": "27AAPFU0939F1ZV", "vendor_name": "Acme"}
     for field in ("date", "invoice_number", "gstin", "vendor_name", "vendor_address", "vendor_phone",
-                  "vendor_email", "customer_name", "discount", "shipping", "tax_rate"):
+                  "vendor_email", "customer_name", "discount", "shipping"):
         assert derive(field, everything) is None
 
 
@@ -118,3 +120,39 @@ def test_tax_from_the_printed_amounts_is_exact_and_preferred():
 
 def test_tax_formulas_that_disagree_give_no_answer():
     assert derive("tax", {"total": "1,300.00", "subtotal": "1,000.00", "discount": "0.00", "shipping": "0.00", "tax_rate": "18%"}) is None
+
+
+# --- the rate itself, when the printed "18%" cannot be read ----------------------------------------------------------
+def test_rate_from_tax_and_subtotal():
+    d = derive("tax_rate", {"tax": "180.00", "subtotal": "1,000.00", "discount": "0.00"})
+    assert d.value == "18%"
+    assert d.formula == "tax_rate = tax / subtotal * 100"
+    assert d.inputs == {"tax": "180.00", "subtotal": "1,000.00"}
+
+
+def test_rate_uses_the_discounted_base_when_only_that_one_is_a_slab():
+    d = derive("tax_rate", {"tax": "144.00", "subtotal": "1,000.00", "discount": "200.00"})
+    assert d.value == "18%"
+    assert d.formula == "tax_rate = tax / (subtotal - discount) * 100"
+
+
+def test_rate_on_the_full_subtotal_when_tax_was_worked_out_before_the_discount():
+    assert derive("tax_rate", {"tax": "5,270.4", "subtotal": "29,280", "discount": "2,800"}).value == "18%"
+
+
+def test_rate_of_an_inclusive_price():
+    d = derive("tax_rate", {"tax": "180.00", "subtotal": "1,180.00", "discount": "0.00"}, inclusive=True)
+    assert d.value == "18%"
+
+
+@pytest.mark.parametrize("values", [
+    {"tax": "170.00", "subtotal": "1,000.00", "discount": "0.00"},    # 17%: not a slab, nothing is rounded to one
+    {"tax": "90.00", "subtotal": "1,000.00", "discount": "0.00"},     # CGST alone (9%): half the tax is not the rate
+    {"tax": "144.00", "subtotal": "1,200.00", "discount": "400.00"},  # 12% of 1,200 and 18% of 800: two answers
+    {"tax": "1", "subtotal": "6", "discount": "0.00"},                # whole rupees: 12% and 18% both round to 1
+    {"tax": "180.00", "subtotal": "1,000.00"},                        # discount unknown
+    {"tax": "180.00", "subtotal": "0.00", "discount": "0.00"},
+    {"subtotal": "1,000.00", "discount": "0.00"},
+])
+def test_rate_is_not_calculated_when_it_is_not_certain(values):
+    assert derive("tax_rate", values) is None
