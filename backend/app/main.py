@@ -21,7 +21,7 @@ from fastapi import FastAPI, Form, Header, HTTPException, Query, Request, Respon
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from app import business, business_export, products, profit, signin, spreadsheet
+from app import assistant, business, business_export, gst, insights, llm, products, profit, search, signin, spreadsheet
 from app.embed import embed_names
 from app.events import iso_utc
 from app.currency import CODES
@@ -59,6 +59,7 @@ MAX_EXPENSES = 2000
 UPLOAD_OVERHEAD_BYTES = 64 * 1024  # multipart framing around the file
 EXPORT_FORMATS = {"json": "application/json", "csv": "text/csv; charset=utf-8", "pdf": "application/pdf"}
 BUSY_MESSAGE = "The server is busy. Try again in a moment."
+QUESTIONS_PER_10MIN = 40  # per workspace
 SIGN_INS_PER_10MIN = 60  # per client address: each one makes this server ask Google
 RATE_MESSAGE = "Too many uploads. Wait a few minutes and try again."
 FULL_MESSAGE = "This workspace holds the maximum number of documents. Delete some documents and try again."
@@ -146,6 +147,13 @@ class ApartIn(BaseModel):
     keys: Annotated[list[Name], Field(min_length=2, max_length=2)]
 
 
+class QuestionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=300)]
+    year: Annotated[int, Field(ge=1900, le=2200)] | None = None
+
+
 def _is_https(request: Request) -> bool:
     forwarded = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
     return request.url.scheme == "https" or forwarded == "https"
@@ -183,6 +191,7 @@ def create_app(
     upload_limiter = SlidingWindowLimiter(limit_from_env(os.environ))
     ip_limiter = SlidingWindowLimiter(ip_limit_from_env(os.environ))
     signin_limiter = SlidingWindowLimiter(SIGN_INS_PER_10MIN)
+    question_limiter = SlidingWindowLimiter(QUESTIONS_PER_10MIN)
     trust_proxy = trust_proxy_from_env(os.environ)
     runner = JobRunner(
         store, HealLimits.from_env(os.environ), inline=inline_jobs, slots=app.state.ocr_slots, uploads=uploads,
@@ -465,6 +474,8 @@ def create_app(
         workspace = request.state.workspace
         return business.as_rows(business.judge(store.entries(workspace), store.profile(workspace)))
 
+    Year = Annotated[int | None, Query(ge=1900, le=2200)]
+
     def judged_of(workspace: str) -> list[business.Judged]:
         return business.judge(store.entries(workspace), store.profile(workspace))
 
@@ -527,8 +538,6 @@ def create_app(
                 store.save_many(workspace, [(d, b"") for d in new])
         return {"added": len(new), "already": len(found) - len(new), "skipped": skipped[:100], "skipped_count": len(skipped)}
 
-    Year = Annotated[int | None, Query(ge=1900, le=2200)]
-
     def profit_of(workspace: str, year: int | None) -> dict:
         return profit.build(
             judged_of(workspace), products.Catalogue(store.records(workspace, "product")), store.records(workspace, "expense"),
@@ -537,6 +546,64 @@ def create_app(
     @app.get("/api/business/profit")
     def business_profit(request: Request, year: Year = None) -> dict:
         return profit_of(request.state.workspace, year)
+
+    def insights_of(workspace: str, year: int | None) -> tuple[dict, dict, list[dict]]:
+        entries, who, today = store.entries(workspace), store.profile(workspace), date.today()
+        report = business.build_report(entries, who, year, today)
+        made = profit_of(workspace, report["year"])
+        return report, made, insights.explain(business.judge(entries, who), report, made)
+
+    def writer(provider: VisionProvider) -> assistant.Ask | None:
+        if not llm.usable(provider):
+            return None
+        return lambda system, user: llm.ask(provider, system, user, http_client)
+
+    def count_question(request: Request) -> None:
+        wait = question_limiter.hit(request.state.workspace) or ip_limiter.hit(address_of(request))
+        if wait is not None:
+            raise HTTPException(429, "Too many questions. Wait a few minutes and try again.", headers={"Retry-After": str(wait)})
+
+    @app.get("/api/business/insights")
+    def business_insights(request: Request, year: Year = None) -> dict:
+        report, _, sentences = insights_of(request.state.workspace, year)
+        return {"label": report["label"], "sentences": sentences}
+
+    @app.post("/api/business/ask")
+    def ask_about_business(
+        request: Request, body: QuestionIn,
+        x_vision_provider: Annotated[str | None, Header()] = None,
+        x_vision_key: Annotated[str | None, Header()] = None,
+        x_vision_model: Annotated[str | None, Header()] = None,
+    ) -> dict:
+        ask = writer(choose_vision(x_vision_provider, x_vision_key, x_vision_model)[0])
+        if ask is None:
+            return {"answer": None, "problem": None, "needs_key": True}
+        count_question(request)
+        workspace = request.state.workspace
+        report, made, sentences = insights_of(workspace, body.year)
+        before = business.build_report(store.entries(workspace), store.profile(workspace), report["year"] - 1, date.today())
+        given = assistant.figures(report, before, made, sentences)
+        return {**assistant.about_business(body.question, given, ask), "needs_key": False}
+
+    @app.post("/api/gst/ask")
+    def ask_about_gst(
+        request: Request, body: QuestionIn,
+        x_vision_provider: Annotated[str | None, Header()] = None,
+        x_vision_key: Annotated[str | None, Header()] = None,
+        x_vision_model: Annotated[str | None, Header()] = None,
+    ) -> dict:
+        ask = writer(choose_vision(x_vision_provider, x_vision_key, x_vision_model)[0])
+        count_question(request)
+        return {**assistant.about_gst(body.question, gst.search(body.question), ask), "needs_key": ask is None}
+
+    @app.post("/api/business/search")
+    def search_invoices(request: Request, body: QuestionIn) -> dict:
+        count_question(request)
+        workspace = request.state.workspace
+        judged = judged_of(workspace)
+        found = search.find(store, workspace, [j.entry for j in judged], body.question)
+        rows = {r["id"]: r for r in business.as_rows(judged)}
+        return {"entries": [rows[i] for i in found["ids"]], "by_meaning": found["by_meaning"], "pending": found["pending"]}
 
     @app.get("/api/business/expenses")
     def list_expenses(request: Request) -> list[dict]:
