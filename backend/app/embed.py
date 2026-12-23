@@ -76,6 +76,23 @@ def _model() -> _Model | None:
         return None
 
 
+_known: dict[str, np.ndarray] = {}  # product names come back on every page load: at most 5000 are kept
+
+
+def embed_names(texts: list[str]) -> np.ndarray | None:
+    """`embed` for short names that are asked for again and again."""
+    missing = [t for t in dict.fromkeys(texts) if t not in _known]
+    if missing:
+        fresh = embed(missing)
+        if fresh is None:
+            return None
+        if len(_known) > 5000:
+            _known.clear()
+            return embed(texts)
+        _known.update(zip(missing, fresh))
+    return np.stack([_known[t] for t in texts]) if texts else embed([])
+
+
 def available() -> bool:
     with _lock:
         return _model() is not None

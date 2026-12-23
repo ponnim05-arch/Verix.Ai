@@ -208,12 +208,18 @@ def _figures(items: list[Judged]) -> dict:
     }
 
 
-def _change(now: list[Judged], before: list[Judged]) -> str | None:
-    """The change in percent, one decimal. None when either month has no invoices or the earlier one nets to zero."""
-    old, new = sum(j.net for j in before), sum(j.net for j in now)
-    if not now or not before or old == 0:
+def _change_of(new: Decimal | None, old: Decimal | None) -> str | None:
+    """The change in percent, one decimal. None when either is unknown or the earlier one is zero."""
+    if new is None or not old:
         return None
     return str(((new - old) / abs(old) * 100).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+
+
+def _change(now: list[Judged], before: list[Judged]) -> str | None:
+    """None when either month has no invoices or the earlier one nets to zero."""
+    if not now or not before:
+        return None
+    return _change_of(sum((j.net for j in now), Decimal(0)), sum((j.net for j in before), Decimal(0)))
 
 
 def _back(month: str, months: int) -> str:

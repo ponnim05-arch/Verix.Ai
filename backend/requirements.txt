@@ -10,3 +10,6 @@ numpy
 httpx
 cryptography>=42
 reportlab>=4
+onnxruntime
+openpyxl
+defusedxml

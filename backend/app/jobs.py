@@ -340,7 +340,7 @@ def _retry_one(store: Store, workspace: str, doc_id: str, limits: HealLimits, hi
         return 0
     history = load_history(store, workspace, doc_id, history_max) if history_max else []
     png = store.image_bytes(workspace, doc_id)
-    if not history or png is None:
+    if not history or not png:
         return 0
     image = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
     if image is None:

@@ -10,6 +10,7 @@ import threading
 import time
 import uuid
 from datetime import date, datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 
 from typing import Annotated, Literal
@@ -20,7 +21,9 @@ from fastapi import FastAPI, Form, Header, HTTPException, Query, Request, Respon
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from app import business, business_export, signin
+from app import business, business_export, products, profit, signin, spreadsheet
+from app.embed import embed_names
+from app.events import iso_utc
 from app.currency import CODES
 from app.db import DocumentSummary, StorageUnavailable, Store
 from app.export import to_csv
@@ -51,6 +54,8 @@ from app.vision import ErrorCollector, InvalidVisionSettings, make_provider, pro
 
 log = logging.getLogger("verix.api")
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
+MAX_IMPORT_BYTES = 5 * 1024 * 1024
+MAX_EXPENSES = 2000
 UPLOAD_OVERHEAD_BYTES = 64 * 1024  # multipart framing around the file
 EXPORT_FORMATS = {"json": "application/json", "csv": "text/csv; charset=utf-8", "pdf": "application/pdf"}
 BUSY_MESSAGE = "The server is busy. Try again in a moment."
@@ -110,6 +115,35 @@ class BusinessIn(BaseModel):
     section: Section | None = None
     kind: DocumentKind = "invoice"
     currency: Currency | None = None
+
+
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+
+
+class ProductIn(BaseModel):
+    """These item names are one product."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    keys: Annotated[list[Name], Field(min_length=1, max_length=500)]
+    name: Name
+    department: Annotated[str, StringConstraints(strip_whitespace=True, max_length=60)] | None = None
+    use: Literal["stock", "service", "own_use"] = "stock"
+
+
+class ExpenseIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    date: date
+    category: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+    amount: Annotated[Decimal, Field(gt=0, le=10**10, decimal_places=2)]
+    note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ""
+
+
+class ApartIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    keys: Annotated[list[Name], Field(min_length=2, max_length=2)]
 
 
 def _is_https(request: Request) -> bool:
@@ -431,7 +465,99 @@ def create_app(
         workspace = request.state.workspace
         return business.as_rows(business.judge(store.entries(workspace), store.profile(workspace)))
 
+    def judged_of(workspace: str) -> list[business.Judged]:
+        return business.judge(store.entries(workspace), store.profile(workspace))
+
+    @app.get("/api/business/products")
+    def list_products(request: Request) -> dict:
+        workspace = request.state.workspace
+        catalogue = products.Catalogue(store.records(workspace, "product"))
+        rows = products.overview(judged_of(workspace), catalogue)
+        products.suggest(rows, {frozenset(d["keys"]) for _, d in store.records(workspace, "apart")}, embed_names)
+        return {
+            "products": rows, "departments": sorted({p.department for p in catalogue.products if p.department}, key=str.lower),
+        }
+
+    @app.put("/api/business/products", status_code=204)
+    def save_product(request: Request, body: ProductIn) -> Response:
+        workspace = request.state.workspace
+        keys = [products.key(k) for k in body.keys]
+        if not all(keys):
+            raise HTTPException(422, "The request is not valid.")
+        write, gone = products.save(store.records(workspace, "product"), keys, body.name, body.department or None, body.use)
+        store.save_records(workspace, "product", write)
+        for record_id in gone:
+            store.delete_record(workspace, "product", record_id)
+        return Response(status_code=204)
+
+    @app.post("/api/business/products/apart", status_code=204)
+    def keep_apart(request: Request, body: ApartIn) -> Response:
+        store.save_records(request.state.workspace, "apart", [(uuid.uuid4().hex, {"keys": [products.key(k) for k in body.keys]})])
+        return Response(status_code=204)
+
+    @app.post("/api/business/import")
+    def import_spreadsheet(request: Request, file: UploadFile, section: Annotated[Section, Form()]) -> dict:
+        """The invoices of an Excel or CSV file, stored as ordinary documents. Running the same file again adds nothing."""
+        workspace = request.state.workspace
+        original = Path(file.filename or "import").name[:120]
+        suffix = Path(original).suffix.lower()
+        if suffix not in spreadsheet.SUFFIXES:
+            raise HTTPException(415, "Use an Excel file (.xlsx) or a CSV file.")
+        data = file.file.read(MAX_IMPORT_BYTES + 1)
+        if len(data) > MAX_IMPORT_BYTES:
+            raise HTTPException(413, "A spreadsheet can be at most 5 MB.")
+        wait = ip_limiter.hit(address_of(request)) or upload_limiter.hit(workspace)
+        if wait is not None:
+            raise HTTPException(429, RATE_MESSAGE, headers={"Retry-After": str(wait)})
+        profile = {**business.DEFAULT_PROFILE, **(store.profile(workspace) or {})}
+        now = datetime.now(timezone.utc)
+        try:
+            found, skipped = spreadsheet.read(
+                data, original, suffix, section, profile["name"], profile["currency"], now.date(), iso_utc(now))
+        except spreadsheet.SpreadsheetError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        with app.state.save_lock:
+            stored = store.entries(workspace)
+            have = {e.content_hash for e in stored}
+            new = [d for d in found if d.content_hash not in have]
+            limit = app.state.max_docs_signed_in if request.state.session else app.state.max_docs
+            if limit and len(stored) + len(new) > limit:
+                raise HTTPException(409, FULL_MESSAGE)
+            if new:
+                store.save_many(workspace, [(d, b"") for d in new])
+        return {"added": len(new), "already": len(found) - len(new), "skipped": skipped[:100], "skipped_count": len(skipped)}
+
     Year = Annotated[int | None, Query(ge=1900, le=2200)]
+
+    def profit_of(workspace: str, year: int | None) -> dict:
+        return profit.build(
+            judged_of(workspace), products.Catalogue(store.records(workspace, "product")), store.records(workspace, "expense"),
+            store.profile(workspace), year, date.today())
+
+    @app.get("/api/business/profit")
+    def business_profit(request: Request, year: Year = None) -> dict:
+        return profit_of(request.state.workspace, year)
+
+    @app.get("/api/business/expenses")
+    def list_expenses(request: Request) -> list[dict]:
+        found = [{"id": i, **d} for i, d in store.records(request.state.workspace, "expense")]
+        return sorted(found, key=lambda e: (e["date"], e["id"]), reverse=True)
+
+    @app.post("/api/business/expenses", status_code=201)
+    def add_expense(request: Request, body: ExpenseIn) -> dict:
+        workspace = request.state.workspace
+        if len(store.records(workspace, "expense")) >= MAX_EXPENSES:
+            raise HTTPException(409, "There is no room for more expenses. Delete some old ones.")
+        record_id = uuid.uuid4().hex
+        data = {**body.model_dump(mode="json"), "amount": f"{body.amount:.2f}"}
+        store.save_records(workspace, "expense", [(record_id, data)])
+        return {"id": record_id, **data}
+
+    @app.delete("/api/business/expenses/{expense_id}", status_code=204)
+    def delete_expense(request: Request, expense_id: str) -> Response:
+        if not store.delete_record(request.state.workspace, "expense", expense_id):
+            raise HTTPException(404, "Expense not found.")
+        return Response(status_code=204)
 
     @app.get("/api/business/report")
     def business_report(request: Request, year: Year = None) -> dict:
@@ -512,7 +638,7 @@ def create_app(
     @app.get("/api/documents/{doc_id}/image")
     def get_image(request: Request, doc_id: str) -> Response:
         png = store.image_bytes(request.state.workspace, doc_id)
-        if png is None:
+        if not png:  # none, or an invoice that came from a spreadsheet
             raise HTTPException(404, "Image not found.")
         return Response(content=png, media_type="image/png")
 
