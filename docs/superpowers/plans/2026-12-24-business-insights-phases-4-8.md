@@ -14,7 +14,7 @@
 | Item lists | Used only when they add up to the invoice (`subtotal`, less discount, or total with one tax rate) | "No wrong item is marked verified" |
 | Item value | Its share of the invoice's amount before tax | Departments then add up to the sales figure; what is left is shown as "without an item list" |
 | Cost of goods sold | Average purchase cost of the product up to the sale date | Simple, standard, explainable. A sold item with no known cost is listed, never taken as free |
-| Spreadsheet import | One row per item (or per invoice); becomes ordinary documents with method `import` | Reuses duplicates, sections, reports, deletion |
+| Spreadsheet import | One row per item (or per invoice); becomes ordinary documents with method `spreadsheet` | Reuses duplicates, sections, reports, deletion |
 | GST rates | 40% added (GST 2.0, from 22 September 2025); 12% and 28% stay for older invoices | PIB, 30 June 2026 |
 
 ## Phase 4: `embed.py`, `items.py`, `products.py`, `spreadsheet.py`; items on the document page; Products page
@@ -26,3 +26,17 @@
 ## Trial data
 The plan asked for 10 REAL invoices before item lists. None were provided, so the trial uses synthetic tables in several
 layouts and says so wherever results are quoted.
+
+## Results (2026-12-23, SYNTHETIC invoices only)
+- Shop of `tests/item_shop.py`, from pictures to profit: 11 of 11 item lists right, profit 36,050 gross and 23,550 net as added by
+  hand, with Tesseract alone and in the Docker version with PaddleOCR. The older 25-invoice set still matches its hand sums.
+- `evaluate_layouts.py` and `evaluate.py`: reports identical to the ones before phase 4.
+- GST search: the right passage for 35 of 40 questions, nothing for 10 of 10 questions about something else.
+- Real AI calls (NVIDIA, default model, invented figures): two kinds of wrong answer were found and fixed. A false sentence made of
+  two real numbers is now refused (`untrue_changes`); a law passage cut inside a list lost its "not" (`whole` in the build
+  script). A checked answer can still be wrong in words, so the passages and a disclaimer are always shown.
+- Memory: 317 MB peak in one process with the search model loaded (Render free: 512 MB). Real libSQL server: passed.
+
+## Not done
+- Real shop invoices; Google sign-in with a real client; profit in the PDF and CSV report (it is on the page only).
+- Before a merge: a backup of the live Turso database, because the new version adds a column (`facts`) and two tables (`profiles`, `records`) to it.
