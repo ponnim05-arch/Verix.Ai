@@ -2,7 +2,7 @@
 
 VERIX is an autonomous, self-healing document-verification app (invoices first). You upload a document and the
 agent reads it, fills missing details, clarifies unclear data, checks its own work and heals its own mistakes.
-No person reviews, approves, corrects or types a value (the business part takes only a profile, a section and a kind). The design is in
+No person reviews, approves, corrects or types a value (the business part takes only a profile, a section and a kind, plus product names, departments and expenses). The design is in
 `docs/superpowers/plans/2026-12-17-autonomous-healing.md`; that plan overrides every older plan and spec that
 sent fields to a person.
 
@@ -246,6 +246,26 @@ complete. `vercel.json` turns off deployments of this branch (a preview would wr
 - Limits: "today" is the server's UTC date; a bill with a GSTIN but no tax line (composition dealer) is left out, because its tax
   is unknown; a negative printed total is not read; real shop invoices are untested; the Google flow is tested against a
   stand-in, not with a real client.
+
+### Items, profit, assistant (phases 4 to 7; plan `docs/superpowers/plans/2026-12-24-business-insights-phases-4-8.md`)
+- `items.py`: an item list is kept only when its amounts add up to the subtotal or total; a quantity only when quantity x rate
+  = amount. Otherwise `items` is empty and `items_note` says why. `Item.net` is the line's share before tax.
+- `records` table (both backends, encrypted, workspace-scoped, follows move and delete): kinds `product`, `apart` (a person said
+  "different"), `expense`, `vector` (id = document id).
+- `products.py`: a suggestion needs a shared word AND a close meaning and never joins two pack sizes; only a person joins.
+- `profit.py`: moving-average cost at the day of the sale. A sale with no known cost is in `unknown`, and `net_profit` is then
+  None. The agreed example (100 shirts bought for 50,000, 40 sold for 32,000 = 12,000 profit) is in `tests/item_shop.py`.
+- `embed.py`: all-MiniLM-L6-v2 with onnxruntime, on this server. `scripts/fetch_model.py` pins revision and SHA-256. Without the
+  model everything falls back to words. Peak memory with OCR 317 MB (limit on Render 512).
+- `insights.py`: sentences by code. `assistant.py`: the AI's answer must pass `invented` (every number was given), `untrue_changes`
+  (every "from A to B" is a change VERIX worked out, in that direction) and, for GST, cite given passages; one retry, then no
+  answer. A free model really wrote "Oil sales fell from 600.00 to 1250.00": two real numbers, a false sentence. Customers and
+  suppliers never go to the AI (`figures`). `llm.py` uses the vision provider and key; the default models are free.
+- `app/gst/`: 438 passages of 27 official pages, `passages.json` + `vectors.npy`, built by `scripts/build_gst_passages.py`. Below
+  `ENOUGH` the answer is "not in the documents". `tests/gst_questions.py` has 40 questions and 10 that must find nothing. RULES
+  CHANGE: rebuild the file when they do (`as_of` is shown to the person).
+- `search.py`: item names and departments by meaning, party and invoice number by word.
+- An AI or a search never fills or changes an invoice value.
 
 ## Run and test
 ```

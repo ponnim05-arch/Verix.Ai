@@ -201,7 +201,7 @@ export function BooksPage() {
                 <li key={e.id} className="entry">
                   <div className="entry-what">
                     <Link to={{ name: 'doc', id: e.id }} className="doc-link">{e.party ?? e.filename}</Link>
-                    <span className="value-sub">{[e.party && e.filename, e.number, e.date && formatDay(e.date)].filter(Boolean).join(', ')}</span>
+                    <span className="value-sub">{[e.party && e.filename, e.number && !e.filename.includes(e.number) && e.number, e.date && formatDay(e.date)].filter(Boolean).join(', ')}</span>
                     {e.reason && <span className="entry-reason">Not counted. {e.reason}.</span>}
                     {e.warning && <span className="entry-reason">{e.warning}{e.warning.endsWith('?') ? '' : '.'}</span>}
                     {e.reason && e.currency && e.currency !== currency && !reading && (

@@ -37,17 +37,32 @@ the first three and the last). Sideways, upside-down, tilted and shadowed images
 
 ## Business report (branch `business-insights`, not on `main` yet)
 
-Three pages turn checked invoices into business figures. No AI is involved: every figure is plain addition in code.
+These pages turn checked invoices into business figures. Every figure is worked out by plain code, never by an AI.
 
 - **Business profile**: your business name, GSTIN, currency and the month your financial year starts. Optional Google sign-in
   keeps your invoices in an account, so you can open them on any device.
 - **Sales and purchases**: put invoices you gave under Sales and bills you got under Purchases, several files at once.
 - **Business report**: sales and purchases before tax by month and financial year, changes, tax printed on the invoices, the
-  invoices behind each month, a PDF report and a CSV invoice list.
+  invoices behind each month, what changed and why, a PDF report and a CSV invoice list.
+- **Products**: the items of your invoices. VERIX reads an item table only when its lines add up to the invoice. When two names
+  look like one product ("Cotton Shirt" and "Mens Cotton Shirt") it asks you once. You can give each product a department.
+- **Profit and departments**: gross profit on what was sold (its cost is the average price you paid, so unsold stock is not a
+  loss), your expenses, net profit, and which departments and products rise or fall. A sale whose cost is not known is listed,
+  not guessed, and then there is no net profit.
+- **Excel or CSV import** under Sales and purchases: one row per item. Rows that cannot be used are listed with the reason.
+- **Assistant**: ask about your figures, ask about GST, or find an invoice by what it was for ("office furniture").
 
 How it counts: an invoice uploaded twice counts once; a credit note subtracts; proforma invoices, quotations and debit notes are
 left out; an invoice whose date, total or tax could not be read is left out and listed with the reason; currencies are never
-added together. Sales minus purchases is not profit (unsold stock and expenses are not in it) and the tax is not a tax return.
+added together. Sales minus purchases is not profit (the Profit page works that out) and the tax is not a tax return.
+
+How the assistant is kept honest: a written answer needs an AI key (your own, from the Settings page; the default models are
+free). The AI gets your question, totals, departments and product names, never an invoice, a customer or a supplier. An answer
+with a number or a "from A to B" that is not in your figures is thrown away. GST answers come only from 27 official pages (CBIC,
+GST portal, Ministry of Finance, PIB; saved with their dates) and must cite them; without a key you get the official passages
+themselves; a question they do not cover gets no answer. It is not professional tax advice. Free AI services may keep what they
+are sent. Product matching and invoice search run on the server with a small model (`python scripts/fetch_model.py`, 22 MB; the
+Docker image has it); without it VERIX compares words.
 
 To try it: `cd backend && python scripts/make_business_set.py /tmp/shop` writes 25 synthetic invoices of a small shop and
 `answers.csv`. Google sign-in needs `VERIX_GOOGLE_CLIENT_ID`, `VERIX_GOOGLE_CLIENT_SECRET` and `VERIX_PUBLIC_URL` (see
@@ -224,7 +239,7 @@ cd frontend && npx tsc -b && npm run lint && npm test && npm run build
 
 ## Limitations
 
-- At most 4 pages of a PDF; line items are not extracted. Printed invoices in English only: handwriting and other languages are not supported, and a page with no readable invoice details says so. Real scans are untested.
+- At most 4 pages of a PDF. Item tables were tried on synthetic invoices only, and a table whose lines do not add up to the invoice is not used. Printed invoices in English only: handwriting and other languages are not supported, and a page with no readable invoice details says so. Real scans are untested.
 - The vision providers have never run live from this workspace; the vision strategy is tested with stubs only.
 - Jobs run in threads of one process. The live site serves the frontend on Vercel and proxies `/api/` (frontend/nginx.conf) to a free Render service whose documents are kept in Turso (`render.yaml`). On any host whose disk is ephemeral and whose background threads are frozen after the response (Vercel functions), set `VERIX_INLINE_JOBS=1`; otherwise use a long-running process with Turso or a persistent volume.
 - A vendor name that contains a street word (Street, Road, St) is rejected as a name; a misread within 0.01 (or 0.50 of a whole-number total) is still accepted.

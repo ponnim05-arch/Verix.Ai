@@ -17,6 +17,22 @@ type Result =
   | { topic: 'gst'; question: string; data: GstAnswer }
   | { topic: 'invoices'; question: string; data: SearchResult }
 
+const cited = (answer: string) => new Set([...answer.matchAll(/\[(\d{1,2})\]/g)].map((m) => Number(m[1])))
+
+function Passages({ sources, shown }: { sources: GstAnswer['sources']; shown: (n: number) => boolean }) {
+  return (
+    <ol className="passages">
+      {sources.map((s, i) => shown(i + 1) && (
+        <li key={i} value={i + 1} id={`passage-${i + 1}`}>
+          <p><a href={s.url} target="_blank" rel="noreferrer" className="text-link">{s.source}</a> <span className="muted-text">as of {formatDay(s.as_of)}</span></p>
+          {s.heading && <p><strong>{s.heading}</strong></p>}
+          <p className="passage-text">{s.text}</p>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
 const NeedsKey = ({ what }: { what: string }) => (
   <p className="notice">{what} needs an AI key. A free one works: add it in <Link to={{ name: 'settings' }} className="text-link">Settings</Link>. Everything else on this page works without it.</p>
 )
@@ -59,22 +75,37 @@ function Answer({ result, currency }: { result: Result; currency: string }) {
     )
   }
   const { found, sources } = result.data
-  if (!found) return <p>That is not in the GST documents VERIX has, so it does not guess.</p>
+  const used = cited(answer ?? '')
+  const first = (n: number) => (answer ? used.has(n) : sources[n - 1].close) // the passages an answer cites, else the closest
+  if (!found) {
+    return (
+      <>
+        <p>No answer was found in the GST documents VERIX has, so it does not guess.</p>
+        {sources.length > 0 && (
+          <details className="more-passages">
+            <summary>The closest passages</summary>
+            <Passages sources={sources} shown={() => true} />
+          </details>
+        )}
+      </>
+    )
+  }
   return (
     <>
       {answer && <Cited text={answer} />}
       {problem && <p className="form-error">No written answer: {problem}. These are the official passages.</p>}
       {needs_key && <NeedsKey what="A written answer" />}
       <h3>{answer ? 'Where this comes from' : 'What the official documents say'}</h3>
-      <ol className="passages">
-        {sources.map((s, i) => (
-          <li key={i} id={`passage-${i + 1}`}>
-            <p><a href={s.url} target="_blank" rel="noreferrer" className="text-link">{s.source}</a> <span className="muted-text">as of {formatDay(s.as_of)}</span></p>
-            {s.heading && <p><strong>{s.heading}</strong></p>}
-            <p className="passage-text">{s.text}</p>
-          </li>
-        ))}
-      </ol>
+      <Passages sources={sources} shown={first} />
+      {sources.some((_, i) => !first(i + 1)) && (
+        <details className="more-passages">
+          <summary>More passages that may help</summary>
+          <Passages sources={sources} shown={(n) => !first(n)} />
+        </details>
+      )}
+      {sources.every((s, i) => !first(i + 1) || s.source.startsWith('CGST')) && (
+        <p className="notice">This is the law itself. The Government often sets a lower fee, rate or limit by notification, so check the current one on the GST portal.</p>
+      )}
       <p className="muted-text">GST rules change. This is not professional tax advice: check with the GST portal or your accountant before you act on it.</p>
     </>
   )

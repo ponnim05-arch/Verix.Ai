@@ -17,7 +17,7 @@ const clothing = {
 }
 const report = (over: Partial<ProfitReport> = {}): ProfitReport => ({
   year: 2026, label: '2026-27', currency: 'INR', months, latest_month: '2026-11', sales: '32000.00', known_sales: '32000.00', cost: '20000.00',
-  gross_profit: '12000.00', expenses: '2000.00', expense_categories: [{ category: 'Rent', amount: '2000.00' }], net_profit: '10000.00',
+  gross_profit: '12000.00', expenses: '2000.00', expense_categories: [{ category: 'Rent', amount: '1500.00' }, { category: 'Bought for own use', amount: '500.00' }], net_profit: '10000.00',
   departments: [clothing], products: [{ ...clothing, name: 'Shirt', key: 'shirt', department: 'Clothing' }], unknown: [], ...over,
 })
 
@@ -37,6 +37,7 @@ it('shows the profit on what was sold, not sales minus purchases', async () => {
   expect(await screen.findByRole('heading', { name: 'Departments' })).toBeInTheDocument()
   expect(figure('Gross profit')).toHaveTextContent('₹12,000')
   expect(figure('Net profit')).toHaveTextContent('₹10,000')
+  expect(screen.getByLabelText('Expenses of 2026-27')).toHaveTextContent('Bought for own use₹500')
   const row = within(screen.getByRole('region', { name: 'Departments' })).getByRole('row', { name: /Clothing/ })
   expect(row).toHaveTextContent(/32\.9%/)
   expect(screen.queryByText(/The gross profit covers/)).not.toBeInTheDocument()

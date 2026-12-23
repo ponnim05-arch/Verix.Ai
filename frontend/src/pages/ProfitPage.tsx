@@ -50,7 +50,8 @@ function Groups({ title, rows, report, id }: { title: string; rows: GroupRow[]; 
   )
 }
 
-function Expenses({ expenses, currency, onChange }: { expenses: Expense[]; currency: string; onChange: () => Promise<void> }) {
+function Expenses({ expenses, report, onChange }: { expenses: Expense[]; report: ProfitReport; onChange: () => Promise<void> }) {
+  const { currency } = report
   const [form, setForm] = useState({ date: today(), category: 'Rent', amount: '', note: '' })
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -77,6 +78,11 @@ function Expenses({ expenses, currency, onChange }: { expenses: Expense[]; curre
     <section className="panel" aria-labelledby="expenses-title">
       <h2 id="expenses-title">Expenses</h2>
       <p className="muted-text">What the business pays that is not on a purchase bill, such as rent and salaries. Net profit needs them.</p>
+      {report.expense_categories.length > 0 && (
+        <dl className="expense-sum" aria-label={`Expenses of ${report.label}`}>
+          {report.expense_categories.map((c) => <div key={c.category}><dt>{c.category}</dt><dd>{formatMoney(c.amount, currency)}</dd></div>)}
+        </dl>
+      )}
       <form className="expense-form" onSubmit={(e) => void submit(e)}>
         <label>Date<input className="input" type="date" max={today()} value={form.date} onChange={(e) => change({ date: e.target.value })} /></label>
         <label>For<input className="input" list="categories" maxLength={60} value={form.category} onChange={(e) => change({ category: e.target.value })} /></label>
@@ -152,7 +158,7 @@ export function ProfitPage() {
         </label>
       </header>
       {error && <p role="alert" className="form-error">{error}</p>}
-      <dl className="figures business-figures">
+      <dl className="figures business-figures profit-figures">
         <div className="figure"><dt>Sales before tax</dt><dd>{money(report.sales)}</dd></div>
         <div className="figure"><dt>Cost of what was sold</dt><dd>{report.cost === null ? 'Not known' : money(report.cost)}</dd></div>
         <div className="figure"><dt>Gross profit</dt><dd>{report.gross_profit === null ? 'Not known' : money(report.gross_profit)}</dd></div>
@@ -190,7 +196,7 @@ export function ProfitPage() {
           </ul>
         </section>
       )}
-      <Expenses expenses={expenses} currency={report.currency} onChange={async () => setData(await load())} />
+      <Expenses expenses={expenses} report={report} onChange={async () => setData(await load())} />
     </>
   )
 }

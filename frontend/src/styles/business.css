@@ -32,7 +32,7 @@
 .year-pick .input { width: auto; min-height: 42px; }
 .business-figures { margin-bottom: 12px; }
 .business-figures .figure dd { font-size: var(--t-28); overflow-wrap: anywhere; }
-.business-figures .figure:nth-child(n + 4) dd { font-size: var(--t-20); line-height: 1.55; }
+.business-figures:not(.profit-figures) .figure:nth-child(n + 4) dd { font-size: var(--t-20); line-height: 1.55; }
 .figures-note { max-width: 84ch; margin-bottom: 24px; font-size: var(--t-13); }
 
 .month-chart { margin: 0 0 20px; }
@@ -129,6 +129,9 @@
 .product-sums dd { margin: 0; font-variant-numeric: tabular-nums; }
 
 /* profit */
+.expense-sum { display: grid; gap: 4px; max-width: 380px; margin: 14px 0; }
+.expense-sum div { display: flex; justify-content: space-between; gap: 16px; }
+.expense-sum dd { margin: 0; font-variant-numeric: tabular-nums; }
 .spark { display: inline-flex; align-items: flex-end; gap: 2px; width: 96px; height: 26px; border-bottom: 1px solid var(--line-strong); }
 .spark i { flex: 1; min-height: 0; border-radius: 1px 1px 0 0; background: var(--series-sales); }
 .expense-form { display: grid; grid-template-columns: 160px 1fr 140px 1.4fr auto; gap: 12px; align-items: end; margin: 16px 0 8px; }
@@ -152,6 +155,8 @@
 .passages { display: grid; gap: 14px; margin: 0; padding-left: 24px; list-style: decimal; }
 .passages li { padding-left: 4px; }
 .passage-text { max-width: 78ch; color: var(--text); }
+.more-passages summary { cursor: pointer; color: var(--heading); font-weight: 600; }
+.more-passages .passages { margin-top: 14px; }
 .ask-privacy { margin-top: 18px; font-size: var(--t-13); }
 
 @media (max-width: 899px) {

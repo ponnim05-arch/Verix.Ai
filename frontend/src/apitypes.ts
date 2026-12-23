@@ -172,7 +172,7 @@ export interface BusinessAnswer {
 
 export interface GstAnswer extends BusinessAnswer {
   found: boolean
-  sources: { source: string; url: string; as_of: string; heading: string; text: string }[]
+  sources: { source: string; url: string; as_of: string; heading: string; text: string; close: boolean }[]
 }
 
 export interface SearchResult {

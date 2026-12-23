@@ -59,6 +59,9 @@ The branch `business-insights` runs from its own folder on its own port, so the 
 3. In `verix-business\local\docker-compose.yml` change `127.0.0.1:8080:80` to `127.0.0.1:8081:80`
 4. In `verix-business\local`: `docker compose -p verix-business up -d --build`, then open http://localhost:8081
 
+**To get a newer version** (downloaded as a ZIP): unpack it, copy your old `local\.env` into the new `local` folder (the same key
+opens your saved invoices), then run step 4 again with the same name `verix-business`. Your invoices stay in the Docker volume.
+
 Google sign-in is optional and free. In the Google Cloud console create an OAuth client of type "Web application" with the
 redirect address `http://localhost:8081/api/session/google/callback`, then add to `local\.env`:
 `VERIX_GOOGLE_CLIENT_ID=...`, `VERIX_GOOGLE_CLIENT_SECRET=...` and `VERIX_PUBLIC_URL=http://localhost:8081`.

@@ -69,7 +69,7 @@ def test_an_unexpected_error_with_a_secret_in_its_text_is_a_500_without_it(tmp_p
     def broken(workspace, row):
         raise RuntimeError("SECRET-KEY-123")
 
-    backend.insert_document = broken
+    backend.insert_documents = broken
     client = make_client(tmp_path, backend, raise_server_exceptions=False)
     response = client.post("/api/documents", files={"file": ("invoice.png", invoice_bytes)})
     assert response.status_code == 500

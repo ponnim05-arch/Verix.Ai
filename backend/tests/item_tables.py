@@ -73,7 +73,12 @@ PAGES: dict[str, Page] = {
 
 
 def render(name: str) -> Image.Image:
-    page = PAGES[name]
+    return draw_page(PAGES[name])
+
+
+def draw_page(
+    page: Page, seller: tuple[str, str, str] = RICE, buyer: str = "Asha Traders", number: str = "SRM/1001", date: str = "14-05-2026"
+) -> Image.Image:
     image = Image.new("RGB", SIZE, "white")
     draw = ImageDraw.Draw(image)
 
@@ -81,15 +86,15 @@ def render(name: str) -> Image.Image:
         draw.text((x, y), text, font=_font(size), fill="black", anchor="la" if align == "l" else "ra", stroke_width=weight)
 
     put(90, 80, "TAX INVOICE" if any("GST" in t or "CGST" in t for t, _ in page.totals) else "CASH BILL", 38)
-    put(90, 160, RICE[0], 32)
-    put(90, 212, RICE[2])
+    put(90, 160, seller[0], 32)
+    put(90, 212, seller[2])
     if any("GST" in t for t, _ in page.totals):
-        put(90, 260, f"GSTIN: {RICE[1]}")
-    for i, (label, value) in enumerate((("Invoice No:", "SRM/1001"), ("Date:", "14-05-2026"))):
+        put(90, 260, f"GSTIN: {seller[1]}")
+    for i, (label, value) in enumerate((("Invoice No:", number), ("Date:", date))):
         put(950, 160 + 50 * i, label)
         put(1230, 160 + 50 * i, value)
     put(90, 430, "Bill To")
-    put(90, 476, "Asha Traders")
+    put(90, 476, buyer)
     y, step = 640, page.size + 26
     top, edges = y - 14, []
     for text, x, align in page.headings:

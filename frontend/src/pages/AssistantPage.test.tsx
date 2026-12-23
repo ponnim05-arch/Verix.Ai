@@ -10,7 +10,7 @@ vi.mock('../api', async (importOriginal) => ({
   askBusiness: vi.fn(), askGst: vi.fn(), searchInvoices: vi.fn(), getInsights: vi.fn(), getProfile: vi.fn(),
 }))
 
-const SOURCE = { source: 'CGST Act, section 22', url: 'https://taxinformation.cbic.gov.in/x', as_of: '2026-12-23', heading: 'Persons liable', text: 'exceeds twenty lakh rupees' }
+const SOURCE = { source: 'CGST Act, section 22', url: 'https://taxinformation.cbic.gov.in/x', as_of: '2026-12-23', heading: 'Persons liable', text: 'exceeds twenty lakh rupees', close: true }
 const ask = async (question: string, button = 'Ask') => {
   await userEvent.type(screen.getByRole('textbox'), question)
   await userEvent.click(screen.getByRole('button', { name: button }))
@@ -43,16 +43,19 @@ it('explains a missing key and a failed answer', async () => {
 })
 
 it('shows the official passages of a GST answer, and admits when there is none', async () => {
-  vi.mocked(api.askGst).mockResolvedValueOnce({ answer: 'The basic limit is 20 lakh [1].', problem: null, needs_key: false, found: true, sources: [SOURCE] })
-    .mockResolvedValueOnce({ answer: null, problem: null, needs_key: true, found: false, sources: [] })
+  vi.mocked(api.askGst).mockResolvedValueOnce({ answer: 'The basic limit is 20 lakh [1].', problem: null, needs_key: false, found: true, sources: [SOURCE, { ...SOURCE, source: 'CGST Act, section 23' }] })
+    .mockResolvedValueOnce({ answer: null, problem: null, needs_key: true, found: false, sources: [SOURCE] })
   render(<AssistantPage />)
   await userEvent.click(screen.getByRole('button', { name: 'GST rules' }))
   await ask('What is the limit?')
   expect(await screen.findByRole('link', { name: 'CGST Act, section 22' })).toHaveAttribute('href', SOURCE.url)
+  expect(screen.getByRole('link', { name: 'CGST Act, section 23', hidden: true }).closest('details')).not.toHaveAttribute('open') // not cited
   expect(screen.getByRole('link', { name: '[1]' })).toHaveAttribute('href', '#passage-1')
   expect(screen.getByText(/not professional tax advice/)).toBeInTheDocument()
+  expect(screen.getByText(/often sets a lower fee/)).toBeInTheDocument() // the answer rests on the Act alone
   await ask('How do I cook biryani?')
   expect(await screen.findByText(/it does not guess/)).toBeInTheDocument()
+  expect(screen.getByText('The closest passages').closest('details')).not.toHaveAttribute('open')
 })
 
 it('finds invoices', async () => {

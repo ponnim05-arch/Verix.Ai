@@ -4,7 +4,7 @@
 
 FOLDER holds the files named in SOURCES, saved from the addresses given there. Update them when the rules change: save
 the pages again, change `as_of`, run this, and run tests/test_gst.py. The texts are Government of India publications and
-are quoted unchanged, apart from leaving out the amendment footnotes of the Act and the Rules.
+are quoted unchanged, apart from leaving out the amendment footnotes of the Act and the Rules; [...] marks left-out words.
 """
 
 import json
@@ -25,6 +25,7 @@ ACT = "https://taxinformation.cbic.gov.in/content/html/tax_repository/gst/acts/2
 RULES = "https://taxinformation.cbic.gov.in/content/html/tax_repository/gst/rules/cgst_rules/active"
 PORTAL = "https://tutorial.gst.gov.in/userguide/returns"
 MAX_WORDS = 170
+MAX_LEAD = 110
 
 SOURCES = [
     *((f"s{n}.html", f"{ACT}/chapter{c}/section{n}_v1.00.html", f"CGST Act, section {n}", SAVED, "law") for n, c in (
@@ -69,13 +70,22 @@ def pieces(text: str) -> list[str]:
     return [*out, " ".join(now)] if now else out
 
 
+def whole(part: str) -> list[str]:
+    """The pieces of one sub-section. A piece that goes on inside a list starts with the words that open the list: without
+    "if he is not-" the item "(d) a manufacturer" says the opposite of the law."""
+    first, *rest = pieces(part)
+    opening = re.match(r".*?(?=\s\((?:a|i)\)\s|:\s*-)", part)
+    lead = " ".join(opening.group(0).split()[-MAX_LEAD:]) if opening else ""
+    return [first, *(p if p.startswith(("Provided", "Explanation")) or not lead else f"{lead} [...] {p}" for p in rest)]
+
+
 def law(text: str) -> list[tuple[str, str]]:
     text = FOOTNOTES.split(text, 1)[0].replace("\n", " ")
     text = re.sub(r"(?:\b\d{1,2}\s*)?\[\s*(?=[A-Z(\"a-z*])|\]", " ", text)  # marks of an amendment: '3 [ ... ]'
     text = re.sub(r"\s+([,.;:)])", r"\1", " ".join(text.replace("*", " ").split()))
     found = re.match(r".*?(?:Section|Rule)\s*\d+[A-Z]?\s*\.\s*(.{5,120}?)\s*\.\s*-\s*(.*)", text)
     heading, body = (found.group(1), found.group(2)) if found else ("", text)
-    return [(heading, p) for part in re.split(r"\s(?=\(\d{1,2}[A-Z]?\)\s+[A-Z])", body) for p in pieces(part)]
+    return [(heading, p) for part in re.split(r"\s(?=\(\d{1,2}[A-Z]?\)\s+[A-Z])", body) for p in whole(part)]
 
 
 def faq(text: str) -> list[tuple[str, str]]:

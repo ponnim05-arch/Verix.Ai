@@ -133,7 +133,7 @@ PASSAGES = [{"source": "Act", "url": "u", "as_of": "2026-01-01", "heading": "H",
 def test_a_gst_answer_needs_a_real_source(reply, answer, found):
     result = assistant.about_gst("What is the limit?", PASSAGES, replies(reply)[0])
     assert (result["answer"], result["found"]) == (answer, found)
-    assert bool(result["sources"]) is found  # a refused answer still shows the passages
+    assert result["sources"]  # the passages are shown whenever there is no checked answer
 
 
 def test_without_a_key_the_passages_speak_and_nothing_found_says_so():

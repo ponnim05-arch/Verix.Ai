@@ -230,7 +230,7 @@ def test_a_corrupted_row_is_still_a_storage_fault(store):
 def test_get_never_writes(store):
     row = insert_old(store.backend)
     calls = []
-    for name in ("update_result", "mutate_result", "insert_document"):
+    for name in ("update_result", "mutate_result", "insert_documents"):
         setattr(store.backend, name, lambda *a, _n=name, **k: calls.append(_n))
     before = store.backend.get_document(WS_A, row["id"])
     store.get(WS_A, row["id"])
