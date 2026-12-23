@@ -214,9 +214,15 @@ def present(field: str, texts: dict[str, str | None]) -> bool:
 
 def rule_inputs(name: str, texts: dict[str, str | None], inclusive: bool = False) -> tuple[str, ...]:
     """The fields a rule reads on this document: its fixed inputs plus the optional ones the page printed.
-    With tax-inclusive prices the totals check does not read the tax (so it never confirms it)."""
-    fixed = tuple(f for f in RULE_INPUTS[name] if not (inclusive and name == "totals" and f == "tax"))
+    With tax-inclusive prices, or no "tax" key (a bill that prints no tax), the totals check does not read the tax."""
+    no_tax = name == "totals" and (inclusive or "tax" not in texts)
+    fixed = tuple(f for f in RULE_INPUTS[name] if not (no_tax and f == "tax"))
     return fixed + tuple(f for f in OPTIONAL_INPUTS.get(name, ()) if f in texts)
+
+
+def rule_applies(name: str, texts: dict[str, str | None]) -> bool:
+    """A page that prints no GST word has no GSTIN record, and one that prints no tax has no tax record: nothing to check."""
+    return {"gstin": "gstin", "gst_rate": "tax"}.get(name, "") in ("", *texts)
 
 
 def run_rule(
@@ -248,7 +254,8 @@ def run_rule(
                 name="totals", passed=False, detail="missing input: " + ", ".join(unreadable),
                 fields=["subtotal", "tax", "total"],
             )
-        return check_totals(amount("subtotal"), discount, shipping, amount("tax"), amount("total"), inclusive)
+        tax = amount("tax") if "tax" in texts else Decimal(0)  # no key: the page prints no tax
+        return check_totals(amount("subtotal"), discount, shipping, tax, amount("total"), inclusive)
     if name == "gst_rate":
         discount, bad_discount = optional("discount")
         if bad_discount:

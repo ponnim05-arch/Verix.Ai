@@ -757,6 +757,18 @@
   },
   "additionalProperties": false,
   "properties": {
+    "currency": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Currency"
+    },
     "events": {
       "items": {
         "$ref": "#/$defs/Event"
@@ -777,6 +789,17 @@
     },
     "id": {
       "title": "Id",
+      "type": "string"
+    },
+    "kind": {
+      "default": "invoice",
+      "enum": [
+        "invoice",
+        "credit_note",
+        "debit_note",
+        "proforma"
+      ],
+      "title": "Kind",
       "type": "string"
     },
     "outcome": {

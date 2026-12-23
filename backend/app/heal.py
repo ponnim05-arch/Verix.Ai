@@ -63,7 +63,7 @@ from app.ocr import Word
 from app.recovery import NullVisionProvider, VisionProvider, read_step, skewed
 from app.recovery_log import event_id
 from app.rules import (
-    AMOUNT_FIELDS, FORMAT_FIELDS, RULE_INPUTS, check_tax_rate, present, rate_consistency_rule, rule_inputs, run_rule,
+    AMOUNT_FIELDS, FORMAT_FIELDS, RULE_INPUTS, check_tax_rate, present, rate_consistency_rule, rule_applies, rule_inputs, run_rule,
     text_problem,
 )
 from app.schema import (
@@ -963,7 +963,7 @@ class _Healer:
             r.field: r.final_value if r.status in (FieldStatus.VERIFIED, FieldStatus.HEALED) else None for r in updated
         }
         result.rule_results = [run_rule(name, confirmed, self.today, inclusive=self.inclusive) for name in RULE_INPUTS
-                               if name != "gstin" or "gstin" in confirmed]  # no GSTIN record: not a GST invoice
+                               if rule_applies(name, confirmed)]
         result.recovery_events = list(result.recovery_events) + self.events
         result.validated_on = self.today.isoformat()
         return ensure_derived(result, self.today)

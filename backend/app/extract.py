@@ -24,6 +24,7 @@ ALIASES: dict[str, tuple[tuple[str, ...], ...]] = {
     "invoice_number": (
         ("invoice", "#"), ("invoice#",), ("invoice", "number"), ("inv", "no"), ("inv", "#"), ("inv#",),
         ("bill", "no"), ("bill", "number"), ("bill", "#"), ("receipt", "no"), ("receipt", "number"), ("receipt", "#"),
+        ("credit", "note", "no"), ("credit", "note", "number"), ("credit", "note", "#"),
     ),
     "date": (("dated",),),
     "gstin": (("gstinuin",), ("gst", "no"), ("gst", "number")),
@@ -84,9 +85,18 @@ _PHONE = re.compile(r"^\+?[\d\s().\-/]+$")  # digits and phone punctuation only
 _EMAIL = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$")
 _TITLE_WORDS = frozenset({
     "tax", "invoice", "bill", "receipt", "cash", "memo", "original", "duplicate", "copy", "of", "supply",
-    "proforma", "retail", "credit", "debit", "note", "for", "recipient", "transporter",
+    "proforma", "retail", "credit", "debit", "note", "for", "recipient", "transporter", "gst", "sales", "purchase",
+    "return", "quotation", "estimate", "pro", "forma",
 })
-_TITLE_KEYS = frozenset({"invoice", "bill", "receipt", "memo"})
+_TITLE_KEYS = frozenset({"invoice", "bill", "receipt", "memo", "note", "return", "quotation", "estimate"})
+# What a page is, from a title line of its own. Anything else is an invoice.
+KIND_TITLES: dict[tuple[str, ...], str] = {
+    ("credit", "note"): "credit_note", ("sales", "return"): "credit_note", ("purchase", "return"): "credit_note",
+    ("debit", "note"): "debit_note",
+    ("proforma", "invoice"): "proforma", ("pro", "forma", "invoice"): "proforma", ("quotation",): "proforma",
+    ("estimate",): "proforma",
+}
+_TITLE_EXTRAS = frozenset({"gst", "tax", "original", "duplicate", "copy", "for", "recipient", "transporter", ""})
 MAX_ADDRESS_LINES = 3
 # Tokens that make a line an address or a labelled/contact line, never a name.
 _ADDRESS_WORDS = frozenset({
@@ -104,7 +114,10 @@ MIN_LETTER_SHARE = 0.7
 # Token that, directly before a label, makes it a different label ("Due Date" is not the date).
 NOT_BEFORE: dict[str, frozenset[str]] = {
     "date": frozenset({"due", "order", "delivery", "ship", "dispatch", "note"}),
-    "invoice_number": frozenset({"way", "eway", "po", "lr", "challan", "delivery"}),  # "E-Way Bill No", "PO Bill No"
+    "invoice_number": frozenset({
+        "way", "eway", "po", "lr", "challan", "delivery",  # "E-Way Bill No", "PO Bill No"
+        "original", "against",  # the invoice a credit note refers to
+    }),
     "total": frozenset({"sub"}),
 }
 # Token that, directly after a label, makes it something else ("Tax Invoice", "Tax ID", "VAT No" are not the tax).
@@ -209,6 +222,20 @@ def detect_tax_inclusive(words: list[Word]) -> bool:
             ):
                 return True
     return False
+
+
+def document_kind(words: list[Word]) -> str:
+    """"credit_note", "debit_note", "proforma" or "invoice", from a title standing alone near the top of page 1 (or a
+    line that starts with "Credit Note No"). The same words inside a sentence decide nothing."""
+    for line in _group_lines([w for w in words if w.page == 1])[:HEADER_LINES]:
+        for part in _columns(line):
+            tokens = [_token(w) for w in part]
+            title = tuple(t for t in tokens if t not in _TITLE_EXTRAS)
+            if title in KIND_TITLES:
+                return KIND_TITLES[title]
+            if tuple(tokens[:2]) in KIND_TITLES and tokens[2:3] and tokens[2] in ("no", "number", "#"):
+                return KIND_TITLES[tuple(tokens[:2])]
+    return "invoice"
 
 
 def _union(words: list[Word]) -> BBox:

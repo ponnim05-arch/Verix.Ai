@@ -241,6 +241,8 @@ def _validations(
         elif rule == "gstin" and "gstin" not in read:
             out.append(_off(rule, "The page prints no GSTIN and no GST (not a GST invoice), so there is nothing to check.",
                             ["gstin"]))
+        elif rule == "gst_rate" and result.fields and "tax" not in read:
+            out.append(_off(rule, "The page prints no tax, so there is no rate to check.", ["subtotal", "tax"]))
         else:
             out.append(_rule_validation(rule, read, today, result))
     # `attempted` was taken over exactly `v.fields`: say what came of each of those attempts

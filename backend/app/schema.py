@@ -33,6 +33,7 @@ AttemptMethod = Literal[
     "text_layer", "constrained", "derive", "history",
 ]
 ValidationState = Literal["passed", "failed", "not_checked"]
+DocumentKind = Literal["invoice", "credit_note", "debit_note", "proforma"]
 ProcessingState = Literal["queued", "running", "done", "failed"]
 
 
@@ -188,6 +189,8 @@ class DocumentResult(_Model):
     recovery_events: list[RecoveryEvent] = Field(default_factory=list)
     processing: ProcessingState = "done"
     tax_inclusive: bool = False  # the page says its prices include tax: the totals check does not add the tax
+    kind: DocumentKind = "invoice"
+    currency: str | None = None  # ISO code, "mixed", or None when the page does not say (see app.currency)
     outcome: Literal["processing", "complete", "partial", "failed"] | None = None  # derived
     summary: Summary | None = None  # derived
     validated_on: str | None = None  # ISO date the rules were last evaluated on; None for rows stored before it existed

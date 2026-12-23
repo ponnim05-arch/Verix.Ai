@@ -34,7 +34,7 @@ NOTE = ParagraphStyle("note", **{**_BASE, "textColor": MUTED})
 
 def clean(value: object) -> str:
     """Plain text safe for the core fonts: control characters out, anything outside Windows-1252 becomes '?'."""
-    text = "" if value is None else str(value)
+    text = "" if value is None else str(value).replace("₹", "Rs. ")
     out = []
     for ch in text:
         if ch in "\n\r\t":

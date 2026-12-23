@@ -19,9 +19,13 @@ import pytesseract
 
 from app.config import FIELDS, OPTIONAL_FIELDS
 from app.confidence import ACCEPT_THRESHOLD
+from app.currency import page_currency, with_rupee_sign
 from app.derived import ensure_derived
 from app.events import read_events
-from app.extract import Candidate, detect_tax_inclusive, extract_candidates, mentions_gst
+from app.extract import (
+    AMOUNT_FIELDS, RATE_LABELS, Candidate, _token, detect_tax_inclusive, document_kind, extract_candidates, mentions_gst,
+)
+from app.money import parse_amount
 from app.heal import (  # noqa: F401  (field_confidence is re-exported for callers of the pipeline)
     AWAITING_HEALING, NOT_FOUND, RULE_FIELDS, HealLimits, confident_note, field_confidence, heal_document, judge, utcnow,
 )
@@ -30,7 +34,7 @@ from app.loader import LoadedPage, load_first_page
 from app.ocr import CONFIRM_PASSES, SHARPEN_PASSES, Word, ocr_page, ocr_page_enhanced
 from app.recovery import VisionProvider
 from app.remote_ocr import RULE_PREFERRED, config_from_env, merge_candidates, remote_words, same_text
-from app.rules import RULE_INPUTS, run_rule, text_problem
+from app.rules import RULE_INPUTS, amounts_agree, rule_applies, run_rule, text_problem
 from app.schema import Attempt, DocumentResult, Event, FieldRecord, FieldStatus, Source
 from app.textlayer import text_words
 
@@ -126,6 +130,17 @@ def _confirm_disputed(
                 disputed.remove(field)
 
 
+def _no_tax_printed(candidates: dict[str, Candidate], words: list[Word]) -> bool:
+    """A plain bill: no tax line, no tax word anywhere, and the subtotal alone gives the total. When the sum does not
+    come out, a tax line may have been missed, so the tax stays a field that could not be read."""
+    if "tax" in candidates or mentions_gst(words) or any(_token(w) in RATE_LABELS for w in words):
+        return False
+    amounts = {f: parse_amount(candidates[f].text) for f in ("subtotal", "total", "discount", "shipping") if f in candidates}
+    if any(v is None for v in amounts.values()) or not {"subtotal", "total"} <= amounts.keys():
+        return False
+    return amounts_agree(amounts["subtotal"] - amounts.get("discount", 0) + amounts.get("shipping", 0), amounts["total"])
+
+
 def _initial_read(path: Path, loaded: LoadedPage, today: date) -> tuple[DocumentResult, list[Word]]:
     warnings = []
     if loaded.page_count > len(loaded.numbers):
@@ -155,7 +170,10 @@ def _initial_read(path: Path, loaded: LoadedPage, today: date) -> tuple[Document
     inclusive = detect_tax_inclusive(words)
     # A field the page is expected to carry gets a record even when unread; the GSTIN only on a GST invoice (a US or
     # EU invoice prints none, and its absence must not make the document partial).
-    expected = [f for f in FIELDS if f not in OPTIONAL_FIELDS and (f != "gstin" or mentions_gst(words))]
+    absent = set() if mentions_gst(words) else {"gstin"}
+    if _no_tax_printed(candidates, words):
+        absent.add("tax")
+    expected = [f for f in FIELDS if f not in OPTIONAL_FIELDS and f not in absent]
     # A key means "the page has this line": an optional line the page does not print has no key, so the
     # totals check does not read it (an unreadable printed discount, by contrast, has a None value).
     texts: Texts = {
@@ -219,12 +237,25 @@ def _initial_read(path: Path, loaded: LoadedPage, today: date) -> tuple[Document
         filename=path.name,
         fields=ordered,
         rule_results=[run_rule(name, confirmed, today, inclusive=inclusive) for name in RULE_INPUTS
-                      if name != "gstin" or "gstin" in records],
+                      if rule_applies(name, records)],
         tax_inclusive=inclusive,
+        kind=document_kind(words),
+        currency=page_currency(words, texts.get("total")),
         warnings=warnings,
         validated_on=today.isoformat(),
     )
     return ensure_derived(result, today), words
+
+
+def _show_rupees(result: DocumentResult) -> None:
+    """The accepted amounts of a rupee page, with the sign OCR misread put right. `original_value` keeps the reading."""
+    for record in result.fields:
+        if record.field in AMOUNT_FIELDS and record.final_value:
+            record.final_value = with_rupee_sign(record.final_value)
+        if record.evidence and record.evidence.inputs:
+            record.evidence.inputs = {
+                k: with_rupee_sign(v) if k in AMOUNT_FIELDS else v for k, v in record.evidence.inputs.items()
+            }
 
 
 def process_document(path: Path, *, today: date | None = None, loaded: LoadedPage | None = None) -> DocumentResult:
@@ -267,4 +298,6 @@ def run_document(
         )
     except pytesseract.TesseractNotFoundError as exc:
         raise OcrUnavailable("Tesseract OCR is not installed or not on the PATH") from exc
+    if result.currency == "INR":
+        _show_rupees(result)
     return result, loaded.image

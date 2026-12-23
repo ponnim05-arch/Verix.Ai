@@ -5,6 +5,7 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
+export type Currency = string | null;
 export type At = string;
 export type Field = string | null;
 export type Kind = "upload" | "ocr" | "rule" | "recovery" | "vision" | "export";
@@ -59,6 +60,7 @@ export type FieldStatus = "verified" | "healed" | "derived" | "from_history" | "
 export type Fields = FieldRecord[];
 export type Filename = string;
 export type Id = string;
+export type Kind2 = "invoice" | "credit_note" | "debit_note" | "proforma";
 export type Outcome = ("processing" | "complete" | "partial" | "failed") | null;
 export type Processing = "queued" | "running" | "done" | "failed";
 export type At1 = string;
@@ -119,10 +121,12 @@ export type Validations = Validation[];
 export type Warnings = string[];
 
 export interface DocumentResult {
+  currency?: Currency;
   events?: Events;
   fields: Fields;
   filename: Filename;
   id: Id;
+  kind?: Kind2;
   outcome?: Outcome;
   processing?: Processing;
   recovery_events?: RecoveryEvents;
