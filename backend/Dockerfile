@@ -10,6 +10,9 @@ RUN apt-get update \
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+# The small search model (matching products, finding invoices and GST rules): fixed files, checked by SHA-256.
+COPY scripts/fetch_model.py ./scripts/
+RUN python scripts/fetch_model.py && chmod -R a+rX models
 COPY app ./app
 
 # The platform's proxy appends the client address to X-Forwarded-For; the per-IP upload limit relies on it.

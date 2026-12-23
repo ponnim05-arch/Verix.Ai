@@ -1,5 +1,7 @@
 tests
-scripts
+scripts/*
+!scripts/fetch_model.py
+models
 data
 .env
 __pycache__

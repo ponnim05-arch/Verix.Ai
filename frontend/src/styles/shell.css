@@ -18,8 +18,10 @@
 .wordmark-bar i:nth-child(3) { background: #e8a02f; }
 .sidebar nav { flex: 1; overflow-y: auto; }
 .sidebar nav ul { display: grid; gap: 2px; }
+.nav-group + .nav-group { margin-top: 14px; }
+.nav-title { padding: 0 12px 4px; font-size: var(--t-13); color: var(--sidebar-muted); }
 .nav-link {
-  position: relative; display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 8px 12px;
+  position: relative; display: flex; align-items: center; gap: 12px; min-height: 38px; padding: 6px 12px;
   border-radius: 8px; color: var(--sidebar-text); text-decoration: none; font-weight: 500;
 }
 .nav-link:hover { background: var(--sidebar-hover); color: #fff; }

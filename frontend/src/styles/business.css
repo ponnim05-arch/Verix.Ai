@@ -105,3 +105,58 @@
   .behind li, .left-out li { grid-template-columns: minmax(0, 1fr); }
   .behind-amount { text-align: left; }
 }
+
+/* what changed */
+.insights { display: grid; gap: 8px; }
+.insights li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px; align-items: baseline; }
+.insight-mark { font-weight: 600; text-align: center; color: var(--heading); }
+
+/* items, spreadsheet, products */
+.items { margin-top: 24px; }
+.item-table th:first-child { white-space: normal; }
+.sheet { margin-bottom: 24px; }
+.sheet summary { cursor: pointer; font-weight: 600; color: var(--heading); }
+.sheet > p, .sheet > div { margin-top: 12px; }
+.sheet .actions { flex-wrap: wrap; }
+.sheet .drop-input:focus-visible + .btn { outline: 2px solid var(--focus); outline-offset: 3px; }
+.sheet-skipped { display: grid; gap: 2px; margin-top: 6px; font-size: var(--t-13); max-height: 200px; overflow-y: auto; }
+.same-list { display: grid; margin-top: 10px; }
+.same-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; padding: 10px 0; border-top: 1px solid var(--line); }
+.same-list li:first-child { border-top: 0; }
+.product { grid-template-columns: minmax(0, 1fr) 230px 380px; }
+.product-sums { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 0; }
+.product-sums dt { font-size: var(--t-13); color: var(--muted); }
+.product-sums dd { margin: 0; font-variant-numeric: tabular-nums; }
+
+/* profit */
+.spark { display: inline-flex; align-items: flex-end; gap: 2px; width: 96px; height: 26px; border-bottom: 1px solid var(--line-strong); }
+.spark i { flex: 1; min-height: 0; border-radius: 1px 1px 0 0; background: var(--series-sales); }
+.expense-form { display: grid; grid-template-columns: 160px 1fr 140px 1.4fr auto; gap: 12px; align-items: end; margin: 16px 0 8px; }
+.expense-form label { display: grid; gap: 6px; font-size: var(--t-13); font-weight: 500; min-width: 0; }
+.expense-list { display: grid; margin-top: 12px; }
+.expense-list li { display: grid; grid-template-columns: 110px minmax(0, 1fr) auto minmax(90px, auto); gap: 4px 20px; align-items: baseline; padding: 10px 0; border-top: 1px solid var(--line); }
+.page > .notice { margin: 16px 0; }
+
+/* assistant */
+.topic-chips { margin-bottom: 16px; }
+.ask form { display: grid; gap: 8px; }
+.ask label { font-weight: 600; color: var(--heading); }
+.ask-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
+.examples { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 10px; }
+.answer { display: grid; gap: 12px; }
+.answer:not(:empty) { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); }
+.answer-text { font-size: var(--t-16); line-height: 1.6; max-width: 72ch; white-space: pre-line; }
+.answer h3 { font-size: var(--t-16); }
+.answer .notice { margin: 0; }
+.cite { font-size: 0.85em; }
+.passages { display: grid; gap: 14px; margin: 0; padding-left: 24px; list-style: decimal; }
+.passages li { padding-left: 4px; }
+.passage-text { max-width: 78ch; color: var(--text); }
+.ask-privacy { margin-top: 18px; font-size: var(--t-13); }
+
+@media (max-width: 899px) {
+  .product { grid-template-columns: minmax(0, 1fr); }
+  .expense-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .expense-form .btn { grid-column: 1 / -1; }
+  .expense-list li { grid-template-columns: minmax(0, 1fr) auto; }
+}

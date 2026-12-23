@@ -6,6 +6,7 @@ import { EvidencePanel } from '../components/EvidencePanel'
 import { FieldTable } from '../components/FieldTable'
 import { Link } from '../components/Link'
 import { LiveSteps } from '../components/LiveSteps'
+import { ItemList } from '../components/ItemList'
 import { SourceOverlay } from '../components/SourceOverlay'
 import { SummaryStrip } from '../components/SummaryStrip'
 import { TrustRibbon } from '../components/TrustRibbon'
@@ -105,6 +106,7 @@ function DocumentView({ doc }: { doc: DocumentResult }) {
   const created = summaries.find((s) => s.id === doc.id)?.created_at ?? doc.events?.[0]?.at
   const passed = doc.rule_results.filter((r) => r.passed).length
   const warnings = doc.warnings ?? []
+  const fromSheet = doc.fields.length > 0 && doc.fields.every((f) => f.method === 'spreadsheet')
 
   return (
     <>
@@ -131,14 +133,14 @@ function DocumentView({ doc }: { doc: DocumentResult }) {
       <div className="split">
         <div className="doc-side">
           <section className="panel page-panel" aria-label="Page image">
-            <SourceOverlay
+            {fromSheet ? <p className="muted-text">This invoice came from a spreadsheet, so there is no page image.</p> : <SourceOverlay
               imageUrl={imageUrl(doc.id)}
               bbox={focus?.source?.bbox}
               label={focus ? fieldLabel(focus.field) : undefined}
               regions={regions}
               selected={focus?.field}
               onSelect={select}
-            />
+            />}
           </section>
           <div ref={evidence} className="evidence-wrap">
             <EvidencePanel field={focus} imageUrl={imageUrl(doc.id)} docName={doc.filename} events={doc.recovery_events ?? []} />
@@ -156,6 +158,8 @@ function DocumentView({ doc }: { doc: DocumentResult }) {
           />
         </section>
       </div>
+
+      <ItemList doc={doc} />
 
       {warnings.map((w) => <p key={w} className="warning">{w}</p>)}
       {validations.length > 0 ? (

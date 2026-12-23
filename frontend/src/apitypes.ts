@@ -101,3 +101,82 @@ export interface BusinessReport {
   left_out: { id: string; filename: string; section: Section | null; reason: string }[]
   warnings: { id: string; filename: string; section: Section; warning: string }[]
 }
+
+export type ProductUse = 'stock' | 'service' | 'own_use'
+
+export interface ProductRow {
+  id: string | null
+  key: string
+  name: string
+  department: string | null
+  use: ProductUse
+  names: { key: string; name: string }[]
+  sold: string
+  bought: string
+  suggestion: { key: string; name: string } | null
+}
+
+export interface GroupRow {
+  name: string
+  sales: string
+  months: string[]
+  cost: string | null
+  profit: string | null
+  profit_on: string
+  change: { previous_month: string | null; last_year: string | null }
+}
+
+export interface ProfitReport {
+  year: number
+  label: string
+  currency: string
+  months: string[]
+  latest_month: string | null
+  sales: string
+  known_sales: string
+  cost: string | null
+  gross_profit: string | null
+  expenses: string
+  expense_categories: { category: string; amount: string }[]
+  net_profit: string | null
+  departments: GroupRow[]
+  products: (GroupRow & { key: string; department: string | null })[]
+  unknown: { name: string; reason: string; sales: string }[]
+}
+
+export interface Expense {
+  id: string
+  date: string
+  category: string
+  amount: string
+  note: string
+}
+
+export interface Insight {
+  tone: 'up' | 'down' | 'note'
+  text: string
+}
+
+export interface ImportResult {
+  added: number
+  already: number
+  skipped: { row: number; reason: string }[]
+  skipped_count: number
+}
+
+export interface BusinessAnswer {
+  answer: string | null
+  problem: string | null
+  needs_key: boolean
+}
+
+export interface GstAnswer extends BusinessAnswer {
+  found: boolean
+  sources: { source: string; url: string; as_of: string; heading: string; text: string }[]
+}
+
+export interface SearchResult {
+  entries: BusinessEntry[]
+  by_meaning: boolean
+  pending: number
+}

@@ -5,7 +5,7 @@ import * as api from '../api'
 import type { BusinessEntry, BusinessReport, Figures, MonthFigures, ReportMonth } from '../apitypes'
 import { BusinessPage } from './BusinessPage'
 
-vi.mock('../api', async (importOriginal) => ({ ...(await importOriginal<typeof import('../api')>()), getReport: vi.fn(), listEntries: vi.fn() }))
+vi.mock('../api', async (importOriginal) => ({ ...(await importOriginal<typeof import('../api')>()), getReport: vi.fn(), listEntries: vi.fn(), getInsights: vi.fn() }))
 
 const figures = (net = '0.00', tax = '0.00', ids: string[] = []): Figures => ({ net, tax, total: net, count: ids.length, ids })
 const side = (f: Figures, previous_month: string | null = null, last_year: string | null = null): MonthFigures => ({ ...f, change: { previous_month, last_year } })
@@ -35,6 +35,7 @@ const entry = (id: string, party: string, over: Partial<BusinessEntry> = {}): Bu
 beforeEach(() => {
   vi.resetAllMocks()
   vi.mocked(api.getReport).mockResolvedValue(report())
+  vi.mocked(api.getInsights).mockResolvedValue([{ tone: 'down', text: 'The product that fell most is Rice: from ₹2,000 to ₹500.' }])
   vi.mocked(api.listEntries).mockResolvedValue([
     entry('a', 'Meena Stores'), entry('b', 'Lotus Hotel'), entry('c', 'Lotus Returns', { kind: 'credit_note', net: '-5000.00' }), entry('d', 'Salem Rice Mill', { section: 'purchase', net: '11500.00' }),
   ])
@@ -76,6 +77,16 @@ it('lists what is left out and what is worth a look', async () => {
   expect(within(left).getByRole('link', { name: 'x4.png' })).toHaveAttribute('href', '#/doc/x')
   expect(left).toHaveTextContent('The invoice date could not be read')
   expect(screen.getByText('The buyer on this invoice is you. Is it a purchase?')).toBeInTheDocument()
+})
+
+it('says what changed, and still opens when that part fails', async () => {
+  const { unmount } = render(<BusinessPage />)
+  expect(await screen.findByText(/The product that fell most is Rice/)).toBeInTheDocument()
+  unmount()
+  vi.mocked(api.getInsights).mockRejectedValue(new Error('no'))
+  render(<BusinessPage />)
+  expect(await screen.findByText('Month by month')).toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: 'What changed' })).not.toBeInTheDocument()
 })
 
 it('changes the year and downloads the shown one', async () => {

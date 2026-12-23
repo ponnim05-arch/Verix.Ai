@@ -4,19 +4,34 @@ import { routeHref, routeTitle } from '../router'
 import type { Route } from '../router'
 import { useTheme } from '../theme'
 import {
-  BooksIcon, BusinessIcon, CloseIcon, LibraryIcon, LockIcon, LogsIcon, MenuIcon, MoonIcon, OverviewIcon, ProfileIcon, ReportsIcon, SettingsIcon, SunIcon, UploadIcon,
+  AssistantIcon, BooksIcon, BusinessIcon, CloseIcon, LibraryIcon, LockIcon, LogsIcon, MenuIcon, MoonIcon, OverviewIcon, ProductsIcon, ProfileIcon, ProfitIcon, ReportsIcon, SettingsIcon, SunIcon, UploadIcon,
 } from './Icons'
 
-const NAV: { route: Route; label: string; icon: ReactNode }[] = [
-  { route: { name: 'overview' }, label: 'Overview', icon: <OverviewIcon /> },
-  { route: { name: 'upload' }, label: 'Upload', icon: <UploadIcon /> },
-  { route: { name: 'library' }, label: 'Library', icon: <LibraryIcon /> },
-  { route: { name: 'logs' }, label: 'Recovery logs', icon: <LogsIcon /> },
-  { route: { name: 'reports' }, label: 'Reports', icon: <ReportsIcon /> },
-  { route: { name: 'books' }, label: 'Sales and purchases', icon: <BooksIcon /> },
-  { route: { name: 'business' }, label: 'Business report', icon: <BusinessIcon /> },
-  { route: { name: 'profile' }, label: 'Business profile', icon: <ProfileIcon /> },
-  { route: { name: 'settings' }, label: 'Settings', icon: <SettingsIcon /> },
+interface NavItem { route: Route; label: string; icon: ReactNode }
+
+const NAV: { title: string; items: NavItem[] }[] = [
+  {
+    title: 'Invoices',
+    items: [
+      { route: { name: 'overview' }, label: 'Overview', icon: <OverviewIcon /> },
+      { route: { name: 'upload' }, label: 'Upload', icon: <UploadIcon /> },
+      { route: { name: 'library' }, label: 'Library', icon: <LibraryIcon /> },
+      { route: { name: 'logs' }, label: 'Recovery logs', icon: <LogsIcon /> },
+      { route: { name: 'reports' }, label: 'Reports', icon: <ReportsIcon /> },
+    ],
+  },
+  {
+    title: 'Business',
+    items: [
+      { route: { name: 'books' }, label: 'Sales and purchases', icon: <BooksIcon /> },
+      { route: { name: 'business' }, label: 'Business report', icon: <BusinessIcon /> },
+      { route: { name: 'profit' }, label: 'Profit and departments', icon: <ProfitIcon /> },
+      { route: { name: 'products' }, label: 'Products', icon: <ProductsIcon /> },
+      { route: { name: 'assistant' }, label: 'Assistant', icon: <AssistantIcon /> },
+      { route: { name: 'profile' }, label: 'Business profile', icon: <ProfileIcon /> },
+    ],
+  },
+  { title: 'App', items: [{ route: { name: 'settings' }, label: 'Settings', icon: <SettingsIcon /> }] },
 ]
 
 // A document page belongs to the library in the navigation.
@@ -80,25 +95,30 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
           </button>
         </div>
         <nav aria-label="Main">
-          <ul>
-            {NAV.map((item, i) => {
-              const current = item.route.name === active
-              return (
-                <li key={item.route.name}>
-                  <a
-                    ref={i === 0 ? first : undefined}
-                    href={routeHref(item.route)}
-                    className="nav-link"
-                    onClick={() => setOpen(false)}
-                    aria-current={current ? 'page' : undefined}
-                  >
-                    {item.icon}
-                    <span>{item.label}</span>
-                  </a>
-                </li>
-              )
-            })}
-          </ul>
+          {NAV.map((group, g) => (
+            <div key={group.title} className="nav-group" role="group" aria-label={group.title}>
+              {g < 2 && <p className="nav-title" aria-hidden="true">{group.title}</p>}
+              <ul>
+                {group.items.map((item, i) => {
+                  const current = item.route.name === active
+                  return (
+                    <li key={item.route.name}>
+                      <a
+                        ref={g === 0 && i === 0 ? first : undefined}
+                        href={routeHref(item.route)}
+                        className="nav-link"
+                        onClick={() => setOpen(false)}
+                        aria-current={current ? 'page' : undefined}
+                      >
+                        {item.icon}
+                        <span>{item.label}</span>
+                      </a>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          ))}
         </nav>
         <div className="sidebar-foot">
           <button type="button" className="theme-toggle" role="switch" aria-checked={theme === 'dark'} onClick={toggleTheme}>

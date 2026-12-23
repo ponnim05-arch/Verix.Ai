@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useState } from 'react'
-import { getReport, listEntries, reportExportUrl } from '../api'
-import type { BusinessEntry, BusinessReport, MonthFigures, ReportMonth } from '../apitypes'
+import { getInsights, getReport, listEntries, reportExportUrl } from '../api'
+import type { BusinessEntry, BusinessReport, Insight, MonthFigures, ReportMonth } from '../apitypes'
 import { DownloadLink } from '../components/DownloadLink'
+import { InsightList } from '../components/InsightList'
 import { Link } from '../components/Link'
 import { MonthChart } from '../components/MonthChart'
 import { plural } from '../lib/fields'
@@ -36,16 +37,16 @@ function Behind({ month, entries, currency }: { month: ReportMonth; entries: Bus
 
 export function BusinessPage() {
   const [year, setYear] = useState<number | undefined>(undefined)
-  const [data, setData] = useState<{ report: BusinessReport; entries: BusinessEntry[] } | null>(null)
+  const [data, setData] = useState<{ report: BusinessReport; entries: BusinessEntry[]; insights: Insight[] } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [open, setOpen] = useState<string | null>(null)
 
   useEffect(() => {
     let live = true
-    Promise.all([getReport(year), listEntries()])
-      .then(([report, entries]) => {
+    Promise.all([getReport(year), listEntries(), getInsights(year).catch(() => [])])
+      .then(([report, entries, insights]) => {
         if (!live) return
-        setData({ report, entries })
+        setData({ report, entries, insights })
         setError(null)
       })
       .catch((e: unknown) => live && setError(e instanceof Error ? e.message : 'Could not load the report.'))
@@ -69,7 +70,7 @@ export function BusinessPage() {
     )
   }
 
-  const { report, entries } = data
+  const { report, entries, insights } = data
   const { totals, previous_year: before, currency } = report
   const money = (amount: string) => formatMoney(amount, currency)
   const toggle = (month: string) => setOpen(open === month ? null : month)
@@ -119,6 +120,13 @@ export function BusinessPage() {
             not in it. The tax is what the invoices print, not a tax return.
             {before.sales.count + before.purchases.count > 0 && <> In all of {before.label}: sales {money(before.sales.net)}, purchases {money(before.purchases.net)}.</>}
           </p>
+
+          {insights.length > 0 && (
+            <section className="panel" aria-labelledby="changed-title">
+              <h2 id="changed-title">What changed</h2>
+              <InsightList insights={insights} />
+            </section>
+          )}
 
           <section className="panel" aria-labelledby="months-title">
             <h2 id="months-title">Month by month</h2>

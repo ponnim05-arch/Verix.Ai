@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { DragEvent } from 'react'
-import { getProfile, listEntries, setBusiness } from '../api'
-import type { BusinessEntry, DocumentKind, Profile, Section } from '../apitypes'
+import { getProfile, importSpreadsheet, listEntries, setBusiness } from '../api'
+import type { BusinessEntry, DocumentKind, ImportResult, Profile, Section } from '../apitypes'
 import { useBatch } from '../batch-context'
 import type { BatchItem } from '../batch-context'
 import { UploadIcon } from '../components/Icons'
@@ -51,6 +51,53 @@ function Drop({ section, title, hint }: { section: Section; title: string; hint:
   )
 }
 
+const describe = (r: ImportResult) => [
+  `${plural(r.added, 'invoice')} added.`, r.already > 0 && `${r.already} already here.`, r.skipped_count > 0 && `${plural(r.skipped_count, 'row')} not used:`,
+].filter(Boolean).join(' ')
+
+function Spreadsheet({ onDone }: { onDone: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState<ImportResult | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  async function take(file: File | undefined, section: Section) {
+    if (!file || busy) return
+    setBusy(true)
+    setResult(null)
+    setError(null)
+    try {
+      setResult(await importSpreadsheet(file, section))
+      onDone()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'The file could not be read.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <details className="panel sheet">
+      <summary>Add invoices from Excel or CSV</summary>
+      <p className="muted-text">
+        One row per item, with headings such as Date, Invoice No, Customer or Supplier, Item, Qty, Rate, Amount and GST. Amount is before tax.
+        Dates are read as day, month, year.
+      </p>
+      <div className="actions">
+        {(['sale', 'purchase'] as const).map((section) => (
+          <span key={section}>
+            <input id={`sheet-${section}`} type="file" className="visually-hidden drop-input" accept=".xlsx,.csv" disabled={busy} onChange={(e) => { void take(e.target.files?.[0], section); e.target.value = '' }} />
+            <label htmlFor={`sheet-${section}`} className="btn btn-secondary">{section === 'sale' ? 'Choose a sales file' : 'Choose a purchases file'}</label>
+          </span>
+        ))}
+      </div>
+      <div role="status">
+        {busy && <p>Reading the file.</p>}
+        {result && <p>{describe(result)}</p>}
+        {result && result.skipped.length > 0 && <ul className="sheet-skipped">{result.skipped.map((s) => <li key={s.row}>Row {s.row}: {s.reason}.</li>)}</ul>}
+      </div>
+      {error && <p role="alert" className="form-error">{error}</p>}
+    </details>
+  )
+}
+
 function Queue({ items, busy }: { items: BatchItem[]; busy: boolean }) {
   if (items.length === 0) return null
   const ended = items.filter((i) => i.state === 'done' || i.state === 'failed').length
@@ -97,6 +144,11 @@ export function BooksPage() {
     }
   }, [show, refresh, finished])
 
+  async function reload() {
+    show(await load())
+    await refresh()
+  }
+
   async function change(entry: BusinessEntry, patch: Parameters<typeof setBusiness>[1]) {
     try {
       await setBusiness(entry.id, patch)
@@ -122,6 +174,7 @@ export function BooksPage() {
         <Drop section="sale" title="Sales" hint="Invoices you gave to customers. PDF, JPG or PNG; several at once." />
         <Drop section="purchase" title="Purchases" hint="Bills you got from suppliers. PDF, JPG or PNG; several at once." />
       </div>
+      <Spreadsheet onDone={() => void reload()} />
       <Queue items={items} busy={busy} />
       {error && <p role="alert" className="form-error">{error}</p>}
       {entries === null && !error && <p className="muted-text">Loading your invoices.</p>}

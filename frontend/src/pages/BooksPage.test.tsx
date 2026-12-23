@@ -8,7 +8,7 @@ import { BooksPage } from './BooksPage'
 
 vi.mock('../api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api')>()),
-  listEntries: vi.fn(), getProfile: vi.fn(), setBusiness: vi.fn(), uploadDocument: vi.fn(), getDocument: vi.fn(),
+  listEntries: vi.fn(), getProfile: vi.fn(), setBusiness: vi.fn(), uploadDocument: vi.fn(), getDocument: vi.fn(), importSpreadsheet: vi.fn(),
 }))
 
 const entry = (over: Partial<BusinessEntry> = {}): BusinessEntry => ({
@@ -118,5 +118,28 @@ describe('the list', () => {
     expect(await screen.findByRole('link', { name: 'business profile' })).toHaveAttribute('href', '#/profile')
     await userEvent.selectOptions(screen.getByLabelText('Section of s1.png'), '')
     expect(await screen.findByRole('alert')).toHaveTextContent('Storage is unavailable')
+  })
+})
+
+describe('a spreadsheet', () => {
+  const sheet = (name: string) => new File(['x'], name, { type: 'text/csv' })
+
+  it('is sent with its section, and the page says what was added and what was not', async () => {
+    vi.mocked(api.importSpreadsheet).mockResolvedValue({ added: 2, already: 1, skipped: [{ row: 7, reason: 'The date could not be read' }], skipped_count: 1 })
+    show()
+    await screen.findByText('Lotus Hotel')
+    await userEvent.upload(screen.getByLabelText('Choose a purchases file'), sheet('buys.csv'))
+    expect(await screen.findByText('2 invoices added. 1 already here. 1 row not used:')).toBeInTheDocument()
+    expect(screen.getByText('Row 7: The date could not be read.')).toBeInTheDocument()
+    expect(vi.mocked(api.importSpreadsheet).mock.calls.map(([f, s]) => [f.name, s])).toEqual([['buys.csv', 'purchase']])
+    await waitFor(() => expect(vi.mocked(api.listEntries).mock.calls.length).toBeGreaterThan(1))
+  })
+
+  it('shows why a file was refused', async () => {
+    vi.mocked(api.importSpreadsheet).mockRejectedValue(new api.ApiError('No column with a date was found.', 422))
+    show()
+    await screen.findByText('Lotus Hotel')
+    await userEvent.upload(screen.getByLabelText('Choose a sales file'), sheet('odd.csv'))
+    expect(await screen.findByText('No column with a date was found.')).toBeInTheDocument()
   })
 })

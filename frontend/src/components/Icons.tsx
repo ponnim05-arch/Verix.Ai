@@ -16,6 +16,9 @@ export const ReportsIcon = () => <Svg><path d="M4.5 20V10" /><path d="M10 20V5" 
 export const SettingsIcon = () => <Svg><path d="M4 7h9" /><path d="M17 7h3" /><circle cx="15" cy="7" r="2" /><path d="M4 17h3" /><path d="M11 17h9" /><circle cx="9" cy="17" r="2" /></Svg>
 export const BooksIcon = () => <Svg><path d="M7 4v13" /><path d="m3.5 7.5 3.5-3.5 3.5 3.5" /><path d="M17 20V7" /><path d="m13.5 16.5 3.5 3.5 3.5-3.5" /></Svg>
 export const BusinessIcon = () => <Svg><path d="M4 4.5v15h16" /><path d="m7.5 14.5 4-4.5 3 2.5 5-6" /></Svg>
+export const ProductsIcon = () => <Svg><path d="M12 3.5 20 8v8l-8 4.5L4 16V8Z" /><path d="m4 8 8 4.5L20 8" /><path d="M12 12.5v8" /></Svg>
+export const ProfitIcon = () => <Svg><path d="M12 3.5a8.5 8.5 0 1 0 8.5 8.5H12Z" /><path d="M15.5 3.8a8.5 8.5 0 0 1 4.7 4.7h-4.7Z" /></Svg>
+export const AssistantIcon = () => <Svg><path d="M4 5.5h16v11H9.5L5.5 20v-3.5H4Z" /><path d="M8 9.5h8M8 12.5h5" /></Svg>
 export const ProfileIcon = () => <Svg><path d="M4.5 9.5 6 4.5h12l1.5 5" /><path d="M4.5 9.5a2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 5 0" /><path d="M6 12.5v7h12v-7" /></Svg>
 export const LockIcon = () => <Svg size={16}><rect x="5" y="10.5" width="14" height="9.5" rx="2" /><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" /></Svg>
 export const SunIcon = () => <Svg size={18}><circle cx="12" cy="12" r="4" /><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4" /></Svg>

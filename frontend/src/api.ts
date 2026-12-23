@@ -1,5 +1,6 @@
 import type {
-  BusinessEntry, BusinessReport, DocumentKind, DocumentSummary, ExportFormat, Profile, Sample, Section, Session, Stats,
+  BusinessAnswer, BusinessEntry, BusinessReport, DocumentKind, DocumentSummary, Expense, ExportFormat, GstAnswer, ImportResult,
+  Insight, ProductRow, ProductUse, Profile, ProfitReport, Sample, SearchResult, Section, Session, Stats,
 } from './apitypes'
 import { loadSettings, visionHeaders } from './settings'
 import type { DocumentResult, Processing as ProcessingState } from './types'
@@ -136,3 +137,43 @@ export const getReport = (year?: number): Promise<BusinessReport> =>
   json(year === undefined ? '/api/business/report' : `/api/business/report?year=${year}`)
 
 export const reportExportUrl = (format: 'pdf' | 'csv', year: number) => `/api/business/report/export?format=${format}&year=${year}`
+
+const post = (body: unknown, headers: Record<string, string> = {}): RequestInit => ({
+  method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', ...headers },
+})
+const ofYear = (path: string, year?: number) => (year === undefined ? path : `${path}?year=${year}`)
+
+export async function importSpreadsheet(file: File, section: Section): Promise<ImportResult> {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('section', section)
+  return json('/api/business/import', { method: 'POST', body: form })
+}
+
+export const listProducts = (): Promise<{ products: ProductRow[]; departments: string[] }> => json('/api/business/products')
+
+export async function saveProduct(product: { keys: string[]; name: string; department: string | null; use: ProductUse }): Promise<void> {
+  await send('/api/business/products', put(product))
+}
+
+export async function keepApart(keys: [string, string]): Promise<void> {
+  await send('/api/business/products/apart', post({ keys }))
+}
+
+export const getProfit = (year?: number): Promise<ProfitReport> => json(ofYear('/api/business/profit', year))
+
+export const getInsights = async (year?: number): Promise<Insight[]> =>
+  (await json<{ sentences: Insight[] }>(ofYear('/api/business/insights', year))).sentences
+
+export const listExpenses = (): Promise<Expense[]> => json('/api/business/expenses')
+
+export const addExpense = (expense: Omit<Expense, 'id'>): Promise<Expense> => json('/api/business/expenses', post(expense))
+
+export async function deleteExpense(id: string): Promise<void> {
+  await send(`/api/business/expenses/${id}`, { method: 'DELETE' })
+}
+
+// A question goes with the person's own AI key, exactly like an upload; the server uses it for this call only.
+export const askBusiness = (question: string): Promise<BusinessAnswer> => json('/api/business/ask', post({ question }, visionHeaders(loadSettings())))
+export const askGst = (question: string): Promise<GstAnswer> => json('/api/gst/ask', post({ question }, visionHeaders(loadSettings())))
+export const searchInvoices = (question: string): Promise<SearchResult> => json('/api/business/search', post({ question }))

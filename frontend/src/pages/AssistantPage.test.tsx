@@ -1,0 +1,83 @@
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, expect, it, vi } from 'vitest'
+import * as api from '../api'
+import type { BusinessAnswer } from '../apitypes'
+import { AssistantPage } from './AssistantPage'
+
+vi.mock('../api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../api')>()),
+  askBusiness: vi.fn(), askGst: vi.fn(), searchInvoices: vi.fn(), getInsights: vi.fn(), getProfile: vi.fn(),
+}))
+
+const SOURCE = { source: 'CGST Act, section 22', url: 'https://taxinformation.cbic.gov.in/x', as_of: '2026-12-23', heading: 'Persons liable', text: 'exceeds twenty lakh rupees' }
+const ask = async (question: string, button = 'Ask') => {
+  await userEvent.type(screen.getByRole('textbox'), question)
+  await userEvent.click(screen.getByRole('button', { name: button }))
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  vi.mocked(api.getInsights).mockResolvedValue([{ tone: 'down', text: 'Sales in November 2026 were ₹2,750.' }])
+  vi.mocked(api.getProfile).mockResolvedValue(null)
+})
+
+it('answers about the business and says what the AI receives', async () => {
+  vi.mocked(api.askBusiness).mockResolvedValue({ answer: 'Rice fell from 2000.00 to 500.00.', problem: null, needs_key: false })
+  render(<AssistantPage />)
+  expect(screen.getByText(/It never receives an invoice, a customer or a supplier/)).toBeInTheDocument()
+  expect(await screen.findByText('Sales in November 2026 were ₹2,750.')).toBeInTheDocument()
+  await ask('Why did sales fall?')
+  expect(await screen.findByText('Rice fell from 2000.00 to 500.00.')).toBeInTheDocument()
+  expect(api.askBusiness).toHaveBeenCalledWith('Why did sales fall?')
+})
+
+it('explains a missing key and a failed answer', async () => {
+  vi.mocked(api.askBusiness).mockResolvedValueOnce({ answer: null, problem: null, needs_key: true })
+    .mockResolvedValueOnce({ answer: null, problem: 'the key was rejected', needs_key: false })
+  render(<AssistantPage />)
+  await userEvent.click(screen.getByRole('button', { name: 'Am I making a profit?' })) // an example asks at once
+  expect(await screen.findByText(/needs an AI key/)).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Ask' }))
+  expect(await screen.findByText('No answer: the key was rejected.')).toBeInTheDocument()
+})
+
+it('shows the official passages of a GST answer, and admits when there is none', async () => {
+  vi.mocked(api.askGst).mockResolvedValueOnce({ answer: 'The basic limit is 20 lakh [1].', problem: null, needs_key: false, found: true, sources: [SOURCE] })
+    .mockResolvedValueOnce({ answer: null, problem: null, needs_key: true, found: false, sources: [] })
+  render(<AssistantPage />)
+  await userEvent.click(screen.getByRole('button', { name: 'GST rules' }))
+  await ask('What is the limit?')
+  expect(await screen.findByRole('link', { name: 'CGST Act, section 22' })).toHaveAttribute('href', SOURCE.url)
+  expect(screen.getByRole('link', { name: '[1]' })).toHaveAttribute('href', '#passage-1')
+  expect(screen.getByText(/not professional tax advice/)).toBeInTheDocument()
+  await ask('How do I cook biryani?')
+  expect(await screen.findByText(/it does not guess/)).toBeInTheDocument()
+})
+
+it('finds invoices', async () => {
+  vi.mocked(api.searchInvoices).mockResolvedValue({
+    entries: [{
+      id: 'a1', filename: 'p1.png', created_at: '', processing: 'done', section: 'purchase', kind: 'invoice', currency: 'INR', number: 'P-1', date: '2026-05-09',
+      total: '100.00', party: 'Steel House', net: '100.00', reason: null, warning: null, duplicate_of: null,
+    }],
+    by_meaning: true, pending: 3,
+  })
+  render(<AssistantPage />)
+  await userEvent.click(screen.getByRole('button', { name: 'Find invoices' }))
+  await ask('office furniture', 'Find')
+  expect(await screen.findByRole('link', { name: 'Steel House' })).toHaveAttribute('href', '#/doc/a1')
+  expect(screen.getByText(/3 invoices were not looked at yet/)).toBeInTheDocument()
+})
+
+it('drops an answer that arrives after the person moved to another topic', async () => {
+  let arrive: (a: BusinessAnswer) => void = () => {}
+  vi.mocked(api.askBusiness).mockImplementation(() => new Promise((r) => (arrive = r)))
+  render(<AssistantPage />)
+  await ask('Why did sales fall?')
+  await userEvent.click(screen.getByRole('button', { name: 'GST rules' }))
+  arrive({ answer: 'Late answer.', problem: null, needs_key: false })
+  await Promise.resolve()
+  expect(screen.queryByText('Late answer.')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Ask' })).toBeEnabled()
+})
