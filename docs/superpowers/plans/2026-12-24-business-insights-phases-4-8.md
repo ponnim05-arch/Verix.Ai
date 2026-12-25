@@ -40,3 +40,9 @@ layouts and says so wherever results are quoted.
 ## Not done
 - Real shop invoices; Google sign-in with a real client; profit in the PDF and CSV report (it is on the page only).
 - Before a merge: a backup of the live Turso database, because the new version adds a column (`facts`) and two tables (`profiles`, `records`) to it.
+
+## Changes asked for by the owner on 2026-12-25
+1. The Products page is gone (and with it departments). 2. "Profit and departments" became one Profit and loss statement by month
+and year over all sales and purchases. 3. The Overview shows Invoices and Business (Sales, Purchases, Not verified). 4. Invoices can
+be deleted, one or several, under Sales and purchases. Considered for 2: sales minus purchases alone (calls unsold stock a loss: the
+shirt example would lose 18,000) and the earlier cost-of-goods report (says "not known" for every invoice without an item list).

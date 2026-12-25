@@ -17,8 +17,14 @@
 .queue-reading .queue-state { color: var(--heading); font-weight: 600; }
 .queue-failed .queue-state { color: var(--danger); }
 .entries { margin-top: 32px; }
-.entry-list { display: grid; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
-.entry { display: grid; grid-template-columns: minmax(0, 1fr) minmax(110px, auto) 330px; gap: 8px 24px; align-items: start; padding: 14px 20px; border-top: 1px solid var(--line); }
+.entry-list:empty { display: none; }
+.entry-list:not(:empty) { display: grid; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.entry-select { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; min-height: 42px; padding: 0 20px 8px; }
+.entry-select label { display: inline-flex; align-items: center; gap: 12px; font-size: var(--t-13); cursor: pointer; }
+.entry-select input, .entry > input { width: 18px; height: 18px; margin: 0; accent-color: var(--heading); cursor: pointer; }
+.entry > input { margin-top: 3px; }
+.entry-delete:has(.confirm) { grid-column: 1 / -1; justify-self: end; }
+.entry { display: grid; grid-template-columns: 18px minmax(0, 1fr) minmax(100px, auto) 300px auto; gap: 8px 18px; align-items: start; padding: 14px 20px; border-top: 1px solid var(--line); }
 .entry:first-child { border-top: 0; }
 .entry-reason { display: block; margin-top: 4px; color: var(--attention-text); font-size: var(--t-13); overflow-wrap: anywhere; }
 .entry-amount { text-align: right; font-weight: 500; font-variant-numeric: tabular-nums; }
@@ -83,8 +89,10 @@
 @media (max-width: 899px) {
   .drop-pair { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .dropzone-small { min-height: 120px; }
-  .entry { grid-template-columns: minmax(0, 1fr) auto; padding: 14px 16px; }
+  .entry { grid-template-columns: 18px minmax(0, 1fr) auto; padding: 14px 16px; }
   .entry-sort { grid-column: 1 / -1; }
+  .entry-delete { grid-column: 1 / -1; justify-self: end; }
+  .entry-select { padding: 0 16px 8px; }
   .mc-axis { min-width: 58px; }
   .mc-name { font-size: 0.6875rem; }
   .mc-month:nth-of-type(even) .mc-name { display: none; } /* every other month: twelve names do not fit */

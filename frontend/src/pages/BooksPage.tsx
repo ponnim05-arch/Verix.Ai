@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { DragEvent } from 'react'
-import { getProfile, importSpreadsheet, listEntries, setBusiness } from '../api'
+import { deleteDocument, getProfile, importSpreadsheet, listEntries, setBusiness } from '../api'
 import type { BusinessEntry, DocumentKind, ImportResult, Profile, Section } from '../apitypes'
 import { useBatch } from '../batch-context'
 import type { BatchItem } from '../batch-context'
+import { ConfirmAction } from '../components/ConfirmAction'
 import { UploadIcon } from '../components/Icons'
 import { Link } from '../components/Link'
 import { plural } from '../lib/fields'
 import { GROUPS, groupOf } from '../lib/groups'
 import type { Group } from '../lib/groups'
 import { formatDay, formatMoney } from '../lib/money'
+import { useToast } from '../toast-context'
 import { useWorkspace } from '../workspace-context'
 
 const KINDS: Record<DocumentKind, string> = {
@@ -121,10 +123,12 @@ const load = () => Promise.all([listEntries(), getProfile()])
 export function BooksPage({ group }: { group?: Group }) {
   const { items, busy, finished } = useBatch()
   const { refresh } = useWorkspace()
+  const toast = useToast()
   const [entries, setEntries] = useState<BusinessEntry[] | null>(null)
   const [profile, setProfile] = useState<Profile | null | undefined>(undefined)
   const [error, setError] = useState<string | null>(null)
   const [filter, setFilter] = useState<Filter>(group ?? 'all')
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
 
   const show = useCallback(([list, who]: [BusinessEntry[], Profile | null]) => {
     setEntries([...list].reverse()) // newest first
@@ -146,6 +150,22 @@ export function BooksPage({ group }: { group?: Group }) {
   async function reload() {
     show(await load())
     await refresh()
+  }
+
+  async function remove(ids: string[], what: string) {
+    try {
+      for (const id of ids) await deleteDocument(id)
+    } finally {
+      setSelected(new Set())
+      await reload() // after a failure too: some may be gone
+    }
+    toast(`Deleted ${what}.`)
+  }
+
+  const toggle = (id: string) => {
+    const next = new Set(selected)
+    if (!next.delete(id)) next.add(id)
+    setSelected(next)
   }
 
   async function change(entry: BusinessEntry, patch: Parameters<typeof setBusiness>[1]) {
@@ -186,25 +206,42 @@ export function BooksPage({ group }: { group?: Group }) {
               {FILTERS.map((f) => {
                 const n = entries.filter(f.match).length
                 return (
-                  <button key={f.id} type="button" className="chip-btn" aria-pressed={filter === f.id} disabled={n === 0 && f.id !== 'all'} onClick={() => setFilter(f.id)}>
+                  <button key={f.id} type="button" className="chip-btn" aria-pressed={filter === f.id} disabled={n === 0 && f.id !== 'all'} onClick={() => { setFilter(f.id); setSelected(new Set()) }}>
                     {f.label} {n}
                   </button>
                 )
               })}
             </div>
           </div>
+          <div className="entry-select">
+            <label>
+              <input type="checkbox" checked={shown.length > 0 && selected.size === shown.length} disabled={shown.length === 0} onChange={(e) => setSelected(new Set(e.target.checked ? shown.map((x) => x.id) : []))} />
+              Select all shown
+            </label>
+            {selected.size > 0 && (
+              <ConfirmAction
+                label={`Delete ${selected.size} selected`} confirmLabel="Delete" onConfirm={() => remove([...selected], plural(selected.size, 'invoice'))}
+                question={`Delete ${plural(selected.size, 'invoice')}? The page images and figures go with them.`}
+              />
+            )}
+          </div>
+          {shown.length === 0 && <p className="muted-text">No files in this group.</p>}
           <ul className="entry-list">
             {shown.map((e) => {
               const reading = e.processing === 'queued' || e.processing === 'running'
               return (
                 <li key={e.id} className="entry">
+                  <input type="checkbox" aria-label={`Select ${e.filename}`} checked={selected.has(e.id)} onChange={() => toggle(e.id)} />
                   <div className="entry-what">
                     <Link to={{ name: 'doc', id: e.id }} className="doc-link">{e.party ?? e.filename}</Link>
                     <span className="value-sub">{[e.party && e.filename, e.number && !e.filename.includes(e.number) && e.number, e.date && formatDay(e.date)].filter(Boolean).join(', ')}</span>
                     {e.reason && <span className="entry-reason">Not counted. {e.reason}.</span>}
                     {e.warning && <span className="entry-reason">{e.warning}{e.warning.endsWith('?') ? '' : '.'}</span>}
                     {e.reason && e.currency && e.currency !== currency && !reading && (
-                      <button type="button" className="link-btn" onClick={() => void change(e, { currency })}>The amounts are in {currency}</button>
+                      <ConfirmAction
+                        className="link-btn" label={`Count as ${currency}`} confirmLabel={`Yes, count as ${currency}`} onConfirm={() => change(e, { currency })}
+                        question={`The page says ${e.currency}. Count its amounts as ${currency}?`}
+                      />
                     )}
                   </div>
                   <div className="entry-amount">
@@ -220,6 +257,9 @@ export function BooksPage({ group }: { group?: Group }) {
                     <select className="input" aria-label={`Kind of ${e.filename}`} value={e.kind} disabled={reading} onChange={(ev) => void change(e, { kind: ev.target.value as DocumentKind })}>
                       {Object.entries(KINDS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                     </select>
+                  </div>
+                  <div className="entry-delete">
+                    <ConfirmAction label="Delete" ariaLabel={`Delete ${e.filename}`} question={`Delete ${e.filename}? Its page image and figures go with it.`} confirmLabel="Delete" onConfirm={() => remove([e.id], e.filename)} />
                   </div>
                 </li>
               )

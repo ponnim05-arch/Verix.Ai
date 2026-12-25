@@ -11,6 +11,7 @@
 .group-columns h3 { font-size: var(--t-16); padding-bottom: 8px; border-bottom: 1px solid var(--line-strong); margin-bottom: 4px; }
 .group-columns .muted-text { padding: 12px 0; }
 .group-columns .recent-link { grid-template-columns: minmax(0, 1fr) 56px; }
+.group-columns .recent-link .ribbon { width: 100%; min-width: 0; }
 .recent-list { display: block; }
 .recent-link { display: grid; grid-template-columns: minmax(0, 1fr) 120px; gap: 4px 20px; align-items: center; padding: 12px 8px; margin: 0 -8px; border-radius: 8px; text-decoration: none; }
 .recent-link:hover { background: var(--hover); }

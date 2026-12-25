@@ -44,17 +44,18 @@ These pages turn checked invoices into business figures. Every figure is worked 
 - **Sales and purchases**: put invoices you gave under Sales and bills you got under Purchases, several files at once.
 - **Business report**: sales and purchases before tax by month and financial year, changes, tax printed on the invoices, the
   invoices behind each month, what changed and why, a PDF report and a CSV invoice list.
-- **Products**: the items of your invoices. VERIX reads an item table only when its lines add up to the invoice. When two names
-  look like one product ("Cotton Shirt" and "Mens Cotton Shirt") it asks you once. You can give each product a department.
-- **Profit and departments**: gross profit on what was sold (its cost is the average price you paid, so unsold stock is not a
-  loss), your expenses, net profit, and which departments and products rise or fall. A sale whose cost is not known is listed,
-  not guessed, and then there is no net profit.
+- **Overview** lists the files in two sections: invoices you only checked, and business files split into sales, purchases and not
+  verified (in no figure, with the reason). You can delete one or several under Sales and purchases.
+- **Profit and loss**: for every month and every year, `sales - purchases + change in unsold stock - expenses`, from every counted
+  invoice, with a chart, a PDF and a CSV. Goods you still have are not a loss: their cost is added back when the invoices list
+  items and quantities. When you buy under one name and sell under another ("Cotton Shirt" and "Mens Cotton Shirt") the page asks
+  once if they are the same. Goods never sold under the same name are counted as a cost, and named.
 - **Excel or CSV import** under Sales and purchases: one row per item. Rows that cannot be used are listed with the reason.
 - **Assistant**: ask about your figures, ask about GST, or find an invoice by what it was for ("office furniture").
 
 How it counts: an invoice uploaded twice counts once; a credit note subtracts; proforma invoices, quotations and debit notes are
 left out; an invoice whose date, total or tax could not be read is left out and listed with the reason; currencies are never
-added together. Sales minus purchases is not profit (the Profit page works that out) and the tax is not a tax return.
+added together. Sales minus purchases is not profit (the Profit and loss page works that out) and the tax is not a tax return.
 
 How the assistant is kept honest: a written answer needs an AI key (your own, from the Settings page; the default models are
 free). The assistant has full access to your own files and reports: the AI service receives them as text, with customer and

@@ -2,7 +2,7 @@
 
 VERIX is an autonomous, self-healing document-verification app (invoices first). You upload a document and the
 agent reads it, fills missing details, clarifies unclear data, checks its own work and heals its own mistakes.
-No person reviews, approves, corrects or types a value (the business part takes only a profile, a section and a kind, plus product names, departments and expenses). The design is in
+No person reviews, approves, corrects or types a value (the business part takes only a profile, a section and a kind, plus which item names are one product, and expenses). The design is in
 `docs/superpowers/plans/2026-12-17-autonomous-healing.md`; that plan overrides every older plan and spec that
 sent fields to a person.
 
@@ -241,7 +241,7 @@ complete. `vercel.json` turns off deployments of this branch (a preview would wr
   profile into the account; signing out cannot revoke a copied cookie before its 30 days end.
 - API: `/api/session` (GET, DELETE), `/api/session/google` and `/callback`, `/api/business/profile` (GET, PUT),
   `/api/business/entries`, `/api/business/report?year=`, `/api/business/report/export?format=pdf|csv&year=`; `section` on upload.
-- Frontend: `#/books`, `#/business`, `#/profile`; `batch.tsx` uploads several files one after another, above the pages.
+- Frontend: `#/books` (`#/books/<group>`), `#/business`, `#/profit`, `#/assistant`, `#/profile`; `batch.tsx` uploads several files one after another, above the pages.
 - Test data: `tests/business_set.py` (25 synthetic invoices; the expected sums in `tests/test_business.py` were added by hand).
 - Limits: "today" is the server's UTC date; a bill with a GSTIN but no tax line (composition dealer) is left out, because its tax
   is unknown; a negative printed total is not read; real shop invoices are untested; the Google flow is tested against a
@@ -252,9 +252,16 @@ complete. `vercel.json` turns off deployments of this branch (a preview would wr
   = amount. Otherwise `items` is empty and `items_note` says why. `Item.net` is the line's share before tax.
 - `records` table (both backends, encrypted, workspace-scoped, follows move and delete): kinds `product`, `apart` (a person said
   "different"), `expense`, `vector` (id = document id).
-- `products.py`: a suggestion needs a shared word AND a close meaning and never joins two pack sizes; only a person joins.
-- `profit.py`: moving-average cost at the day of the sale. A sale with no known cost is in `unknown`, and `net_profit` is then
-  None. The agreed example (100 shirts bought for 50,000, 40 sold for 32,000 = 12,000 profit) is in `tests/item_shop.py`.
+- `products.py`: which item names are one product (record kind `product`). `pairs` asks only about a name that is bought and another
+  that is sold, on the Profit and loss page (there is no Products page any more, nor departments: owner's decision 2026-12-25). It
+  needs a shared word AND a close meaning and never joins two pack sizes; only a person joins, and can separate again.
+- `profit.py`: profit = sales - purchases + change in unsold stock - expenses, by month and year, over ALL counted invoices, so its
+  sales and purchases equal the business report's. Stock is only what can be proven: goods with quantities that are also sold
+  under the same name, at moving-average cost, rounded at each month's end so months add up to the year. Everything else is a cost
+  (`never_sold`, `unclear`, `short` name it). Old `product` records may still carry `department` and `use`: ignored. The agreed
+  example (100 shirts bought for 50,000, 40 sold for 32,000 = 12,000 profit) and a month table by hand are in `tests/item_shop.py`.
+- Frontend `lib/groups.ts`: every file is in ONE group (sale, purchase, not verified = has a section but is in no figure, not
+  sorted); the Overview and Sales and purchases share it. Counting a foreign invoice in the report's currency asks first.
 - `embed.py`: all-MiniLM-L6-v2 with onnxruntime, on this server. `scripts/fetch_model.py` pins revision and SHA-256. Without the
   model everything falls back to words. Peak memory with OCR 317 MB (limit on Render 512).
 - `insights.py`: sentences by code. `assistant.py`: the AI's answer must pass `invented` (every number was given), `untrue_changes`
@@ -265,7 +272,7 @@ complete. `vercel.json` turns off deployments of this branch (a preview would wr
 - `app/gst/`: 438 passages of 27 official pages, `passages.json` + `vectors.npy`, built by `scripts/build_gst_passages.py`. Below
   `ENOUGH` the answer is "not in the documents". `tests/gst_questions.py` has 40 questions and 10 that must find nothing. RULES
   CHANGE: rebuild the file when they do (`as_of` is shown to the person).
-- `search.py`: item names and departments by meaning, party and invoice number by word.
+- `search.py`: item names by meaning, party and invoice number by word.
 - An AI or a search never fills or changes an invoice value.
 
 ## Run and test

@@ -8,7 +8,7 @@ import { BooksPage } from './BooksPage'
 
 vi.mock('../api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api')>()),
-  listEntries: vi.fn(), getProfile: vi.fn(), setBusiness: vi.fn(), uploadDocument: vi.fn(), getDocument: vi.fn(), importSpreadsheet: vi.fn(),
+  listEntries: vi.fn(), getProfile: vi.fn(), setBusiness: vi.fn(), uploadDocument: vi.fn(), getDocument: vi.fn(), importSpreadsheet: vi.fn(), deleteDocument: vi.fn(),
 }))
 
 const entry = (over: Partial<BusinessEntry> = {}): BusinessEntry => ({
@@ -99,7 +99,9 @@ describe('the list', () => {
       entry({ id: 'b', filename: 'busy.png', processing: 'running', net: null, reason: 'Still being read' }),
     ])
     show()
-    await userEvent.click(await screen.findByRole('button', { name: 'The amounts are in INR' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Count as INR' }))
+    expect(api.setBusiness).not.toHaveBeenCalled() // one click must not turn a dollar invoice into rupees
+    await userEvent.click(within(screen.getByRole('group', { name: 'The page says EUR. Count its amounts as INR?' })).getByRole('button', { name: 'Yes, count as INR' }))
     expect(api.setBusiness).toHaveBeenCalledWith('a1', { currency: 'INR' })
     expect(screen.getByLabelText('Section of busy.png')).toBeDisabled()
   })
@@ -118,6 +120,57 @@ describe('the list', () => {
     expect(await screen.findByRole('link', { name: 'business profile' })).toHaveAttribute('href', '#/profile')
     await userEvent.selectOptions(screen.getByLabelText('Section of s1.png'), '')
     expect(await screen.findByRole('alert')).toHaveTextContent('Storage is unavailable')
+  })
+})
+
+describe('deleting', () => {
+  const three = [entry({ id: 'a1', filename: 's1.png' }), entry({ id: 'a2', filename: 's2.png', party: 'Meena Stores' }), entry({ id: 'a3', filename: 'p1.png', section: 'purchase', party: 'Salem Rice Mill' })]
+  const deleted = () => vi.mocked(api.deleteDocument).mock.calls.map(([id]) => id)
+  beforeEach(() => {
+    vi.mocked(api.listEntries).mockResolvedValue(three)
+    vi.mocked(api.deleteDocument).mockResolvedValue()
+  })
+
+  it('asks first, deletes one invoice and shows the list without it', async () => {
+    show()
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete s1.png' }))
+    expect(api.deleteDocument).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(api.deleteDocument).not.toHaveBeenCalled()
+    vi.mocked(api.listEntries).mockResolvedValue(three.slice(1))
+    await userEvent.click(screen.getByRole('button', { name: 'Delete s1.png' }))
+    await userEvent.click(within(screen.getByRole('group', { name: /^Delete s1\.png\?/ })).getByRole('button', { name: 'Delete' }))
+    expect(deleted()).toEqual(['a1'])
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Lotus Hotel' })).not.toBeInTheDocument())
+    expect(screen.getByRole('button', { name: 'All 2' })).toBeInTheDocument()
+  })
+
+  it('deletes several at once', async () => {
+    show()
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Select s1.png' }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select p1.png' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Delete 2 selected' }))
+    await userEvent.click(within(screen.getByRole('group', { name: /^Delete 2 invoices/ })).getByRole('button', { name: 'Delete' }))
+    expect(deleted().sort()).toEqual(['a1', 'a3'])
+    await waitFor(() => expect(screen.queryByRole('button', { name: /selected$/ })).not.toBeInTheDocument())
+  })
+
+  it('selects only what is shown, and forgets it when another group is opened', async () => {
+    show()
+    await userEvent.click(await screen.findByRole('button', { name: 'Sales 2' }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select all shown' }))
+    expect(screen.getByRole('button', { name: 'Delete 2 selected' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Purchases 1' })) // nobody deletes what they cannot see
+    expect(screen.queryByRole('button', { name: /selected$/ })).not.toBeInTheDocument()
+  })
+
+  it('says so when one could not be deleted, and shows what is left', async () => {
+    vi.mocked(api.deleteDocument).mockRejectedValue(new api.ApiError('Storage is not available.', 503))
+    show()
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete s1.png' }))
+    await userEvent.click(within(screen.getByRole('group', { name: /^Delete s1\.png\?/ })).getByRole('button', { name: 'Delete' }))
+    expect(await screen.findByText('Storage is not available.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Lotus Hotel' })).toBeInTheDocument()
   })
 })
 

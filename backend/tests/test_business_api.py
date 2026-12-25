@@ -167,3 +167,24 @@ def test_business_routes_work_on_the_app_factory_defaults(tmp_path):
     client = TestClient(create_app(inline_jobs=True, data_dir=tmp_path / "x", vision=NullVisionProvider()))
     report = client.get("/api/business/report").json()
     assert report["currency"] == "INR" and len(report["months"]) == 12 and report["left_out"] == []
+
+
+def test_a_deleted_invoice_leaves_every_figure(made):
+    client, app = made
+    client.put("/api/business/profile", json=PROFILE)
+    first = invoice(client, app, section="sale", filename="first.png")
+    invoice(client, app, section="sale", filename="copy.png")  # the same invoice again: not counted
+    invoice(client, app, number="B-1", section="purchase", filename="bill.png")
+
+    def figures():
+        report = client.get("/api/business/report?year=2026").json()["totals"]
+        profit = client.get("/api/business/profit?year=2026").json()["totals"]
+        assert (report["sales"]["net"], report["purchases"]["net"]) == (profit["sales"], profit["purchases"])
+        return profit["sales"], profit["purchases"], profit["profit"]
+
+    assert figures() == ("1000.00", "1000.00", "0.00")
+    assert client.delete(f"/api/documents/{first}").status_code == 204
+    assert figures() == ("1000.00", "1000.00", "0.00")  # the copy takes its place
+    for entry in client.get("/api/business/entries").json():
+        assert client.delete(f"/api/documents/{entry['id']}").status_code == 204
+    assert figures() == ("0.00", "0.00", "0.00") and client.get("/api/stats").json()["documents"] == 0
