@@ -37,6 +37,8 @@
   /* chart series: checked for colour-blind separation and contrast on --panel; never used for a status */
   --series-sales: #1f6fb2;
   --series-purchases: #b0692a;
+  --series-profit: #0b7fab;
+  --series-loss: #c23b30;
   --danger: #b3261e;
   --danger-wash: #fdecea;
   --neutral-text: #4f616d;
@@ -99,6 +101,8 @@
   --history-wash: #1f2f3d;
   --series-sales: #3f97c4;
   --series-purchases: #c27f2e;
+  --series-profit: #2f9fc4;
+  --series-loss: #e0675d;
   --danger: #ff9a92;
   --danger-wash: #3d1d1b;
   --neutral-text: #9bafbc;

@@ -16,10 +16,6 @@ def client(tmp_path_factory):
     return client
 
 
-def rows(client):
-    return {p["name"]: p for p in client.get("/api/business/products").json()["products"]}
-
-
 def test_every_line_is_read(client):
     docs = {d["filename"]: d["id"] for d in client.get("/api/documents").json()}
     for bill in shop.BILLS:
@@ -27,30 +23,30 @@ def test_every_line_is_read(client):
         assert [(i["name"], i["quantity"], i["net"]) for i in doc["items"]] == [(n, str(q), f"{q * r}.00") for n, q, r in bill.items], bill.file
 
 
-def test_the_agreed_example_and_the_whole_profit(client):
-    found = rows(client)
-    before = client.get("/api/business/profit?year=2026").json()
-    assert before["net_profit"] is None  # the shirts were bought under another name: not known, never guessed
-    assert [u["name"] for u in before["unknown"]] == ["Mens Cotton Shirt"]
+def line(row):
+    return tuple(row[k] for k in ("sales", "purchases", "stock", "expenses", "profit"))
 
-    pair = next(p for p in found.values() if p["suggestion"])
-    assert {pair["name"], pair["suggestion"]["name"]} == {"Cotton Shirt", "Mens Cotton Shirt"}
-    client.put("/api/business/products", json={"keys": [pair["key"], pair["suggestion"]["key"]], "name": "Cotton Shirt", "department": "Clothing"})
-    for name, department in shop.DEPARTMENTS.items():
-        if name != "Cotton Shirt":
-            client.put("/api/business/products", json={"keys": [found[name]["key"]], "name": name, "department": department})
+
+def test_the_agreed_example_and_the_whole_profit(client):
+    before = client.get("/api/business/profit?year=2026").json()
+    assert before["totals"]["profit"] == shop.BEFORE_JOINING
+    assert {g["name"]: g["value"] for g in before["never_sold"]} == {"Cotton Shirt": "50000.00", "Office Chair": "8000.00"}
+    [pair] = before["same"]  # it asks about the one name that changes the profit, and about nothing else
+    assert {pair["a"]["name"], pair["b"]["name"]} == {"Cotton Shirt", "Mens Cotton Shirt"}
+
+    client.put("/api/business/products", json={"keys": [*pair["a"]["keys"], *pair["b"]["keys"]], "name": "Cotton Shirt"})
     for day, category, amount in shop.EXPENSES:
         client.post("/api/business/expenses", json={"date": day, "category": category, "amount": amount, "note": ""})
-
     profit = client.get("/api/business/profit?year=2026").json()
-    assert (profit["sales"], profit["cost"], profit["gross_profit"], profit["net_profit"]) == (shop.SALES, shop.COST, shop.GROSS, shop.NET)
-    assert {d["name"]: (d["sales"], d["profit"]) for d in profit["departments"]} == shop.BY_DEPARTMENT
-    assert profit["unknown"] == []
-    # the same sales as the business report: two pages of one application never disagree
-    assert client.get("/api/business/report?year=2026").json()["totals"]["sales"]["net"] == shop.SALES
+    assert {m["month"]: line(m) for m in profit["months"] if m["month"] in shop.MONTHS} == shop.MONTHS
+    assert line(profit["totals"]) == line(profit["years"][0]) == shop.YEAR
+    assert [g["name"] for g in profit["never_sold"]] == ["Office Chair"] and profit["same"] == []
+    # the same sales and purchases as the business report: two pages of one application never disagree
+    totals = client.get("/api/business/report?year=2026").json()["totals"]
+    assert (totals["sales"]["net"], totals["purchases"]["net"]) == shop.YEAR[:2]
 
 
 def test_the_explanation_names_the_cause(client):
     said = " ".join(s["text"] for s in client.get("/api/business/insights?year=2026").json()["sentences"])
     assert "Sales in November 2026 were ₹26,300, down 63.5% on the month before (₹72,000 in October 2026)." in said
-    assert "Clothing: from ₹32,000 to ₹0" in said
+    assert "Cotton Shirt: from ₹32,000 to ₹0" in said and "November 2026 made a loss of ₹5,700." in said

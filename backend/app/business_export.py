@@ -1,4 +1,5 @@
-"""The business report as a PDF, and the invoices behind it as CSV (one row each, signed, so a column adds up)."""
+"""The business report as a PDF, the invoices behind it as CSV (one row each, signed, so a column adds up), and the profit and
+loss statement as both."""
 
 import csv
 import io
@@ -86,3 +87,45 @@ def to_pdf(report: dict, generated: str) -> bytes:
             [para(x["filename"]), para(x["section"]), para(x["warning"])] for x in report["warnings"]
         ], [220, 90, 400])]
     return build_pdf(story, title, generated, "VERIX — Business Report", "Added up from the invoices VERIX could read and check.")
+
+
+FORMULA = "Profit = sales - purchases + change in unsold stock - expenses. All before tax."
+
+
+def _statement(row: dict) -> list[str]:
+    return [row[k] for k in ("sales", "purchases", "stock", "expenses", "profit")]
+
+
+def profit_to_csv(made: dict) -> str:
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(("period", "sales", "purchases", "change_in_unsold_stock", "expenses", "profit_or_loss"))
+    writer.writerows([_month(m["month"]), *_statement(m)] for m in made["months"] if m["state"] != "future")
+    writer.writerows([f"Year {y['label']}", *_statement(y)] for y in made["years"])
+    return out.getvalue()
+
+
+def profit_to_pdf(made: dict, generated: str) -> bytes:
+    title = f"{made['business'] or 'Business'}: profit and loss {made['label']}"
+    columns, widths = ["Sales", "Purchases", "Change in unsold stock", "Expenses", "", "Profit or loss"], [130, 100, 100, 130, 100, 50, 110]
+
+    def row(name: str, r: dict) -> list:
+        word = "Loss" if Decimal(r["profit"]) < 0 else "Profit" if Decimal(r["profit"]) > 0 else ""
+        *parts, result = map(_amount, _statement(r))
+        return [para(name), *map(para, parts), para(word), para(result)]
+
+    story: list = [
+        para(title, H1), para(f"Generated {generated}. All amounts in {made['currency']}. {FORMULA}", NOTE),
+        para("By year", H2), _table(["Year", *columns], [row(y["label"], y) for y in made["years"]], widths),
+        *_heading(f"By month, {made['label']}"),
+        _table(["Month", *columns], [row(_month(m["month"]) + (" (so far)" if m["state"] == "current" else ""), m)
+                                     for m in made["months"] if m["state"] != "future"], widths),
+        Spacer(0, 6),
+        para("Unsold stock is what the goods still in the shop had cost. It is taken from the item lists of the invoices, and only for "
+             "goods that are also sold under the same name; every other purchase is counted fully as a cost.", NOTE),
+    ]
+    for heading, rows in (("Expenses", [(e["category"], e["amount"]) for e in made["expense_categories"]]),
+                          ("Bought, but never sold under the same name (counted as a cost)", [(g["name"], g["value"]) for g in made["never_sold"]])):
+        if rows:
+            story += [*_heading(heading), _table(["", made["currency"]], [[para(n), para(_amount(v))] for n, v in rows], [400, 120])]
+    return build_pdf(story, title, generated, "VERIX — Profit and Loss", "Added up from the invoices VERIX could read and check.")

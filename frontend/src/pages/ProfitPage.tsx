@@ -1,52 +1,46 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { addExpense, deleteExpense, getProfit, getReport, listExpenses } from '../api'
-import type { Expense, GroupRow, ProfitReport } from '../apitypes'
+import { addExpense, deleteExpense, getProfit, joinProducts, keepApart, listExpenses, profitExportUrl, separateProduct } from '../api'
+import type { Expense, ProfitReport, Statement } from '../apitypes'
 import { ConfirmAction } from '../components/ConfirmAction'
+import { DownloadLink } from '../components/DownloadLink'
 import { Link } from '../components/Link'
-import { formatChange, formatDay, formatMoney, longMonth, shortMonth } from '../lib/money'
+import { ProfitChart } from '../components/ProfitChart'
+import { plural } from '../lib/fields'
+import { formatDay, formatMoney, longMonth, profitText } from '../lib/money'
 
 const CATEGORIES = ['Rent', 'Salaries', 'Electricity', 'Transport', 'Repairs', 'Other']
 const today = () => new Date().toISOString().slice(0, 10)
+const positive = (amount: string) => amount.replace('-', '')
+const isEmpty = (s: Statement) => [s.sales, s.purchases, s.stock, s.expenses].every((v) => Number(v) === 0)
 
-// Twelve small columns, one per month: the shape of a department's year. The numbers are in the table beside them.
-function Year({ row, months }: { row: GroupRow; months: string[] }) {
-  const values = row.months.map(Number)
-  const top = Math.max(...values, 0) || 1
-  const text = months.map((m, i) => `${shortMonth(m)} ${row.months[i]}`).join(', ')
+// The same five columns for months and for years.
+function StatementTable({ rows, currency, first }: { rows: (Statement & { key: string; name: string; note?: string })[]; currency: string; first: string }) {
+  const money = (amount: string) => formatMoney(amount, currency)
   return (
-    <span className="spark" role="img" aria-label={`Sales by month: ${text}`} title={text}>
-      {values.map((v, i) => <i key={months[i]} style={{ height: `${Math.max(v, 0) / top * 100}%` }} />)}
-    </span>
-  )
-}
-
-function Groups({ title, rows, report, id }: { title: string; rows: GroupRow[]; report: ProfitReport; id: string }) {
-  const money = (amount: string) => formatMoney(amount, report.currency)
-  return (
-    <section className="panel" aria-labelledby={id}>
-      <h2 id={id}>{title}</h2>
-      {report.latest_month && <p className="muted-text">Rising or falling compares {longMonth(report.latest_month)} with the month before.</p>}
-      <div className="table-scroll">
-        <table className="month-table">
-          <thead><tr><th scope="col">Name</th><th scope="col">Sales</th><th scope="col">Rising or falling</th><th scope="col">Year</th><th scope="col">Gross profit</th></tr></thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.name}>
-                <th scope="row">{r.name}</th>
-                <td data-label="Sales">{money(r.sales)}</td>
-                <td data-label="Change">{r.change.previous_month === null ? <span className="muted-text">Nothing to compare</span> : formatChange(r.change.previous_month)}</td>
-                <td data-label="Year"><Year row={r} months={report.months} /></td>
-                <td data-label="Profit">
-                  {r.profit === null ? <span className="muted-text">Cost not known</span> : money(r.profit)}
-                  {r.profit !== null && r.profit_on !== r.sales && <span className="value-sub">on {money(r.profit_on)} of the sales</span>}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
+    <div className="table-scroll">
+      <table className="month-table">
+        <thead>
+          <tr><th scope="col">{first}</th><th scope="col">Sales</th><th scope="col">Purchases</th><th scope="col">Change in unsold stock</th><th scope="col">Expenses</th><th scope="col">Profit or loss</th></tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key} className={isEmpty(r) ? 'month-empty' : undefined}>
+              <th scope="row">{r.name}{r.note && <span className="value-sub">{r.note}</span>}</th>
+              {isEmpty(r) ? <td colSpan={5}>Nothing recorded</td> : (
+                <>
+                  <td data-label="Sales">{money(r.sales)}</td>
+                  <td data-label="Purchases">{money(r.purchases)}</td>
+                  <td data-label="Stock">{Number(r.stock) > 0 && '+'}{money(r.stock)}</td>
+                  <td data-label="Expenses">{money(r.expenses)}</td>
+                  <td data-label="Result"><strong className={Number(r.profit) < 0 ? 'is-loss' : undefined}>{profitText(r.profit, currency)}</strong></td>
+                </>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }
 
@@ -77,7 +71,7 @@ function Expenses({ expenses, report, onChange }: { expenses: Expense[]; report:
   return (
     <section className="panel" aria-labelledby="expenses-title">
       <h2 id="expenses-title">Expenses</h2>
-      <p className="muted-text">What the business pays that is not on a purchase bill, such as rent and salaries. Net profit needs them.</p>
+      <p className="muted-text">Add what the business pays that is not on a purchase bill, such as rent and salaries. It is taken off the profit.</p>
       {report.expense_categories.length > 0 && (
         <dl className="expense-sum" aria-label={`Expenses of ${report.label}`}>
           {report.expense_categories.map((c) => <div key={c.category}><dt>{c.category}</dt><dd>{formatMoney(c.amount, currency)}</dd></div>)}
@@ -110,13 +104,12 @@ function Expenses({ expenses, report, onChange }: { expenses: Expense[]; report:
 
 export function ProfitPage() {
   const [year, setYear] = useState<number | undefined>(undefined)
-  const [data, setData] = useState<{ report: ProfitReport; expenses: Expense[]; years: { year: number; label: string }[] } | null>(null)
+  const [data, setData] = useState<{ report: ProfitReport; expenses: Expense[] } | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const load = useCallback(async () => {
-    const [report, expenses, business] = await Promise.all([getProfit(year), listExpenses(), getReport(year)])
-    const short = report.label.includes('-')
-    return { report, expenses, years: business.years.map((y) => ({ year: y, label: short ? `${y}-${String((y + 1) % 100).padStart(2, '0')}` : String(y) })) }
+    const [report, expenses] = await Promise.all([getProfit(year), listExpenses()])
+    return { report, expenses }
   }, [year])
 
   useEffect(() => {
@@ -129,10 +122,20 @@ export function ProfitPage() {
     }
   }, [load])
 
+  async function act(work: Promise<void>) {
+    try {
+      await work
+      setData(await load())
+      setError(null)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'That was not saved.')
+    }
+  }
+
   const head = (
     <div>
-      <h1>Profit and departments</h1>
-      <p className="muted-text">What you earned on what you sold, and which parts of the business rise or fall.</p>
+      <h1>Profit and loss</h1>
+      <p className="muted-text">What is left of your sales after purchases and expenses, for every month and every year.</p>
     </div>
   )
   if (!data) {
@@ -143,60 +146,113 @@ export function ProfitPage() {
       </>
     )
   }
-  const { report, expenses, years } = data
-  const money = (amount: string) => formatMoney(amount, report.currency)
-  const full = report.known_sales === report.sales
+  const { report, expenses } = data
+  const { totals, currency, label } = report
+  const money = (amount: string) => formatMoney(amount, currency)
+  const loss = Number(totals.profit) < 0
+  const figures: [string, string][] = [
+    ['Sales', totals.sales], ['Less purchases', totals.purchases],
+    [Number(totals.stock) < 0 ? 'Less older stock sold' : 'Plus stock not sold yet', positive(totals.stock)], ['Less expenses', totals.expenses],
+  ]
+  const hasNotes = report.never_sold.length + report.short.length + report.unclear.length + report.left_out + report.joined.length > 0
   return (
     <>
       <header className="page-head page-head-row">
         {head}
-        <label className="year-pick">
-          <span>Financial year</span>
-          <select className="input" value={report.year} onChange={(e) => setYear(Number(e.target.value))}>
-            {[...new Map([...years, { year: report.year, label: report.label }].map((y) => [y.year, y])).values()].map((y) => <option key={y.year} value={y.year}>{y.label}</option>)}
-          </select>
-        </label>
+        <div className="head-actions" role="group" aria-label="Year and downloads">
+          <label className="year-pick">
+            <span>Financial year</span>
+            <select className="input" value={report.year} onChange={(e) => setYear(Number(e.target.value))}>
+              {report.years.map((y) => <option key={y.year} value={y.year}>{y.label}</option>)}
+            </select>
+          </label>
+          {!isEmpty(totals) && (
+            <>
+              <DownloadLink format="pdf" url={profitExportUrl('pdf', report.year)}>Download (PDF)</DownloadLink>
+              <DownloadLink format="csv" url={profitExportUrl('csv', report.year)}>Download (CSV)</DownloadLink>
+            </>
+          )}
+        </div>
       </header>
       {error && <p role="alert" className="form-error">{error}</p>}
-      <dl className="figures business-figures profit-figures">
-        <div className="figure"><dt>Sales before tax</dt><dd>{money(report.sales)}</dd></div>
-        <div className="figure"><dt>Cost of what was sold</dt><dd>{report.cost === null ? 'Not known' : money(report.cost)}</dd></div>
-        <div className="figure"><dt>Gross profit</dt><dd>{report.gross_profit === null ? 'Not known' : money(report.gross_profit)}</dd></div>
-        <div className="figure"><dt>Expenses</dt><dd>{money(report.expenses)}</dd></div>
-        <div className="figure"><dt>Net profit</dt><dd>{report.net_profit === null ? 'Not known' : money(report.net_profit)}</dd></div>
-      </dl>
-      <p className="muted-text figures-note">
-        The cost is what the sold goods had cost you, not everything you bought: stock you still have is not a loss.
-        {!full && report.gross_profit !== null && <> The gross profit covers {money(report.known_sales)} of {money(report.sales)} sales.</>}
-        {report.net_profit === null && Number(report.sales) !== 0 && <> The net profit appears when the cost of every sale is known.</>}
-      </p>
 
-      {report.departments.length === 0 ? (
+      {isEmpty(totals) ? (
         <div className="empty">
-          <h2>No sales in {report.label} yet</h2>
-          <p className="muted-text">Add sales invoices and purchase bills first. Then give your products a department.</p>
+          <h2>Nothing to work out for {label} yet</h2>
+          <p className="muted-text">Upload your sales invoices and purchase bills, and the profit or loss appears here.</p>
           <Link to={{ name: 'books' }} className="btn btn-primary">Add sales and purchases</Link>
         </div>
       ) : (
         <>
-          <Groups title="Departments" id="departments-title" rows={report.departments} report={report} />
-          {report.departments.some((d) => d.name === 'No department') && (
-            <p className="notice">Some products have no department. You can give them one on the <Link to={{ name: 'products' }} className="text-link">Products</Link> page.</p>
+          <dl className="figures business-figures profit-figures" aria-label={`Profit and loss of ${label}`}>
+            {figures.map(([name, amount]) => <div key={name} className="figure"><dt>{name}</dt><dd>{money(amount)}</dd></div>)}
+            <div className={`figure figure-result${loss ? ' is-loss' : ''}`}><dt>{loss ? 'Loss' : 'Profit'}</dt><dd>{money(positive(totals.profit))}</dd></div>
+          </dl>
+          <p className="muted-text figures-note">
+            All before tax, from every sale and purchase that is counted. Goods you bought and still have are not a loss: their cost is added back when your invoices list the items and quantities.
+          </p>
+
+          {report.same.length > 0 && (
+            <section className="panel" aria-labelledby="same-title">
+              <h2 id="same-title">{report.same.length === 1 ? 'Is this the same product?' : 'Are these the same products?'}</h2>
+              <p className="muted-text">You buy under one name and sell under the other. The answer changes the profit, so VERIX does not guess.</p>
+              <ul className="same-list">
+                {report.same.map(({ a, b }) => (
+                  <li key={a.key}>
+                    <span><strong>{a.name}</strong> and <strong>{b.name}</strong></span>
+                    <span className="actions">
+                      <button type="button" className="btn btn-secondary" aria-label={`${a.name} and ${b.name} are the same`} onClick={() => void act(joinProducts([...a.keys, ...b.keys], a.name))}>Same</button>
+                      <button type="button" className="btn btn-quiet" aria-label={`${a.name} and ${b.name} are different`} onClick={() => void act(keepApart([a.key, b.key]))}>Different</button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
           )}
-          {report.products.length > 0 && <Groups title="Products" id="products-title" rows={report.products.slice(0, 20)} report={report} />}
-          {report.products.length > 20 && <p className="muted-text">The 20 best-selling of {report.products.length} products are shown.</p>}
+
+          <section className="panel" aria-labelledby="months-title">
+            <h2 id="months-title">Month by month, {label}</h2>
+            <ProfitChart months={report.months} currency={currency} />
+            <StatementTable
+              first="Month" currency={currency}
+              rows={report.months.filter((m) => m.state !== 'future').map((m) => ({ ...m, key: m.month, name: longMonth(m.month), note: m.state === 'current' ? 'so far' : undefined }))}
+            />
+          </section>
         </>
       )}
-      {report.unknown.length > 0 && (
-        <section className="panel" aria-labelledby="unknown-title">
-          <h2 id="unknown-title">Sales with no known cost</h2>
-          <p className="muted-text">They are left out of the profit rather than counted as free. Upload the purchase bill, or match the names on the <Link to={{ name: 'products' }} className="text-link">Products</Link> page.</p>
-          <ul className="left-out">
-            {report.unknown.map((u) => <li key={`${u.name} ${u.reason}`}><strong>{u.name}</strong><span>{u.reason}: {money(u.sales)} of sales</span></li>)}
-          </ul>
+
+      {report.years.some((y) => !isEmpty(y)) && (
+        <section className="panel" aria-labelledby="years-title">
+          <h2 id="years-title">Year by year</h2>
+          <StatementTable first="Financial year" currency={currency} rows={report.years.map((y) => ({ ...y, key: y.label, name: y.label }))} />
         </section>
       )}
+
       <Expenses expenses={expenses} report={report} onChange={async () => setData(await load())} />
+
+      {hasNotes && (
+        <section className="panel notes" aria-labelledby="notes-title">
+          <h2 id="notes-title">What these figures rest on</h2>
+          {report.left_out > 0 && (
+            <p>{plural(report.left_out, 'document')} {report.left_out === 1 ? 'is' : 'are'} not counted. You can see why in <Link to={{ name: 'books' }} className="text-link">Sales and purchases</Link>.</p>
+          )}
+          {report.short.length > 0 && <p>Your invoices show more sold than bought: {report.short.join(', ')}. If a purchase bill is missing, the real profit is lower.</p>}
+          {report.unclear.length > 0 && <p>It cannot be worked out how much is left, so no stock is counted: {report.unclear.join(', ')}.</p>}
+          {report.never_sold.length > 0 && (
+            <details>
+              <summary>{plural(report.never_sold.length, 'item')} bought but never sold under the same name</summary>
+              <p className="muted-text">They are counted fully as a cost. If they are goods you still have for sale, the real profit is higher.</p>
+              <dl className="expense-sum">{report.never_sold.map((g) => <div key={g.name}><dt>{g.name}</dt><dd>{money(g.value)}</dd></div>)}</dl>
+            </details>
+          )}
+          {report.joined.map((j) => (
+            <p key={j.id}>
+              You said these are one product: {j.names.join(' and ')}.{' '}
+              <button type="button" className="link-btn" aria-label={`Separate ${j.names.join(' and ')}`} onClick={() => void act(separateProduct(j.id))}>Separate them</button>
+            </p>
+          ))}
+        </section>
+      )}
     </>
   )
 }

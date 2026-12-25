@@ -1,6 +1,6 @@
 """Find invoices by what they are about ("office furniture"), not only by exact words.
 
-The meaning is taken from the item names and the departments the person gave them; the other party and the invoice number are
+The meaning is taken from the item names; the other party and the invoice number are
 matched as words. A vector per document is kept encrypted (record kind "vector") and compared here, because a database cannot search what it
 cannot read. It is made on the first search after an invoice arrives and renewed when the invoice's text changes.
 """
@@ -13,23 +13,21 @@ import numpy as np
 from app.business import Entry
 from app.db import Store
 from app.embed import embed
-from app.products import Catalogue, _share_a_word, _words
+from app.products import _share_a_word, _words
 
 NEAR = 0.30  # cosine of a question and an invoice that is about it (tests/test_search.py)
 MAX_NEW = 300  # vectors made in one request; the rest follow with the next search
 LIMIT = 20
 
 
-def _goods(entry: Entry, catalogue: Catalogue) -> str:
-    names = dict.fromkeys(i[0] for i in entry.items)
-    departments = dict.fromkeys(d for n in names if (d := catalogue.of(n).department))
-    return ", ".join([*names, *departments])
+def _goods(entry: Entry) -> str:
+    return ", ".join(dict.fromkeys(i[0] for i in entry.items))
 
 
-def find(store: Store, workspace: str, entries: list[Entry], catalogue: Catalogue, question: str) -> dict:
+def find(store: Store, workspace: str, entries: list[Entry], question: str) -> dict:
     """{"ids": best first, "by_meaning": bool, "pending": invoices not looked at yet}."""
     entries = [e for e in entries if e.processing == "done"]
-    goods = {e.id: text for e in entries if (text := _goods(e, catalogue))}
+    goods = {e.id: text for e in entries if (text := _goods(e))}
     asked = _words(question)
     query = embed([question])
     vectors: dict[str, np.ndarray] = {}

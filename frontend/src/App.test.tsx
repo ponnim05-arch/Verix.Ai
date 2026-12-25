@@ -23,7 +23,7 @@ it('offers every module in the navigation and marks the current page', async () 
   const nav = screen.getByRole('navigation', { name: 'Main' })
   const labels = within(nav).getAllByRole('link').map((a) => a.textContent)
   expect(labels).toEqual(['Overview', 'Upload', 'Library', 'Recovery logs', 'Reports', 'Sales and purchases', 'Business report',
-    'Profit and departments', 'Products', 'Assistant', 'Business profile', 'Settings'])
+    'Profit and loss', 'Assistant', 'Business profile', 'Settings'])
   expect(within(nav).getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page')
   await screen.findByText('No invoices checked yet.')
 })

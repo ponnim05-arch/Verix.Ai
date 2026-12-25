@@ -117,7 +117,7 @@ export function BusinessPage() {
           </dl>
           <p className="muted-text figures-note">
             Sales and purchases are before tax. Sales minus purchases is not profit: stock you have not sold and expenses such as rent are
-            not in it. The tax is what the invoices print, not a tax return.
+            not in it. The profit is on the <Link to={{ name: 'profit' }} className="text-link">Profit and loss</Link> page. The tax is what the invoices print, not a tax return.
             {before.sales.count + before.purchases.count > 0 && <> In all of {before.label}: sales {money(before.sales.net)}, purchases {money(before.purchases.net)}.</>}
           </p>
 

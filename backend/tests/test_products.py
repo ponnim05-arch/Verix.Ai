@@ -5,21 +5,27 @@ import pytest
 
 from app import embed
 from app.business import judge
-from app.products import Catalogue, key, overview, save, suggest
+from app.products import Catalogue, key, overview, pairs, save
 from docfactory import make_client, store_doc, verified
 from app.schema import Item
 from test_business import PROFILE, make
 
 
-def rows_of(*names):
-    entries = [make(id=f"{i:032x}", number=f"N{i}", items=((n, "1", None, "10.00"),)) for i, n in enumerate(names)]
+def rows_of(*names, sections=("purchase", "sale")):
+    """One invoice per name: the first is bought and the second is sold, unless `sections` says otherwise."""
+    entries = [make(id=f"{i:032x}", number=f"N{i}", section=sections[i % len(sections)], items=((n, "1", None, "10.00"),)) for i, n in enumerate(names)]
     return overview(judge(entries, PROFILE), Catalogue([]))
 
 
-def suggestions(*names, embed_with=embed.embed_names, apart=frozenset()):
-    rows = sorted(rows_of(*names), key=lambda r: names.index(r["name"]))
-    suggest(rows, set(apart), embed_with)
-    return {frozenset((r["name"], r["suggestion"]["name"])) for r in rows if r["suggestion"]}
+def suggestions(*names, embed_with=embed.embed_names, apart=frozenset(), sections=("purchase", "sale")):
+    return {frozenset((p["a"]["name"], p["b"]["name"])) for p in pairs(rows_of(*names, sections=sections), set(apart), embed_with)}
+
+
+def test_only_a_pair_that_changes_the_profit_is_asked():
+    """Bought under one name and sold under the other. Two names that are only bought have nothing to do with a sale."""
+    names = ("Sunflower Oil", "Refined Sunflower Oil")
+    assert suggestions(*names) == {frozenset(names)}
+    assert suggestions(*names, sections=("purchase",)) == suggestions(*names, sections=("sale",)) == set()
 
 
 def test_spellings_of_one_name_are_one_product():
@@ -56,11 +62,11 @@ def test_a_declined_pair_is_not_suggested_again():
 
 
 def test_joining_moves_a_name_and_removes_an_empty_product():
-    records = [("1" * 32, {"name": "Rice", "department": "Grocery", "keys": ["rice"]}), ("2" * 32, {"name": "Oil", "department": None, "keys": ["oil", "rice bran"]})]
-    write, gone = save(records, ["rice", "rice bran"], "Rice", "Food")
-    assert dict(write) == {"1" * 32: {"name": "Rice", "department": "Food", "use": "stock", "keys": ["rice", "rice bran"]}, "2" * 32: {"name": "Oil", "department": None, "keys": ["oil"]}}
+    records = [("1" * 32, {"name": "Rice", "keys": ["rice"]}), ("2" * 32, {"name": "Oil", "keys": ["oil", "rice bran"]})]
+    write, gone = save(records, ["rice", "rice bran"], "Rice")
+    assert dict(write) == {"1" * 32: {"name": "Rice", "keys": ["rice", "rice bran"]}, "2" * 32: {"name": "Oil", "keys": ["oil"]}}
     assert gone == []
-    write, gone = save(records, ["rice", "oil", "rice bran"], "All", None)
+    write, gone = save(records, ["rice", "oil", "rice bran"], "All")
     assert len(write) == 1 and gone == ["2" * 32]
 
 
@@ -75,21 +81,31 @@ def test_the_whole_way_over_the_api(tmp_path):
     client, app = make_client(tmp_path)
     sale(client, app, "A1", [("Basmati Rice", "2", "200.00"), ("Blue Pen", "5", "50.00")])
     sale(client, app, "P1", [("Rice basmati", "10", "700.00")], section="purchase")
-    body = client.get("/api/business/products").json()
-    assert [(p["name"], p["sold"], p["bought"]) for p in body["products"]] == [
-        ("Basmati Rice", "200.00", "0"), ("Blue Pen", "50.00", "0"), ("Rice basmati", "0", "700.00")]
-    rice = body["products"][2]
-    assert rice["suggestion"]["name"] == "Basmati Rice"
-    answer = client.put("/api/business/products", json={"keys": [rice["key"], rice["suggestion"]["key"]], "name": "Basmati Rice", "department": "Grocery"})
-    assert answer.status_code == 204
-    body = client.get("/api/business/products").json()
-    assert body["departments"] == ["Grocery"]
-    joined = body["products"][0]
-    assert (joined["name"], joined["department"], joined["sold"], joined["bought"], len(joined["names"])) == ("Basmati Rice", "Grocery", "200.00", "700.00", 2)
-    assert all(p["suggestion"] is None for p in body["products"])
+
+    def profit():
+        return client.get("/api/business/profit", params={"year": 2026}).json()
+
+    before = profit()
+    assert before["totals"]["profit"] == "-450.00"  # 250 - 700: the rice is not known to be the same
+    [pair] = before["same"]
+    assert {pair["a"]["name"], pair["b"]["name"]} == {"Basmati Rice", "Rice basmati"} and before["joined"] == []
+    body = {"keys": [*pair["a"]["keys"], *pair["b"]["keys"]], "name": "Basmati Rice"}
+    assert client.put("/api/business/products", json=body).status_code == 204
+    after = profit()
+    assert after["totals"]["profit"] == "110.00" and after["same"] == []  # 8 of 10 left, worth 560
+    [joined] = after["joined"]
+    assert joined["name"] == "Basmati Rice" and sorted(joined["names"]) == ["Basmati Rice", "Rice basmati"]
+
+    from fastapi.testclient import TestClient
+    assert TestClient(app).delete(f"/api/business/products/{joined['id']}").status_code == 404  # not another person's
+    assert client.delete(f"/api/business/products/{joined['id']}").status_code == 204  # a wrong click can be taken back
+    assert profit()["totals"]["profit"] == "-450.00" and len(profit()["same"]) == 1
+
+    assert client.post("/api/business/products/apart", json={"keys": [pair["a"]["key"], pair["b"]["key"]]}).status_code == 204
+    assert profit()["same"] == []
 
 
-@pytest.mark.parametrize("body", [{"keys": [], "name": "x"}, {"keys": ["a"], "name": " "}, {"keys": ["!!"], "name": "x"}, {"keys": ["a"], "name": "x", "price": 1}])
+@pytest.mark.parametrize("body", [{"keys": [], "name": "x"}, {"keys": ["a"], "name": " "}, {"keys": ["!!"], "name": "x"}, {"keys": ["a"], "name": "x", "price": 1}, {"keys": ["a"], "name": "x", "department": "Food"}])
 def test_product_input_is_checked(tmp_path, body):
     client, _ = make_client(tmp_path)
     assert client.put("/api/business/products", json=body).status_code == 422

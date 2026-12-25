@@ -1,7 +1,8 @@
 """Which item names are the same product. The person decides; VERIX only suggests.
 
-Every distinct name is a product of its own until the person joins it to another (record kind "product": name,
-department, and the item names it covers). Joining is asked once and remembered; "not the same" is remembered too
+Every distinct name is a product of its own until the person joins it to another (record kind "product": a name and
+the item names it covers). It is asked on the Profit and loss page, only when goods are bought under one name and sold under
+another, because then the profit depends on it. Joining is asked once and remembered; "not the same" is remembered too
 (kind "apart"). A suggestion needs a word in common and a close meaning, and never joins two pack sizes: 5 kg and 25 kg
 of rice have different costs.
 """
@@ -43,10 +44,8 @@ def _words(name: str) -> list[str]:
 
 @dataclass
 class Product:
-    id: str | None  # None = not stored: one name on its own, with no department
+    id: str | None  # None = not stored: one name on its own
     name: str
-    department: str | None = None
-    use: str = "stock"  # "stock" (bought and sold), "service" (sold, never bought), "own_use" (bought to be used up)
     keys: list[str] = field(default_factory=list)
 
 
@@ -54,7 +53,7 @@ class Catalogue:
     """The person's products, and a product for any other name."""
 
     def __init__(self, records: list[tuple[str, dict]]):
-        self.products = [Product(i, d["name"], d.get("department"), d.get("use", "stock"), list(d["keys"])) for i, d in records]
+        self.products = [Product(i, d["name"], list(d["keys"])) for i, d in records]
         self._by_key: dict[str, Product] = {}
         for product in self.products:
             for k in product.keys:
@@ -77,7 +76,7 @@ def overview(judged: list[Judged], catalogue: Catalogue) -> list[dict]:
         for name, *_, net in j.entry.items:
             product = catalogue.of(name)
             row = rows.setdefault(id(product), {
-                "id": product.id, "key": key(name), "name": product.name, "department": product.department, "use": product.use, "names": {},
+                "id": product.id, "key": key(name), "name": product.name, "names": {},
                 "sold": Decimal(0), "bought": Decimal(0),
             })
             row["names"].setdefault(key(name), name)
@@ -90,14 +89,18 @@ def _share_a_word(a: list[str], b: list[str]) -> bool:
     return any(x == y or (min(len(x), len(y)) > 3 and SequenceMatcher(None, x, y).ratio() >= 0.85) for x in a for y in b)
 
 
-def suggest(rows: list[dict], apart: set[frozenset[str]], embed: Callable[[list[str]], np.ndarray | None]) -> None:
-    """Add to each row the product it most likely repeats (`suggestion`: {"key", "name"} or None), each pair once."""
+def pairs(rows: list[dict], apart: set[frozenset[str]], embed: Callable[[list[str]], np.ndarray | None]) -> list[dict]:
+    """Products that are probably the same and are bought under one name and sold under the other, the likeliest first:
+    [{"a": {"key", "name", "keys"}, "b": ...}]. Each product is in one pair at most."""
     names = [r["name"] for r in rows]
     words = [_words(n) for n in names]
+    bought, sold = [Decimal(r["bought"]) > 0 for r in rows], [Decimal(r["sold"]) > 0 for r in rows]
     vectors = embed([" ".join(w) or n for w, n in zip(words, names)]) if rows else None
-    pairs = []
+    found = []
     for i in range(len(rows)):
         for j in range(i):
+            if not any(bought[x] and not sold[x] and sold[y] or sold[x] and not bought[x] and bought[y] for x, y in ((i, j), (j, i))):
+                continue
             a, b = _size(names[i]), _size(names[j])
             if (a and b and a != b) or not _share_a_word(words[i], words[j]):
                 continue
@@ -109,19 +112,17 @@ def suggest(rows: list[dict], apart: set[frozenset[str]], embed: Callable[[list[
             else:
                 score, enough = float(vectors[i] @ vectors[j]), MIN_MEANING
             if score >= enough:
-                pairs.append((score, i, j))
-    taken: set[int] = set()
-    for row in rows:
-        row["suggestion"] = None
-    for _, i, j in sorted(pairs, reverse=True):
-        if i not in taken:
-            taken.add(i)
-            rows[i]["suggestion"] = {"key": rows[j]["key"], "name": names[j]}
+                found.append((score, i, j))
+    out, taken = [], set()
+    for _, i, j in sorted(found, reverse=True):
+        if not {i, j} & taken:
+            taken |= {i, j}
+            one, other = ({"key": rows[x]["key"], "name": names[x], "keys": [n["key"] for n in rows[x]["names"]]} for x in (j, i))
+            out.append({"a": one, "b": other})
+    return out
 
 
-def save(
-    records: list[tuple[str, dict]], keys: list[str], name: str, department: str | None, use: str = "stock"
-) -> tuple[list[tuple[str, dict]], list[str]]:
+def save(records: list[tuple[str, dict]], keys: list[str], name: str) -> tuple[list[tuple[str, dict]], list[str]]:
     """Make `keys` one product. Returns (records to write, record ids to delete): the names leave any other product, and
     a product left without names is gone."""
     write, gone = [], []
@@ -135,5 +136,5 @@ def save(
             gone.append(record_id)
         elif len(rest) < len(data["keys"]):
             write.append((record_id, {**data, "keys": rest}))
-    write.append((keep, {"name": name, "department": department, "use": use, "keys": sorted(wanted)}))
+    write.append((keep, {"name": name, "keys": sorted(wanted)}))
     return write, gone

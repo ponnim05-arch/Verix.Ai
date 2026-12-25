@@ -1,6 +1,6 @@
 import type {
   BusinessEntry, BusinessReport, DocumentKind, DocumentSummary, Expense, ExportFormat, GstAnswer, ImportResult,
-  Insight, RecordsAnswer, ProductRow, ProductUse, Profile, ProfitReport, Sample, SearchResult, Section, Session, Stats,
+  Insight, RecordsAnswer, Profile, ProfitReport, Sample, SearchResult, Section, Session, Stats,
 } from './apitypes'
 import { loadSettings, visionHeaders } from './settings'
 import type { DocumentResult, Processing as ProcessingState } from './types'
@@ -150,10 +150,12 @@ export async function importSpreadsheet(file: File, section: Section): Promise<I
   return json('/api/business/import', { method: 'POST', body: form })
 }
 
-export const listProducts = (): Promise<{ products: ProductRow[]; departments: string[] }> => json('/api/business/products')
+export async function joinProducts(keys: string[], name: string): Promise<void> {
+  await send('/api/business/products', put({ keys, name }))
+}
 
-export async function saveProduct(product: { keys: string[]; name: string; department: string | null; use: ProductUse }): Promise<void> {
-  await send('/api/business/products', put(product))
+export async function separateProduct(id: string): Promise<void> {
+  await send(`/api/business/products/${id}`, { method: 'DELETE' })
 }
 
 export async function keepApart(keys: [string, string]): Promise<void> {
@@ -161,6 +163,8 @@ export async function keepApart(keys: [string, string]): Promise<void> {
 }
 
 export const getProfit = (year?: number): Promise<ProfitReport> => json(ofYear('/api/business/profit', year))
+
+export const profitExportUrl = (format: 'pdf' | 'csv', year: number) => `/api/business/profit/export?format=${format}&year=${year}`
 
 export const getInsights = async (year?: number): Promise<Insight[]> =>
   (await json<{ sentences: Insight[] }>(ofYear('/api/business/insights', year))).sentences

@@ -14,7 +14,7 @@ describe('parseHash', () => {
     ['#/books', { name: 'books' }],
     ['#/business', { name: 'business' }],
     ['#/profile', { name: 'profile' }],
-    ['#/products', { name: 'products' }],
+    ['#/products', { name: 'overview' }], // the Products page is gone; an old link opens the overview
     ['#/profit', { name: 'profit' }],
     ['#/assistant', { name: 'assistant' }],
     ['#/doc/abc123', { name: 'doc', id: 'abc123' }],

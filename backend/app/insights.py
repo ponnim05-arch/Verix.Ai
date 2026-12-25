@@ -73,12 +73,17 @@ def explain(judged: list[Judged], report: dict, profit: dict) -> list[dict]:
                     say("down" if down else "up", f"The customer who changed most is {who[0]}: {money(abs(who[1]), currency)} {'less' if down else 'more'} than the month before.")
         if len(past) == 1 and not out:
             say("note", f"Sales in {month_name(month)} were {money(total, currency)}. There is no earlier month to compare with yet.")
-    if profit["gross_profit"] is not None:
-        known, gross = Decimal(profit["known_sales"]), Decimal(profit["gross_profit"])
-        if known > 0:
-            share = (gross / known * 100).quantize(Decimal("0.1"))
-            part = "" if not profit["unknown"] else f" This covers {money(known, currency)} of {money(profit['sales'], currency)} sales; the cost of the rest is not known."
-            say("down" if gross < 0 else "note", f"Gross {'loss' if gross < 0 else 'profit'} in {report['label']} is {money(abs(gross), currency)}, {share.normalize():f}% of those sales.{part}")
+    if profit["latest_month"]:
+        made = Decimal(next(m["profit"] for m in profit["months"] if m["month"] == profit["latest_month"]))
+        say("down" if made < 0 else "up", f"{month_name(profit['latest_month'])} made {'a loss' if made < 0 else 'a profit'} of {money(abs(made), currency)}.")
+    year = {k: Decimal(v) for k, v in profit["totals"].items()}
+    if year["sales"] or year["purchases"] or year["expenses"]:
+        parts = [f"sales {money(year['sales'], currency)}", f"less purchases {money(year['purchases'], currency)}"]
+        if year["stock"]:
+            parts.append(f"plus {money(year['stock'], currency)} of stock not sold yet" if year["stock"] > 0 else f"less {money(-year['stock'], currency)} of older stock that was sold")
+        if year["expenses"]:
+            parts.append(f"less expenses {money(year['expenses'], currency)}")
+        say("down" if year["profit"] < 0 else "up", f"{'Loss' if year['profit'] < 0 else 'Profit'} in {report['label']} is {money(abs(year['profit']), currency)}: {', '.join(parts)}.")
     best = next((p for p in profit["products"] if Decimal(p["sales"]) > 0), None)
     if best:
         say("note", f"The best-selling product of {report['label']} is {best['name']}: {money(best['sales'], currency)}.")
@@ -89,17 +94,15 @@ def explain(judged: list[Judged], report: dict, profit: dict) -> list[dict]:
 
 
 def _causes(profit: dict, month: str, earlier: str, down: bool, currency: str) -> list[dict]:
-    """The department and the product that moved most between two months of one financial year."""
-    out = []
-    if month not in profit["months"] or earlier not in profit["months"]:
-        return out
-    now, before = profit["months"].index(month), profit["months"].index(earlier)
-    for rows, what in ((profit["departments"], "department"), (profit["products"], "product")):
-        named = [r for r in rows if r.get("key") or r["name"] not in ("Invoices without an item list", "No department", "Delivery and other charges")]
-        moved = _moved({r["name"]: Decimal(r["months"][now]) for r in named}, {r["name"]: Decimal(r["months"][before]) for r in named}, down)
-        if moved:
-            row = next(r for r in named if r["name"] == moved[0])
-            out.append({"tone": "down" if down else "up", "text": (
-                f"The {what} that {'fell' if down else 'rose'} most is {moved[0]}: from {money(row['months'][before], currency)}"
-                f" to {money(row['months'][now], currency)}.")})
-    return out
+    """The product that moved most between two months of one financial year."""
+    months, rows = [m["month"] for m in profit["months"]], profit["products"]
+    if month not in months or earlier not in months:
+        return []
+    now, before = months.index(month), months.index(earlier)
+    moved = _moved({r["name"]: Decimal(r["months"][now]) for r in rows}, {r["name"]: Decimal(r["months"][before]) for r in rows}, down)
+    if not moved:
+        return []
+    row = next(r for r in rows if r["name"] == moved[0])
+    return [{"tone": "down" if down else "up", "text": (
+        f"The product that {'fell' if down else 'rose'} most is {moved[0]}: from {money(row['months'][before], currency)}"
+        f" to {money(row['months'][now], currency)}.")}]

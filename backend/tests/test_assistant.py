@@ -7,7 +7,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import assistant, dossier, gst, insights
+from app import assistant, dossier, insights
 from app.business import build_report, judge
 from app.insights import money
 from app.main import create_app
@@ -17,14 +17,13 @@ from app.recovery import NullVisionProvider
 from docfactory import store_doc, verified
 from app.schema import Item
 from test_business import PROFILE
-from test_profit import TODAY, deal, products
+from test_profit import TODAY, deal
 
 KEY = {"X-Vision-Provider": "openrouter", "X-Vision-Key": "sk-test-key-12345"}
 
 
 def trade():
-    """September to November: Grocery falls because of rice, Electrical rises."""
-    catalogue = products(Rice=("Grocery",), Oil=("Grocery",), Fan=("Electrical",))
+    """October to November: sales fall because of rice; the fan rises."""
     entries = [
         deal("purchase", "2026-04-02", ("Rice", "100", "5000"), ("Oil", "100", "8000"), ("Fan", "10", "10000")),
         deal("sale", "2026-10-05", ("Rice", "20", "2000"), ("Oil", "5", "600"), ("Fan", "1", "1500")),
@@ -32,17 +31,26 @@ def trade():
     ]
     judged = judge(entries, PROFILE)
     report = build_report(entries, PROFILE, 2026, TODAY)
-    return judged, report, build(judged, catalogue, [], PROFILE, 2026, TODAY)
+    return judged, report, build(judged, Catalogue([]), [], PROFILE, 2026, TODAY)
 
 
 def test_the_explanation_names_the_cause():
     texts = [s["text"] for s in insights.explain(*trade())]
     assert texts[0] == "Sales in November 2026 were ₹2,750, down 32.9% on the month before (₹4,100 in October 2026)."
-    assert "The department that fell most is Grocery: from ₹2,600 to ₹1,150." in texts
     assert "The product that fell most is Rice: from ₹2,000 to ₹500." in texts
     assert "The customer who changed most is Lotus Hotel: ₹1,350 less than the month before." in texts
-    assert "Gross profit in 2026-27 is ₹2,800, 40.9% of those sales." in texts  # 6850 - (25*50 + 10*80 + 2*1000)
+    assert "November 2026 made a profit of ₹1,100." in texts  # 2750 - (5*50 + 5*80 + 1*1000)
+    assert ("Profit in 2026-27 is ₹2,800: sales ₹6,850, less purchases ₹23,000, plus ₹18,950 of stock not sold yet." in texts)  # 75*50 + 90*80 + 8*1000
     assert texts[-1] == "The best-selling product of 2026-27 is Fan: ₹3,100."
+
+
+def test_a_loss_is_called_a_loss():
+    entries = [deal("purchase", "2026-11-05", ("Paper", "5", "500")), deal("sale", "2026-11-05", ("Rice", "5", "400"))]
+    judged = judge(entries, PROFILE)
+    made = build(judged, Catalogue([]), [("e", {"date": "2026-11-30", "category": "Rent", "amount": "50.00"})], PROFILE, 2026, TODAY)
+    said = insights.explain(judged, build_report(entries, PROFILE, 2026, TODAY), made)
+    assert {"tone": "down", "text": "November 2026 made a loss of ₹150."} in said
+    assert {"tone": "down", "text": "Loss in 2026-27 is ₹150: sales ₹400, less purchases ₹500, less expenses ₹50."} in said
 
 
 def test_one_month_is_not_a_trend():
@@ -50,7 +58,7 @@ def test_one_month_is_not_a_trend():
     judged = judge(entries, PROFILE)
     said = insights.explain(judged, build_report(entries, PROFILE, 2026, TODAY), build(judged, Catalogue([]), [], PROFILE, 2026, TODAY))
     assert said[0]["text"] == "Sales in November 2026 were ₹500. There is no earlier month to compare with yet."
-    assert not any(s["tone"] in ("up", "down") for s in said)
+    assert not any(s["tone"] == "down" for s in said)
 
 
 @pytest.mark.parametrize("value, currency, shown", [
@@ -108,7 +116,7 @@ def test_the_year_of_a_question(question, year):
     assert dossier.year_asked(question, [2025, 2026], 4) == year
 
 
-GIVEN = "Department Grocery fell from 2600.00 to 1150.00.\nProduct Oil rose from 600.00 to 650.00. Product Oil: sales 1250.00"
+GIVEN = "Product Grocery fell from 2600.00 to 1150.00.\nProduct Oil rose from 600.00 to 650.00. Product Oil: sales 1250.00"
 
 
 @pytest.mark.parametrize("answer, untrue", [
@@ -124,7 +132,8 @@ def test_two_real_numbers_can_still_be_a_false_sentence(answer, untrue):
 def test_the_changes_are_given_as_finished_sentences():
     judged, report, profit = trade()
     text = assistant.figures(report, report, profit, [])
-    assert "Changes, October 2026 to November 2026, the largest first:\nProduct Rice fell from 2000.00 to 500.00.\nDepartment Grocery fell" in text
+    assert "Changes, October 2026 to November 2026, the largest first:\nProduct Rice fell from 2000.00 to 500.00.\nTotal sales fell from 4100.00 to 2750.00." in text
+    assert "November 2026: profit 1100.00 (sales 2750.00, purchases 0.00, change in unsold stock -1650.00, expenses 0.00)" in text
     assert assistant.untrue_changes("Rice fell from 2000.00 to 500.00. Total sales fell from ₹4,100 to ₹2,750.", text) == []
 
 

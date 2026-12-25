@@ -128,8 +128,6 @@ class ProductIn(BaseModel):
 
     keys: Annotated[list[Name], Field(min_length=1, max_length=500)]
     name: Name
-    department: Annotated[str, StringConstraints(strip_whitespace=True, max_length=60)] | None = None
-    use: Literal["stock", "service", "own_use"] = "stock"
 
 
 class ExpenseIn(BaseModel):
@@ -479,26 +477,23 @@ def create_app(
     def judged_of(workspace: str) -> list[business.Judged]:
         return business.judge(store.entries(workspace), store.profile(workspace))
 
-    @app.get("/api/business/products")
-    def list_products(request: Request) -> dict:
-        workspace = request.state.workspace
-        catalogue = products.Catalogue(store.records(workspace, "product"))
-        rows = products.overview(judged_of(workspace), catalogue)
-        products.suggest(rows, {frozenset(d["keys"]) for _, d in store.records(workspace, "apart")}, embed_names)
-        return {
-            "products": rows, "departments": sorted({p.department for p in catalogue.products if p.department}, key=str.lower),
-        }
-
     @app.put("/api/business/products", status_code=204)
     def save_product(request: Request, body: ProductIn) -> Response:
         workspace = request.state.workspace
         keys = [products.key(k) for k in body.keys]
         if not all(keys):
             raise HTTPException(422, "The request is not valid.")
-        write, gone = products.save(store.records(workspace, "product"), keys, body.name, body.department or None, body.use)
+        write, gone = products.save(store.records(workspace, "product"), keys, body.name)
         store.save_records(workspace, "product", write)
         for record_id in gone:
             store.delete_record(workspace, "product", record_id)
+        return Response(status_code=204)
+
+    @app.delete("/api/business/products/{product_id}", status_code=204)
+    def separate_product(request: Request, product_id: str) -> Response:
+        """Its item names are products of their own again."""
+        if not store.delete_record(request.state.workspace, "product", product_id):
+            raise HTTPException(404, "Product not found.")
         return Response(status_code=204)
 
     @app.post("/api/business/products/apart", status_code=204)
@@ -545,7 +540,26 @@ def create_app(
 
     @app.get("/api/business/profit")
     def business_profit(request: Request, year: Year = None) -> dict:
-        return profit_of(request.state.workspace, year)
+        """The statement, with the names VERIX asks about (`same`) and the ones the person joined (`joined`)."""
+        workspace = request.state.workspace
+        judged, made = judged_of(workspace), profit_of(workspace, year)
+        rows = products.overview(judged, products.Catalogue(store.records(workspace, "product")))
+        apart = {frozenset(d["keys"]) for _, d in store.records(workspace, "apart")}
+        return {
+            **made, "left_out": sum(j.reason is not None for j in business.invoices_of(judged, store.profile(workspace), made["year"])),
+            "same": products.pairs(rows, apart, embed_names),
+            "joined": [{"id": r["id"], "name": r["name"], "names": [n["name"] for n in r["names"]]} for r in rows if r["id"] and len(r["names"]) > 1],
+        }
+
+    @app.get("/api/business/profit/export")
+    def export_profit(request: Request, year: Year = None, format: str = "pdf") -> Response:
+        if format not in ("pdf", "csv"):
+            raise HTTPException(400, "Unknown format. Use pdf or csv.")
+        made = profit_of(request.state.workspace, year)
+        body: bytes | str = (business_export.profit_to_csv(made) if format == "csv"
+                             else business_export.profit_to_pdf(made, datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")))
+        name = f"verix-profit-and-loss-{made['label']}.{format}"
+        return Response(body, media_type=EXPORT_FORMATS[format], headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     def insights_of(workspace: str, year: int | None) -> tuple[dict, dict, list[dict]]:
         entries, who, today = store.entries(workspace), store.profile(workspace), date.today()
@@ -565,7 +579,7 @@ def create_app(
         catalogue = products.Catalogue(store.records(workspace, "product"))
         ids = dossier.about(question, judged)
         details = [d for i in ids if (d := store.get(workspace, i)) is not None]
-        found = search.find(store, workspace, entries, catalogue, question)["ids"] if len(entries) > 200 else []
+        found = search.find(store, workspace, entries, question)["ids"] if len(entries) > 200 else []
         text, names = dossier.write(
             judged, profile, made, products.overview(judged, catalogue), [e for _, e in store.records(workspace, "expense")],
             store.stats(workspace), {s.id: (s.healed + s.filled, s.not_recoverable) for s in store.list(workspace)}, details, [*ids, *found])
@@ -621,8 +635,7 @@ def create_app(
         count_question(request)
         workspace = request.state.workspace
         judged = judged_of(workspace)
-        found = search.find(
-            store, workspace, [j.entry for j in judged], products.Catalogue(store.records(workspace, "product")), body.question)
+        found = search.find(store, workspace, [j.entry for j in judged], body.question)
         rows = {r["id"]: r for r in business.as_rows(judged)}
         return {"entries": [rows[i] for i in found["ids"]], "by_meaning": found["by_meaning"], "pending": found["pending"]}
 

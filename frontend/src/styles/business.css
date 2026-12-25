@@ -111,7 +111,7 @@
 .insights li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px; align-items: baseline; }
 .insight-mark { font-weight: 600; text-align: center; color: var(--heading); }
 
-/* items, spreadsheet, products */
+/* items, spreadsheet, same products */
 .items { margin-top: 24px; }
 .item-table th:first-child { white-space: normal; }
 .sheet { margin-bottom: 24px; }
@@ -123,17 +123,22 @@
 .same-list { display: grid; margin-top: 10px; }
 .same-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; padding: 10px 0; border-top: 1px solid var(--line); }
 .same-list li:first-child { border-top: 0; }
-.product { grid-template-columns: minmax(0, 1fr) 230px 380px; }
-.product-sums { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 0; }
-.product-sums dt { font-size: var(--t-13); color: var(--muted); }
-.product-sums dd { margin: 0; font-variant-numeric: tabular-nums; }
 
-/* profit */
+/* profit and loss */
+.mc-profit { background: var(--series-profit); }
+.mc-loss { background: var(--series-loss); }
+.mc-single { cursor: default; }
+.mc-single .mc-bar { left: 50%; transform: translateX(-50%); width: min(28px, 60%); }
+.mc-single:hover { background: rgb(119 136 154 / 14%); }
+.mc-single:nth-last-child(-n + 3) .mc-tip { left: auto; right: 0; transform: none; }
+.is-loss, .figure.is-loss dd { color: var(--danger); }
+.figure-result dt { font-weight: 600; color: var(--heading); }
+.notes > * + * { margin-top: 12px; }
+.notes summary { cursor: pointer; font-weight: 600; color: var(--heading); }
+.notes details p { margin-top: 8px; }
 .expense-sum { display: grid; gap: 4px; max-width: 380px; margin: 14px 0; }
 .expense-sum div { display: flex; justify-content: space-between; gap: 16px; }
 .expense-sum dd { margin: 0; font-variant-numeric: tabular-nums; }
-.spark { display: inline-flex; align-items: flex-end; gap: 2px; width: 96px; height: 26px; border-bottom: 1px solid var(--line-strong); }
-.spark i { flex: 1; min-height: 0; border-radius: 1px 1px 0 0; background: var(--series-sales); }
 .expense-form { display: grid; grid-template-columns: 160px 1fr 140px 1.4fr auto; gap: 12px; align-items: end; margin: 16px 0 8px; }
 .expense-form label { display: grid; gap: 6px; font-size: var(--t-13); font-weight: 500; min-width: 0; }
 .expense-list { display: grid; margin-top: 12px; }
@@ -160,7 +165,6 @@
 .ask-privacy { margin-top: 18px; font-size: var(--t-13); }
 
 @media (max-width: 899px) {
-  .product { grid-template-columns: minmax(0, 1fr); }
   .expense-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .expense-form .btn { grid-column: 1 / -1; }
   .expense-list li { grid-template-columns: minmax(0, 1fr) auto; }

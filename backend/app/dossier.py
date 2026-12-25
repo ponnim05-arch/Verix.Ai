@@ -140,8 +140,10 @@ def write(
                 by_month = "; ".join(f"{month_name(m)} {v:.2f}" for m, v in sorted(r["by_month"].items()))
                 lines.append(f"{what} {r['name']}: {r['count']} invoices, {r['net']:.2f} before tax ({by_month})")
     for p in product_rows[:MAX_NAMES]:
-        lines.append(f"Product {p['name']}, all years: sold {p['sold']}, bought {p['bought']}, department {p['department'] or 'not given'}")
-    lines += [f"Cost not known for {u['name']}: {u['reason']}, sales {u['sales']}" for u in profit["unknown"]]
+        lines.append(f"Product {p['name']}, all years: sold {p['sold']}, bought {p['bought']}")
+    lines += [f"{g['name']} was bought for {g['value']} and never sold under that name: counted as a cost" for g in profit["never_sold"][:MAX_NAMES]]
+    lines += [f"More of {n} was sold than the invoices show was bought" for n in profit["short"]]
+    lines += [f"How much of {n} is left cannot be worked out, so it is not counted as stock" for n in profit["unclear"]]
     lines += [f"Expense on {day_name(e['date'])}: {e['category']} {e['amount']}{' (' + e['note'] + ')' if e.get('note') else ''}" for e in expenses]
 
     wanted = {i: n for n, i in enumerate(first)}
@@ -160,5 +162,5 @@ def write(
     for doc in details:
         lines += _detail(doc)
     names |= {n for j in judged for n in (party_of(j.entry), j.entry.number, j.entry.filename) if n and len(n) >= 3}
-    names |= {p["name"] for p in product_rows} | {d["name"] for d in profit["departments"]}
+    names |= {p["name"] for p in product_rows}
     return "\n".join(lines), names

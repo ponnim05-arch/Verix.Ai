@@ -49,12 +49,19 @@ BILLS = (
     Bill("s06.png", "sale", "Lotus Hotel", "AT-506", "06-11-2026", 5, (("Basmati Rice 25 kg", 4, 1850), ("Toor Dal 1 kg", 20, 160))),
     Bill("s07.png", "sale", "Green Park Residency", "AT-507", "15-11-2026", 18, (("Ceiling Fan", 5, 2000), ("LED Bulb 9W", 60, 95))),
 )
-DEPARTMENTS = {
-    "Basmati Rice 25 kg": "Grocery", "Toor Dal 1 kg": "Grocery", "Cotton Shirt": "Clothing", "Ceiling Fan": "Electrical", "LED Bulb 9W": "Electrical",
-}
 EXPENSES = (("2026-11-02", "Rent", "10000"), ("2026-11-04", "Electricity", "2500"))
 
-# Added by hand. Rice 26 x (1850 - 1500) = 9,100; dal 110 x (160 - 120) = 4,400; fans 12 x (2000 - 1500) = 6,000;
-# bulbs 130 x (95 - 60) = 4,550; shirts 40 x (800 - 500) = 12,000. Together 36,050; less 12,500 expenses = 23,550.
-SALES, COST, GROSS, NET = "134050.00", "98000.00", "36050.00", "23550.00"
-BY_DEPARTMENT = {"Grocery": ("65700.00", "13500.00"), "Electrical": ("36350.00", "10550.00"), "Clothing": ("32000.00", "12000.00")}
+# Added by hand: (sales, purchases, change in unsold stock, expenses, profit).
+# August buys 176,000 of goods and sells nothing: all of it is stock. The office chairs of September are never sold: a cost.
+# September takes 10 rice x 1,500 + 40 dal x 120 + 4 fans x 1,500 + 30 bulbs x 60 = 27,600 out of stock,
+# October 12 rice + 50 dal + 40 shirts x 500 + 3 fans + 40 bulbs = 50,900, November 4 rice + 20 dal + 5 fans + 60 bulbs = 19,500.
+MONTHS = {
+    "2026-08": ("0.00", "176000.00", "176000.00", "0.00", "0.00"),
+    "2026-09": ("35750.00", "8000.00", "-27600.00", "0.00", "150.00"),
+    "2026-10": ("72000.00", "0.00", "-50900.00", "0.00", "21100.00"),
+    "2026-11": ("26300.00", "0.00", "-19500.00", "12500.00", "-5700.00"),
+}
+YEAR = ("134050.00", "184000.00", "78000.00", "12500.00", "15550.00")
+# Until VERIX is told that the shirt it sold is the shirt it bought, the 50,000 of shirts are a cost without a sale:
+# 134,050 - 184,000 + 48,000 (rice 21,000, dal 10,800, fans 12,000, bulbs 4,200).
+BEFORE_JOINING = "-1950.00"

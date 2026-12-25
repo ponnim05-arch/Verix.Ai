@@ -6,7 +6,6 @@ import { BusinessPage } from './pages/BusinessPage'
 import { LibraryPage } from './pages/LibraryPage'
 import { LogsPage } from './pages/LogsPage'
 import { OverviewPage } from './pages/OverviewPage'
-import { ProductsPage } from './pages/ProductsPage'
 import { ProfilePage } from './pages/ProfilePage'
 import { ProfitPage } from './pages/ProfitPage'
 import { ReportsPage } from './pages/ReportsPage'
@@ -34,8 +33,6 @@ function Page({ route }: { route: Route }) {
       return <BooksPage />
     case 'business':
       return <BusinessPage />
-    case 'products':
-      return <ProductsPage />
     case 'profit':
       return <ProfitPage />
     case 'assistant':

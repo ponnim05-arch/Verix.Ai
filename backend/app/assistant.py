@@ -1,7 +1,7 @@
 """Questions in the person's own words, answered by an AI model that is checked before it is believed.
 
 About the business the model reads the asker's own reports and documents as text (app.dossier; the owner's decision of
-2026-12-25). An amount must also belong to the customer, invoice, product or department it is said of. About GST it sees only the
+2026-12-25). An amount must also belong to the customer, invoice or product it is said of. About GST it sees only the
 official passages found for the question. Every number of an answer must be in what the model was given, every "from A to
 B" must be a change VERIX itself worked out, and a GST answer must cite its passages; otherwise it is thrown away. (Tried
 with free models on 2026-12-23: one wrote "Oil sales fell from 600.00 to 1250.00", two real numbers and a false sentence,
@@ -26,9 +26,10 @@ _TENS = "_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()
 BUSINESS = (
     "You are the assistant of a small business and answer its owner in short, plain English. You can read all of the owner's "
     "reports, invoices, customers, suppliers, products, expenses and reading results below. Use ONLY these records. When asked "
-    "why sales changed, use the lines under 'Changes' for that month: say first which department changed most, then the products "
-    "and customers behind it (a product is part of its department, not an extra change). Write names alone, never with the word "
-    "Department, Product or Customer in front. When you speak of an invoice, give its number. "
+    "why sales changed, use the lines under 'Changes' for that month: name the products "
+    "and customers that changed most in that direction. Write names alone, never with the word "
+    "Product or Customer in front. When asked about profit or loss, use the lines that start with a month or a year and 'profit' "
+    "or 'loss', and say what made it. When you speak of an invoice, give its number. "
     "Never calculate a new number, never round, and never guess causes outside the figures (weather, prices, festivals): quote "
     "figures exactly as written, but amounts in INR as ₹1,59,000 (Indian commas, no .00). Answer in full sentences with the "
     "amount that proves the answer. "
@@ -131,26 +132,27 @@ def untrue_changes(answer: str, given: str) -> list[str]:
 
 
 def _changes(profit: dict, month: str, customers: list[dict]) -> list[str]:
-    """Each department's, product's and customer's move between a month and the one before, as a finished sentence."""
-    at = profit["months"].index(month)
+    """Each product's and customer's move between a month and the one before, as a finished sentence."""
+    all_months = [m["month"] for m in profit["months"]]
+    at = all_months.index(month)
     if at == 0:
         return []
-    bought = [{"name": c["name"], "months": [f"{c['by_month'].get(m, 0):.2f}" for m in profit["months"]]} for c in customers[:MAX_PRODUCTS]]
+    bought = [{"name": c["name"], "months": [f"{c['by_month'].get(m, 0):.2f}" for m in all_months]} for c in customers[:MAX_PRODUCTS]]
     out = []
-    whole = {"name": "sales", "months": [str(sum((Decimal(d["months"][m]) for d in profit["departments"]), Decimal(0))) for m in range(12)]}
-    for what, rows in (("Total", [whole]), ("Department", profit["departments"]), ("Product", profit["products"][:MAX_PRODUCTS]), ("Customer", bought)):
+    whole = {"name": "sales", "months": [m["sales"] for m in profit["months"]]}
+    for what, rows in (("Total", [whole]), ("Product", profit["products"][:MAX_PRODUCTS]), ("Customer", bought)):
         for r in rows:
             old, new = Decimal(r["months"][at - 1]), Decimal(r["months"][at])
             if old != new:
                 out.append((abs(new - old), f"{what} {r['name']} {'fell' if new < old else 'rose'} from {r['months'][at - 1]} to {r['months'][at]}."))
-    months = f"{month_name(profit['months'][at - 1])} to {month_name(month)}"
+    months = f"{month_name(all_months[at - 1])} to {month_name(month)}"
     return [f"Changes, {months}, the largest first:", *(text for _, text in sorted(out, key=lambda x: -x[0]))] if out else []
 
 
 def figures(
     report: dict, before: dict, profit: dict, sentences: list[dict], customers: list[dict] = (), asked: list[int] = (),
 ) -> str:
-    """The reports as text: totals by month, department and product, and what changed in the newest complete month and in
+    """The reports as text: totals and profit by month, products, and what changed in the newest complete month and in
     every month of the year that the question names (`asked`: calendar months)."""
     lines = [f"Amounts in {report['currency']}, before tax. Financial year {report['label']}."]
     for r in (report, before):
@@ -165,15 +167,17 @@ def figures(
                 lines.append(
                     f"{month_name(m['month'])}{' (not over yet)' if m['state'] == 'current' else ''}: sales {m['sales']['net']}, purchases "
                     f"{m['purchases']['net']}" + (f", sales change on the month before {change}%" if change else ""))
-    for what, rows in (("Department", profit["departments"]), ("Product", profit["products"][:MAX_PRODUCTS])):
-        for d in rows:
-            by_month = "; ".join(f"{month_name(m)} {v}" for m, v in zip(profit["months"], d["months"]) if Decimal(v))
-            inside = f" (department {d['department']})" if d.get("department") else ""
-            lines.append(f"{what} {d['name']}{inside}: sales {d['sales']}" + (f", gross profit {d['profit']}" if d["profit"] else "") + f" ({by_month})")
-    lines.append(f"Gross profit {profit['gross_profit'] or 'not known'}; expenses {profit['expenses']}; net profit {profit['net_profit'] or 'not known, because the cost of some sold goods is missing'}.")
+    lines.append("Profit = sales - purchases + change in unsold stock - expenses.")
+    for name, row in [*((f"Year {y['label']}", y) for y in profit["years"]), *((month_name(m["month"]), m) for m in profit["months"] if m["state"] != "future")]:
+        if any(Decimal(row[k]) for k in ("sales", "purchases", "stock", "expenses")):
+            lines.append(f"{name}: {'loss' if Decimal(row['profit']) < 0 else 'profit'} {row['profit'].lstrip('-')} (sales {row['sales']}, purchases {row['purchases']}, "
+                         f"change in unsold stock {row['stock']}, expenses {row['expenses']})")
+    for p in profit["products"][:MAX_PRODUCTS]:
+        by_month = "; ".join(f"{month_name(m['month'])} {v}" for m, v in zip(profit["months"], p["months"]) if Decimal(v))
+        lines.append(f"Product {p['name']}: sales {p['sales']} ({by_month})")
     lines += [f"Expense {e['category']}: {e['amount']}" for e in profit["expense_categories"]]
     newest = [profit["latest_month"]] if profit["latest_month"] else []
-    for month in dict.fromkeys([*(m for m in profit["months"] if int(m[5:7]) in asked), *newest]):
+    for month in dict.fromkeys([*(m for m in (x["month"] for x in profit["months"]) if int(m[5:7]) in asked), *newest]):
         lines += _changes(profit, month, list(customers))
     lines += [s["text"] for s in sentences]
     return "\n".join(lines)

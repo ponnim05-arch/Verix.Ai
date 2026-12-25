@@ -62,14 +62,5 @@ def test_another_visitor_finds_nothing(shop):
     assert found(TestClient(shop[1]), "cement") == []
 
 
-@pytest.mark.skipif(not embed.available(), reason="the search model is not installed")
-def test_a_department_name_finds_what_the_small_model_does_not_know(shop):
-    """By itself the model does not connect 'electrical goods' with a fan, nor 'stationery' with a pen."""
-    client, _ = shop
-    assert "fans" not in found(client, "electrical goods")
-    client.put("/api/business/products", json={"keys": ["Ceiling Fan", "LED Bulb 9W"], "name": "Fans and lights", "department": "Electrical"})
-    assert found(client, "electrical goods")[0] == "fans"
-
-
 def test_an_invoice_number_is_found(shop):
     assert found(shop[0], "invoice N3")[0] == "fans"

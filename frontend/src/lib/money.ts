@@ -5,6 +5,12 @@ export function formatMoney(amount: string, currency: string): string {
   }).format(Number(amount))
 }
 
+// "Profit ₹500", "Loss ₹500" or "₹0": the word carries the sign.
+export function profitText(amount: string, currency: string): string {
+  const word = Number(amount) < 0 ? 'Loss ' : Number(amount) > 0 ? 'Profit ' : ''
+  return word + formatMoney(amount.replace('-', ''), currency)
+}
+
 const month = (iso: string, style: 'short' | 'long') =>
   new Date(Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, 1)).toLocaleDateString('en-US', { month: style, timeZone: 'UTC' })
 

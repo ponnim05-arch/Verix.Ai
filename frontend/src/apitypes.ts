@@ -102,46 +102,35 @@ export interface BusinessReport {
   warnings: { id: string; filename: string; section: Section; warning: string }[]
 }
 
-export type ProductUse = 'stock' | 'service' | 'own_use'
-
-export interface ProductRow {
-  id: string | null
-  key: string
-  name: string
-  department: string | null
-  use: ProductUse
-  names: { key: string; name: string }[]
-  sold: string
-  bought: string
-  suggestion: { key: string; name: string } | null
+// Profit = sales - purchases + change in unsold stock - expenses, all before tax.
+export interface Statement {
+  sales: string
+  purchases: string
+  stock: string
+  expenses: string
+  profit: string
 }
 
-export interface GroupRow {
+export interface ProductName {
+  key: string
   name: string
-  sales: string
-  months: string[]
-  cost: string | null
-  profit: string | null
-  profit_on: string
-  change: { previous_month: string | null; last_year: string | null }
+  keys: string[]
 }
 
 export interface ProfitReport {
   year: number
   label: string
   currency: string
-  months: string[]
-  latest_month: string | null
-  sales: string
-  known_sales: string
-  cost: string | null
-  gross_profit: string | null
-  expenses: string
+  months: (Statement & { month: string; state: 'past' | 'current' | 'future' })[]
+  totals: Statement
+  years: (Statement & { year: number; label: string })[]
   expense_categories: { category: string; amount: string }[]
-  net_profit: string | null
-  departments: GroupRow[]
-  products: (GroupRow & { key: string; department: string | null })[]
-  unknown: { name: string; reason: string; sales: string }[]
+  never_sold: { name: string; value: string }[]
+  short: string[]
+  unclear: string[]
+  left_out: number
+  same: { a: ProductName; b: ProductName }[]
+  joined: { id: string; name: string; names: string[] }[]
 }
 
 export interface Expense {
