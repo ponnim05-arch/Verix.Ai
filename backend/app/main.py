@@ -323,7 +323,8 @@ def create_app(
 
     @app.get("/api/health")
     def health() -> dict:
-        return {"status": "ok"}
+        run = os.environ.get("VERIX_RUN_ID")  # start.py: is this the server that was just started, or an older one?
+        return {"status": "ok", "run": run} if run else {"status": "ok"}
 
     @app.get("/api/session")
     def get_session(request: Request) -> dict:

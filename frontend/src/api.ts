@@ -16,10 +16,14 @@ export class ApiError extends Error {
   }
 }
 
+const OLD_SERVER = 'An older version of VERIX is answering this page. Close every VERIX window and start it again.'
+
 async function failure(response: Response): Promise<ApiError> {
   const wait = Number(response.headers?.get('Retry-After')) || 0
   try {
     const body = await response.json()
+    // The framework's own words for an address it does not know; VERIX's messages name what is missing.
+    if (response.status === 404 && body.detail === 'Not Found') return new ApiError(OLD_SERVER, 404)
     if (typeof body.detail === 'string') return new ApiError(body.detail, response.status, wait)
   } catch {
     // not JSON; fall through

@@ -7,6 +7,8 @@ import {
   deleteDocument,
   exportUrl,
   fetchExport,
+  getDocument,
+  getProfit,
   getStats,
   listDocuments,
   listSamples,
@@ -186,5 +188,17 @@ describe('fetchExport', () => {
     const error = await fetchExport('pdf', '/api/export?format=pdf').catch((e) => e)
     expect(error).toBeInstanceOf(ApiError)
     expect(error.message).toBe('Storage is unavailable. Try again in a moment.')
+  })
+})
+
+describe('a server without the function that was asked for', () => {
+  const answer = (detail: string) => vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ detail }), { status: 404 })))
+  it('is an older version, and the message says what to do', async () => {
+    answer('Not Found') // what the framework says for an address it does not know
+    await expect(getProfit()).rejects.toThrow(/older version of VERIX.*Close every VERIX window and start it again/)
+  })
+  it('is not confused with something that was deleted', async () => {
+    answer('Document not found.')
+    await expect(getDocument('a')).rejects.toThrow('Document not found.')
   })
 })
