@@ -59,7 +59,8 @@ added together. Sales minus purchases is not profit (the Profit and loss page wo
 
 How the assistant is kept honest: a written answer needs an AI key (your own, from the Settings page; the default models are
 free). The assistant has full access to your own files and reports: the AI service receives them as text, with customer and
-supplier names, but no page images and nothing of another user. An answer with a number or a "from A to B" that is not in your
+supplier names, but no page images and nothing of another user. Without a key, or when the AI fails, VERIX
+answers common questions (sales, profit, customers, suppliers, expenses, an invoice number) from the records by code. An answer with a number or a "from A to B" that is not in your
 records, or an amount that belongs to another customer or invoice, is thrown away. GST answers come only from 27 official pages (CBIC,
 GST portal, Ministry of Finance, PIB; saved with their dates) and must cite them; without a key you get the official passages
 themselves; a question they do not cover gets no answer. It is not professional tax advice. Free AI services may keep what they
@@ -80,6 +81,10 @@ cd frontend && npm install
 ```
 
 ## Run
+
+**On Windows:** double-click `start-verix.bat` (it gets the newest version with Git, then runs `start.py`). **Anywhere:** `python start.py`.
+One window runs RapidOCR, the backend and the web page. It closes older copies (Windows), uses only free ports, installs packages when
+their lists change, and opens the browser only after the page has reached the server it just started. By hand:
 
 ```bash
 # terminal 1: API on port 8000

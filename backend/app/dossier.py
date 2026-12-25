@@ -92,7 +92,7 @@ def _line(j: Judged, counts: dict[str, tuple[int, int]]) -> str:
     if e.total is not None:
         parts.append(f"total {e.total}{f' {e.currency}' if e.currency else ''}")
     if e.items:
-        parts.append("items: " + "; ".join(f"{n}{f' x {q}{f' {u}' if u else ''}' if q else ''} = {net}" for n, q, u, net in e.items))
+        parts.append("items: " + "; ".join(" ".join(filter(None, (n, q and f"x {q}", q and u, f"= {net}"))) for n, q, u, net in e.items))
     if j.reason:
         parts.append(f"NOT COUNTED: {j.reason}")
     if j.warning:

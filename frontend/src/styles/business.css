@@ -162,6 +162,7 @@
 .answer { display: grid; gap: 12px; }
 .answer:not(:empty) { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); }
 .answer-text { font-size: var(--t-16); line-height: 1.6; max-width: 72ch; white-space: pre-line; }
+.facts { display: grid; gap: 6px; font-size: var(--t-16); line-height: 1.5; max-width: 84ch; }
 .answer h3 { font-size: var(--t-16); }
 .answer .notice { margin: 0; }
 .cite { font-size: 0.85em; }

@@ -72,15 +72,20 @@ function Answer({ result, currency }: { result: Result; currency: string }) {
   }
   const { answer, problem, needs_key } = result.data
   if (result.topic === 'business') {
-    if (needs_key) return <NeedsKey what="An answer in words" />
+    const { facts, entries } = result.data
     return (
       <>
-        {answer ? <p className="answer-text">{answer}</p> : <p role="alert" className="form-error">No answer: {problem}.</p>}
+        {answer && <p className="answer-text">{answer}</p>}
+        {facts.length > 0 && <ul className="facts">{facts.map((f) => <li key={f}>{f}</li>)}</ul>}
+        {!answer && facts.length === 0 && entries.length === 0 && <p>VERIX could not match this question to your records. Ask about sales, profit, customers, suppliers, expenses or an invoice number.</p>}
+        {!answer && facts.length > 0 && <p className="muted-text">Taken straight from your records, without an AI.</p>}
+        {problem && <p className="form-error">The AI could not write an answer: {problem}.</p>}
+        {needs_key && <p className="notice">For free questions in your own words, add an AI key in <Link to={{ name: 'settings' }} className="text-link">Settings</Link>. A free one works.</p>}
         {answer && <p className="muted-text">Written by an AI from your files and reports. VERIX checked its numbers against them; read it as a summary, not as advice.</p>}
-        {answer && result.data.entries.length > 0 && (
+        {entries.length > 0 && (
           <>
             <h3>Invoices in this answer</h3>
-            <Invoices entries={result.data.entries} currency={currency} />
+            <Invoices entries={entries} currency={currency} />
           </>
         )}
       </>

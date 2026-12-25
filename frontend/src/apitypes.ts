@@ -160,6 +160,7 @@ export interface BusinessAnswer {
 }
 
 export interface RecordsAnswer extends BusinessAnswer {
+  facts: string[] // from the records by code, when there is no answer by an AI
   entries: BusinessEntry[] // the invoices the answer names
 }
 

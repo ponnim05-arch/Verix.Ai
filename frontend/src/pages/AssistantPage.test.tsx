@@ -27,7 +27,7 @@ beforeEach(() => {
 })
 
 it('answers about the business and says what the AI receives', async () => {
-  vi.mocked(api.askBusiness).mockResolvedValue({ answer: 'Rice fell from 2000.00 to 500.00.', problem: null, needs_key: false, entries: [ENTRY] })
+  vi.mocked(api.askBusiness).mockResolvedValue({ answer: 'Rice fell from 2000.00 to 500.00.', problem: null, needs_key: false, facts: [], entries: [ENTRY] })
   render(<AssistantPage />)
   expect(screen.getByText(/including customer and supplier names, but no page images/)).toBeInTheDocument()
   expect(await screen.findByText('Sales in November 2026 were ₹2,750.')).toBeInTheDocument()
@@ -37,14 +37,19 @@ it('answers about the business and says what the AI receives', async () => {
   expect(api.askBusiness).toHaveBeenCalledWith('Why did sales fall?')
 })
 
-it('explains a missing key and a failed answer', async () => {
-  vi.mocked(api.askBusiness).mockResolvedValueOnce({ answer: null, problem: null, needs_key: true, entries: [] })
-    .mockResolvedValueOnce({ answer: null, problem: 'the key was rejected', needs_key: false, entries: [] })
+it('answers from the records without a key, and when the AI fails', async () => {
+  vi.mocked(api.askBusiness).mockResolvedValueOnce({ answer: null, problem: null, needs_key: true, facts: ['Profit in 2026-27 is ₹97,500.'], entries: [] })
+    .mockResolvedValueOnce({ answer: null, problem: 'the key was rejected', needs_key: false, facts: ['Lotus Hotel: ₹85,000 sold on 5 invoices.'], entries: [] })
+    .mockResolvedValueOnce({ answer: null, problem: null, needs_key: true, facts: [], entries: [] })
   render(<AssistantPage />)
   await userEvent.click(screen.getByRole('button', { name: 'Am I making a profit?' })) // an example asks at once
-  expect(await screen.findByText(/needs an AI key/)).toBeInTheDocument()
+  expect(await screen.findByText('Profit in 2026-27 is ₹97,500.')).toBeInTheDocument()
+  expect(screen.getByText(/add an AI key/)).toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Ask' }))
-  expect(await screen.findByText('No answer: the key was rejected.')).toBeInTheDocument()
+  expect(await screen.findByText('Lotus Hotel: ₹85,000 sold on 5 invoices.')).toBeInTheDocument()
+  expect(screen.getByText('The AI could not write an answer: the key was rejected.')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Ask' }))
+  expect(await screen.findByText(/could not match this question/)).toBeInTheDocument() // never an empty result
 })
 
 it('shows the official passages of a GST answer, and admits when there is none', async () => {
@@ -81,7 +86,7 @@ it('drops an answer that arrives after the person moved to another topic', async
   render(<AssistantPage />)
   await ask('Why did sales fall?')
   await userEvent.click(screen.getByRole('button', { name: 'GST rules' }))
-  arrive({ answer: 'Late answer.', problem: null, needs_key: false, entries: [] })
+  arrive({ answer: 'Late answer.', problem: null, needs_key: false, facts: [], entries: [] })
   await Promise.resolve()
   expect(screen.queryByText('Late answer.')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Ask' })).toBeEnabled()

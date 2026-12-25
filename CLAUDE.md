@@ -272,6 +272,12 @@ complete. `vercel.json` turns off deployments of this branch (a preview would wr
 - `app/gst/`: 438 passages of 27 official pages, `passages.json` + `vectors.npy`, built by `scripts/build_gst_passages.py`. Below
   `ENOUGH` the answer is "not in the documents". `tests/gst_questions.py` has 40 questions and 10 that must find nothing. RULES
   CHANGE: rebuild the file when they do (`as_of` is shown to the person).
+- `direct.py`: answers by code when there is no AI key or the AI fails (`facts`); an unknown question gets none, never a guess.
+- `start.py` (tests in `tests/test_start.py`): the owner's page once got "Not Found" on Profit and loss and in the assistant, because an
+  old backend still held port 8000 and the new one could not start (also because one f-string needed Python 3.12: the owner has
+  3.11, so `tests/test_python_version.py` now checks every file, and a release is tested on 3.11). So: free ports only, `VERIX_RUN_ID` echoed by `/api/health` and
+  checked THROUGH the page, old copies closed on Windows. `api.ts` turns the framework's bare "Not Found" into "an older version is
+  answering": keep VERIX's own 404 texts different from it. The Windows-only parts were never run on Windows.
 - `search.py`: item names by meaning, party and invoice number by word.
 - An AI or a search never fills or changes an invoice value.
 

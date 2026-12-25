@@ -205,7 +205,7 @@ def test_a_question_uses_a_free_model_and_the_persons_key_only_for_the_call(tmp_
     model = Model("Sales in May 2026 were 500.00.")
     client = app_with(tmp_path, model)
     body = client.post("/api/business/ask", json={"question": "How were sales?"}, headers=KEY).json()
-    assert body == {"answer": "Sales in May 2026 were 500.00.", "problem": None, "needs_key": False, "entries": []}
+    assert body == {"answer": "Sales in May 2026 were 500.00.", "problem": None, "needs_key": False, "facts": [], "entries": []}
     [(url, headers, sent)] = model.seen
     assert url == "https://openrouter.ai/api/v1/chat/completions" and headers["authorization"] == "Bearer sk-test-key-12345"
     assert all(m.endswith(":free") for m in sent["models"])
