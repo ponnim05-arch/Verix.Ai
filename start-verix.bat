@@ -10,7 +10,7 @@ if not exist ".git" git init -q && git remote add origin https://github.com/ponn
 rem One block, so that this file may replace itself. Invoices (backend\data) and installed programs are not touched.
 (
   echo Looking for a new version...
-  git fetch -q origin business-insights && git reset -q --hard FETCH_HEAD && echo VERIX is up to date. || echo No update: no internet or no access. Starting the version you have.
+  git fetch -q origin main && git reset -q --hard FETCH_HEAD && echo VERIX is up to date. || echo No update: no internet or no access. Starting the version you have.
   goto run
 )
 :nogit

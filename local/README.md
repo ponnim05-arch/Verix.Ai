@@ -52,19 +52,15 @@ Change `"127.0.0.1:8080:80"` to `"8080:80"` in `docker-compose.yml`, run `docker
 Firewall when asked. Others then open `http://<this laptop's address>:8080`. Everyone on that network can upload and read
 documents, over plain http; do not do this on a shared or public network.
 
-## Try the business report branch next to the finished version
-The branch `business-insights` runs from its own folder on its own port, so the finished version is not touched:
-1. In your project folder: `git fetch`, then `git worktree add ../verix-business business-insights`
-2. Copy your settings: `copy local\.env ..\verix-business\local\.env`
-3. In `verix-business\local\docker-compose.yml` change `127.0.0.1:8080:80` to `127.0.0.1:8081:80`
-4. In `verix-business\local`: `docker compose -p verix-business up -d --build`, then open http://localhost:8081
+## Updates and sign-in
+Without Docker, use `start-verix.bat` in the main folder: it updates and starts VERIX by itself.
 
 **To get a newer version** (downloaded as a ZIP): unpack it, copy your old `local\.env` into the new `local` folder (the same key
-opens your saved invoices), then run step 4 again with the same name `verix-business`. Your invoices stay in the Docker volume.
+opens your saved invoices), then run `docker compose up -d --build` again (with the same `-p` name, if you used one). Your invoices stay in the Docker volume.
 
 Google sign-in is optional and free. In the Google Cloud console create an OAuth client of type "Web application" with the
-redirect address `http://localhost:8081/api/session/google/callback`, then add to `local\.env`:
-`VERIX_GOOGLE_CLIENT_ID=...`, `VERIX_GOOGLE_CLIENT_SECRET=...` and `VERIX_PUBLIC_URL=http://localhost:8081`.
+redirect address `http://localhost:8080/api/session/google/callback`, then add to `local\.env`:
+`VERIX_GOOGLE_CLIENT_ID=...`, `VERIX_GOOGLE_CLIENT_SECRET=...` and `VERIX_PUBLIC_URL=http://localhost:8080`.
 
 ## Good to know
 - It is a separate copy of VERIX: its own documents, its own encryption key, no connection to the Vercel/Render site.

@@ -16,7 +16,7 @@ export class ApiError extends Error {
   }
 }
 
-const OLD_SERVER = 'An older version of VERIX is answering this page. Close every VERIX window and start it again.'
+const OLD_SERVER = 'An older version of VERIX is answering this page. If VERIX was just updated, try again in a few minutes. On your own computer, close every VERIX window and start it again.'
 
 async function failure(response: Response): Promise<ApiError> {
   const wait = Number(response.headers?.get('Retry-After')) || 0

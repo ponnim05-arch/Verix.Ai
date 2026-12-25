@@ -35,7 +35,7 @@ shipping, tax rate, tax and total (line items are not extracted).
 A PDF of several pages is read as one document (header from the first page, amounts from the last; up to 4 pages:
 the first three and the last). Sideways, upside-down, tilted and shadowed images are straightened first.
 
-## Business report (branch `business-insights`, not on `main` yet)
+## Business report
 
 These pages turn checked invoices into business figures. Every figure is worked out by plain code, never by an AI.
 

@@ -222,9 +222,10 @@ lowercase letters and a trailing '#'):
   tax wins. Extra labels (bill/receipt no., taxable value, net payable, party name, buyer, packing, transport) came
   from hand-written test layouts (`tests/test_unfamiliar_layouts.py`), not from real invoices.
 
-## Business part (branch `business-insights`; plan `docs/superpowers/plans/2026-12-23-business-insights.md`)
-Owner's rules: free plans only; `main` is not touched and no merge is proposed until the owner says the application is
-complete. `vercel.json` turns off deployments of this branch (a preview would write to the live backend).
+## Business part (merged into `main` on 2026-12-25 with the owner's approval; plan `docs/superpowers/plans/2026-12-23-business-insights.md`)
+Owner's rules: free plans only. A push to `main` deploys Vercel and both Render services. `vercel.json` turns off deployments of
+`business-insights` (a preview would write to the live backend). Going back to a version before the merge: the old code cannot open
+documents the new one has written (extra fields); nothing is lost, the new code reads them again.
 - `business.py` (pure, `Decimal`, no AI): `facts(result)` is stored encrypted in `documents.facts` at EVERY write by both
   backends, so a report never loads whole results. `judge(entries, profile)` decides what counts, oldest first; `build_report`
   makes the year. Net = total - tax. A figure is never guessed: what is missing leaves the invoice out, with a reason shown to
