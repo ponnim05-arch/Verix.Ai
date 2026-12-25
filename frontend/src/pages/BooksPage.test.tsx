@@ -121,6 +121,29 @@ describe('the list', () => {
   })
 })
 
+describe('the groups', () => {
+  const list = [
+    entry({ id: 'a1' }), entry({ id: 'a2', section: 'purchase', party: 'Salem Rice Mill', filename: 'p1.png' }),
+    entry({ id: 'a3', filename: 'x1.png', party: 'Ravi Canteen', reason: 'The total could not be read', net: null }), entry({ id: 'a4', section: null, party: 'Zetran', reason: 'Not sorted into sales or purchases', net: null }),
+  ]
+
+  it('puts every file in one group', async () => {
+    vi.mocked(api.listEntries).mockResolvedValue(list)
+    show()
+    for (const name of ['All 4', 'Sales 1', 'Purchases 1', 'Not verified 1', 'Not sorted 1']) expect(await screen.findByRole('button', { name })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Not verified 1' }))
+    expect(screen.getByRole('link', { name: 'Ravi Canteen' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Lotus Hotel' })).not.toBeInTheDocument()
+  })
+
+  it('opens at the group the link asks for', async () => {
+    vi.mocked(api.listEntries).mockResolvedValue(list)
+    render(<BatchProvider><BooksPage group="purchase" /></BatchProvider>)
+    expect(await screen.findByRole('button', { name: 'Purchases 1' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('link', { name: 'Lotus Hotel' })).not.toBeInTheDocument()
+  })
+})
+
 describe('a spreadsheet', () => {
   const sheet = (name: string) => new File(['x'], name, { type: 'text/csv' })
 

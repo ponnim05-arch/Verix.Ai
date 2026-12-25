@@ -1,6 +1,7 @@
+import { FileGroups } from '../components/FileGroups'
 import { Link } from '../components/Link'
 import { TrustRibbon } from '../components/TrustRibbon'
-import { formatWhen, summaryCounts } from '../lib/fields'
+import { summaryCounts } from '../lib/fields'
 import { useWorkspace } from '../workspace-context'
 
 export function OverviewPage() {
@@ -45,36 +46,16 @@ export function OverviewPage() {
         )}
       </section>
 
-      <div className="overview-grid">
-        <section aria-labelledby="recent-title" className="panel">
-          <h2 id="recent-title">Recent documents</h2>
-          {summaries.length === 0 ? (
-            <p className="muted-text">Nothing here yet. Your checked invoices will appear in this list.</p>
-          ) : (
-            <ul className="recent-list">
-              {summaries.slice(0, 5).map((s) => (
-                <li key={s.id}>
-                  <Link to={{ name: 'doc', id: s.id }} className="recent-link">
-                    <span className="recent-name">{s.filename}</span>
-                    <span className="recent-when">{formatWhen(s.created_at)}</span>
-                    <TrustRibbon size="sm" {...summaryCounts(s)} />
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-          {summaries.length > 5 && <p className="panel-foot"><Link to={{ name: 'library' }} className="text-link">See all {summaries.length} in the library</Link></p>}
-        </section>
+      {total > 0 && <FileGroups summaries={summaries} />}
 
-        <section aria-labelledby="how-title" className="panel panel-quiet">
-          <h2 id="how-title">How VERIX decides</h2>
-          <ol className="how-list">
-            <li>It reads each field from the page and checks it against the rules that apply, such as totals adding up and a valid GSTIN.</li>
-            <li>If a field fails, it heals it on its own: it re-reads the source, calculates what the verified numbers imply, or fills vendor details from your earlier documents. Every filled value is labelled.</li>
-            <li>Anything it cannot prove is marked not recoverable, with the reason. VERIX never guesses a value.</li>
-          </ol>
-        </section>
-      </div>
+      <section aria-labelledby="how-title" className="panel panel-quiet">
+        <h2 id="how-title">How VERIX decides</h2>
+        <ol className="how-list">
+          <li>It reads each field from the page and checks it against the rules that apply, such as totals adding up and a valid GSTIN.</li>
+          <li>If a field fails, it heals it on its own: it re-reads the source, calculates what the verified numbers imply, or fills vendor details from your earlier documents. Every filled value is labelled.</li>
+          <li>Anything it cannot prove is marked not recoverable, with the reason. VERIX never guesses a value.</li>
+        </ol>
+      </section>
     </>
   )
 }

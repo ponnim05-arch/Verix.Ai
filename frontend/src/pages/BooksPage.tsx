@@ -7,6 +7,8 @@ import type { BatchItem } from '../batch-context'
 import { UploadIcon } from '../components/Icons'
 import { Link } from '../components/Link'
 import { plural } from '../lib/fields'
+import { GROUPS, groupOf } from '../lib/groups'
+import type { Group } from '../lib/groups'
 import { formatDay, formatMoney } from '../lib/money'
 import { useWorkspace } from '../workspace-context'
 
@@ -15,13 +17,10 @@ const KINDS: Record<DocumentKind, string> = {
 }
 const STATES: Record<BatchItem['state'], string> = { waiting: 'Waiting', reading: 'Reading', done: 'Read', failed: 'Not read' }
 
-type Filter = 'all' | 'sale' | 'purchase' | 'unsorted' | 'left_out' | 'warning'
+type Filter = 'all' | Group | 'warning'
 const FILTERS: { id: Filter; label: string; match: (e: BusinessEntry) => boolean }[] = [
   { id: 'all', label: 'All', match: () => true },
-  { id: 'sale', label: 'Sales', match: (e) => e.section === 'sale' },
-  { id: 'purchase', label: 'Purchases', match: (e) => e.section === 'purchase' },
-  { id: 'unsorted', label: 'Not sorted', match: (e) => e.section === null },
-  { id: 'left_out', label: 'Not counted', match: (e) => e.reason !== null },
+  ...(Object.keys(GROUPS) as Group[]).map((id) => ({ id, label: GROUPS[id], match: (e: BusinessEntry) => groupOf(e) === id })),
   { id: 'warning', label: 'Worth a look', match: (e) => e.warning !== null },
 ]
 
@@ -119,13 +118,13 @@ function Queue({ items, busy }: { items: BatchItem[]; busy: boolean }) {
 
 const load = () => Promise.all([listEntries(), getProfile()])
 
-export function BooksPage() {
+export function BooksPage({ group }: { group?: Group }) {
   const { items, busy, finished } = useBatch()
   const { refresh } = useWorkspace()
   const [entries, setEntries] = useState<BusinessEntry[] | null>(null)
   const [profile, setProfile] = useState<Profile | null | undefined>(undefined)
   const [error, setError] = useState<string | null>(null)
-  const [filter, setFilter] = useState<Filter>('all')
+  const [filter, setFilter] = useState<Filter>(group ?? 'all')
 
   const show = useCallback(([list, who]: [BusinessEntry[], Profile | null]) => {
     setEntries([...list].reverse()) // newest first

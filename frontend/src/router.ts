@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from 'react'
+import { GROUPS } from './lib/groups'
+import type { Group } from './lib/groups'
 
 export type Route =
   | { name: 'overview' }
@@ -7,7 +9,7 @@ export type Route =
   | { name: 'logs' }
   | { name: 'reports' }
   | { name: 'settings' }
-  | { name: 'books' }
+  | { name: 'books'; group?: Group }
   | { name: 'business' }
   | { name: 'profile' }
   | { name: 'profit' }
@@ -35,6 +37,7 @@ export function parseHash(hash: string): Route {
   if (path in SIMPLE) return SIMPLE[path]
   const parts = path.split('/')
   if (parts.length === 2 && parts[0] === 'doc' && ID.test(parts[1])) return { name: 'doc', id: parts[1] }
+  if (parts.length === 2 && parts[0] === 'books' && parts[1] in GROUPS) return { name: 'books', group: parts[1] as Group }
   return OVERVIEW
 }
 
@@ -44,6 +47,8 @@ export function routeHref(route: Route): string {
       return '#/'
     case 'doc':
       return `#/doc/${route.id}`
+    case 'books':
+      return route.group ? `#/books/${route.group}` : '#/books'
     default:
       return `#/${route.name}`
   }

@@ -30,7 +30,7 @@ function Page({ route }: { route: Route }) {
     case 'settings':
       return <SettingsPage />
     case 'books':
-      return <BooksPage />
+      return <BooksPage key={route.group} group={route.group} />
     case 'business':
       return <BusinessPage />
     case 'profit':
