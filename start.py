@@ -53,6 +53,8 @@ def free_port(wanted: int) -> int:
             continue
         try:
             with socket.socket() as s:
+                if not WINDOWS:  # there it would allow a port that is in use; here it allows one that was just closed
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 s.bind(("127.0.0.1", port))
             return port
         except OSError:
@@ -68,11 +70,11 @@ def _connects(host: str, port: int) -> bool:
         return False
 
 
-def answers(url: str, run: str, seconds: float) -> bool:
-    """Whether the server behind `url` is the one of this start."""
+def answers(url: str, run: str, seconds: float, part: subprocess.Popen | None = None) -> bool:
+    """Whether the server behind `url` is the one of this start. Gives up at once when `part` has ended."""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # a company proxy has no part in this
     end = time.monotonic() + seconds
-    while time.monotonic() < end:
+    while time.monotonic() < end and (part is None or part.poll() is None):
         try:
             if json.load(opener.open(url, timeout=5)).get("run") == run:
                 return True
@@ -151,12 +153,15 @@ def main() -> int:
     try:
         print("Starting VERIX...")
         parts["backend"] = subprocess.Popen([python, *uvicorn, str(api), "app.main:create_app"], cwd=BACKEND, env=env)
+        if not answers(f"http://127.0.0.1:{api}/api/health", run, seconds=120, part=parts["backend"]):
+            print("The backend did not start. The messages above say why.")
+            return 1
         parts["web page"] = subprocess.Popen([node, "node_modules/vite/bin/vite.js", "--port", str(web), "--strictPort", "--logLevel", "warn"],
                                              cwd=FRONTEND, env={**env, "VERIX_API": f"http://127.0.0.1:{api}"})
         page = f"http://localhost:{web}"
         # asked through the page, so this proves the whole way: page -> proxy -> the server of this start
-        if not answers(f"{page}/api/health", run, seconds=120):
-            print("VERIX did not start. The messages above say why.")
+        if not answers(f"{page}/api/health", run, seconds=60, part=parts["web page"]):
+            print("The web page did not start. The messages above say why.")
             return 1
         print(f"\nVERIX is ready: {page}\nKeep this window open. Close it to stop VERIX.\n")
         if "--no-browser" not in sys.argv:

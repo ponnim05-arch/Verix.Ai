@@ -2,8 +2,10 @@
 
 import json
 import socket
+import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -45,12 +47,32 @@ def test_a_port_that_is_in_use_is_never_chosen(old_server):
         s.bind(("127.0.0.1", port))
 
 
+def test_a_port_that_was_just_closed_is_used_again():
+    """The browser keeps the AI key per address: VERIX must not move to another port without a reason."""
+    with socket.socket() as server:
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # as uvicorn and Vite do
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        port = server.getsockname()[1]
+        client = socket.create_connection(("127.0.0.1", port))
+        server.accept()[0].close()  # the server's side closes first: its port now waits a minute
+        client.close()
+    assert start.free_port(port) == port
+
+
 def test_only_the_server_that_was_just_started_is_accepted(old_server):
     server, handler = old_server
     url = f"http://127.0.0.1:{server.server_port}/api/health"
     assert start.answers(url, "run-2", seconds=0.5) is False  # it is healthy, and it is the wrong one
     handler.body = {"status": "ok", "run": "run-2"}
     assert start.answers(url, "run-2", seconds=5) is True
+
+
+def test_a_part_that_ended_is_not_waited_for():
+    ended = subprocess.Popen([sys.executable, "-c", ""])
+    ended.wait()
+    began = time.monotonic()
+    assert start.answers("http://127.0.0.1:1/", "x", seconds=30, part=ended) is False and time.monotonic() - began < 5
 
 
 def test_the_server_says_which_start_it_belongs_to(tmp_path, monkeypatch):
