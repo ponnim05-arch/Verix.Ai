@@ -1,21 +1,35 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { askBusiness, askGst, getInsights, getProfile, searchInvoices } from '../api'
-import type { BusinessAnswer, GstAnswer, Insight, SearchResult } from '../apitypes'
+import type { BusinessEntry, GstAnswer, Insight, RecordsAnswer, SearchResult } from '../apitypes'
 import { InsightList } from '../components/InsightList'
 import { Link } from '../components/Link'
 import { formatDay, formatMoney } from '../lib/money'
 
 type Topic = 'business' | 'gst' | 'invoices'
 const TOPICS: Record<Topic, { tab: string; label: string; hint: string; examples: string[] }> = {
-  business: { tab: 'My business', label: 'Ask about your figures', hint: 'Why did sales fall last month?', examples: ['Why did sales change last month?', 'Which department earns the most?', 'Am I making a profit?'] },
+  business: { tab: 'My business', label: 'Ask about your files and reports', hint: 'Who is my best customer?', examples: ['Why did sales change last month?', 'Who is my best customer?', 'Am I making a profit?', 'Which invoices are not counted, and why?', 'What did I buy, and from whom?'] },
   gst: { tab: 'GST rules', label: 'Ask about GST', hint: 'When is an e-way bill needed?', examples: ['What is the due date of GSTR-3B?', 'What must be written on a tax invoice?', 'Who can use the composition scheme?'] },
   invoices: { tab: 'Find invoices', label: 'What are you looking for?', hint: 'office furniture', examples: ['office furniture', 'electricity', 'transport'] },
 }
 type Result =
-  | { topic: 'business'; question: string; data: BusinessAnswer }
+  | { topic: 'business'; question: string; data: RecordsAnswer }
   | { topic: 'gst'; question: string; data: GstAnswer }
   | { topic: 'invoices'; question: string; data: SearchResult }
+
+function Invoices({ entries, currency }: { entries: BusinessEntry[]; currency: string }) {
+  return (
+    <ul className="behind">
+      {entries.map((e) => (
+        <li key={e.id}>
+          <Link to={{ name: 'doc', id: e.id }} className="text-link">{e.party ?? e.filename}</Link>
+          <span className="muted-text">{[e.section === 'sale' ? 'Sale' : e.section === 'purchase' ? 'Purchase' : 'Not sorted', e.number, e.date && formatDay(e.date)].filter(Boolean).join(', ')}</span>
+          <span className="mono behind-amount">{e.net !== null && formatMoney(e.net, currency)}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
 
 const cited = (answer: string) => new Set([...answer.matchAll(/\[(\d{1,2})\]/g)].map((m) => Number(m[1])))
 
@@ -51,15 +65,7 @@ function Answer({ result, currency }: { result: Result; currency: string }) {
     if (entries.length === 0) return <p>No invoice about &ldquo;{result.question}&rdquo; was found.</p>
     return (
       <>
-        <ul className="behind">
-          {entries.map((e) => (
-            <li key={e.id}>
-              <Link to={{ name: 'doc', id: e.id }} className="text-link">{e.party ?? e.filename}</Link>
-              <span className="muted-text">{[e.section === 'sale' ? 'Sale' : e.section === 'purchase' ? 'Purchase' : 'Not sorted', e.number, e.date && formatDay(e.date)].filter(Boolean).join(', ')}</span>
-              <span className="mono behind-amount">{e.net !== null && formatMoney(e.net, currency)}</span>
-            </li>
-          ))}
-        </ul>
+        <Invoices entries={entries} currency={currency} />
         {pending > 0 && <p className="muted-text">{pending} invoices were not looked at yet. Search again to include them.</p>}
       </>
     )
@@ -70,7 +76,13 @@ function Answer({ result, currency }: { result: Result; currency: string }) {
     return (
       <>
         {answer ? <p className="answer-text">{answer}</p> : <p role="alert" className="form-error">No answer: {problem}.</p>}
-        {answer && <p className="muted-text">Written by an AI from your totals. VERIX checked its numbers against your report; read it as a summary, not as advice.</p>}
+        {answer && <p className="muted-text">Written by an AI from your files and reports. VERIX checked its numbers against them; read it as a summary, not as advice.</p>}
+        {answer && result.data.entries.length > 0 && (
+          <>
+            <h3>Invoices in this answer</h3>
+            <Invoices entries={result.data.entries} currency={currency} />
+          </>
+        )}
       </>
     )
   }
@@ -164,7 +176,7 @@ export function AssistantPage() {
     <>
       <header className="page-head">
         <h1>Assistant</h1>
-        <p className="muted-text">Ask about your figures or GST, or find an invoice by what it was for.</p>
+        <p className="muted-text">Ask about your files, your reports or GST, or find an invoice by what it was for.</p>
       </header>
       <div className="chips topic-chips" role="group" aria-label="What to ask about">
         {(Object.keys(TOPICS) as Topic[]).map((id) => (
@@ -187,7 +199,7 @@ export function AssistantPage() {
           {error && <p role="alert" className="form-error">{error}</p>}
           {result && <Answer result={result} currency={currency} />}
         </div>
-        {topic === 'business' && <p className="muted-text ask-privacy">The AI receives your question, your totals, and your department and product names. It never receives an invoice, a customer or a supplier. Free AI services may keep what they are sent.</p>}
+        {topic === 'business' && <p className="muted-text ask-privacy">To answer, the AI service you chose in Settings receives the text of your reports and invoices, including customer and supplier names, but no page images. Free AI services may keep what they are sent.</p>}
       </section>
       {topic === 'business' && insights.length > 0 && (
         <section className="panel" aria-labelledby="known-title">

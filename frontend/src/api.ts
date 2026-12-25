@@ -1,6 +1,6 @@
 import type {
-  BusinessAnswer, BusinessEntry, BusinessReport, DocumentKind, DocumentSummary, Expense, ExportFormat, GstAnswer, ImportResult,
-  Insight, ProductRow, ProductUse, Profile, ProfitReport, Sample, SearchResult, Section, Session, Stats,
+  BusinessEntry, BusinessReport, DocumentKind, DocumentSummary, Expense, ExportFormat, GstAnswer, ImportResult,
+  Insight, RecordsAnswer, ProductRow, ProductUse, Profile, ProfitReport, Sample, SearchResult, Section, Session, Stats,
 } from './apitypes'
 import { loadSettings, visionHeaders } from './settings'
 import type { DocumentResult, Processing as ProcessingState } from './types'
@@ -174,6 +174,6 @@ export async function deleteExpense(id: string): Promise<void> {
 }
 
 // A question goes with the person's own AI key, exactly like an upload; the server uses it for this call only.
-export const askBusiness = (question: string): Promise<BusinessAnswer> => json('/api/business/ask', post({ question }, visionHeaders(loadSettings())))
+export const askBusiness = (question: string): Promise<RecordsAnswer> => json('/api/business/ask', post({ question }, visionHeaders(loadSettings())))
 export const askGst = (question: string): Promise<GstAnswer> => json('/api/gst/ask', post({ question }, visionHeaders(loadSettings())))
 export const searchInvoices = (question: string): Promise<SearchResult> => json('/api/business/search', post({ question }))

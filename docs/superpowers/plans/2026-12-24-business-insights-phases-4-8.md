@@ -9,7 +9,7 @@
 | Meaning search | all-MiniLM-L6-v2, 8-bit, 22 MB (Apache-2.0), run in the backend with the ONNX Runtime it already has | Free, no key, no invoice text leaves VERIX. Without the model file everything falls back to matching words |
 | Where vectors live | GST passages: a file shipped with the app (public, the same for everyone). Invoices: encrypted per document, compared in the backend | Encrypted vectors cannot be searched by the database; hundreds of documents are quick in memory |
 | AI model | Optional: the person's own key from the Settings page, default model on a FREE variant. Every page works without one | Free; answers without AI come from code and from the documents' own words |
-| What the AI sees | Totals, department and product names, and the question. Never an invoice, a customer or a supplier | Privacy promise of the plan |
+| What the AI sees | Since 2026-12-25: every report and document of the person who asks, as text (`dossier.py`). Never a page image, never another workspace. Before: totals only | Owner's decision: the assistant has full access to the files and reports |
 | AI numbers | Every number in an answer must be in the figures it was given, or the answer is thrown away and the figures are shown | A model can get sums wrong |
 | Item lists | Used only when they add up to the invoice (`subtotal`, less discount, or total with one tax rate) | "No wrong item is marked verified" |
 | Item value | Its share of the invoice's amount before tax | Departments then add up to the sales figure; what is left is shown as "without an item list" |

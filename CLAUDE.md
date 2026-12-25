@@ -259,8 +259,9 @@ complete. `vercel.json` turns off deployments of this branch (a preview would wr
   model everything falls back to words. Peak memory with OCR 317 MB (limit on Render 512).
 - `insights.py`: sentences by code. `assistant.py`: the AI's answer must pass `invented` (every number was given), `untrue_changes`
   (every "from A to B" is a change VERIX worked out, in that direction) and, for GST, cite given passages; one retry, then no
-  answer. A free model really wrote "Oil sales fell from 600.00 to 1250.00": two real numbers, a false sentence. Customers and
-  suppliers never go to the AI (`figures`). `llm.py` uses the vision provider and key; the default models are free.
+  answer. A free model really wrote "Oil sales fell from 600.00 to 1250.00": two real numbers, a false sentence. `misplaced`
+  refuses an amount said of the wrong customer, invoice or product. `dossier.py`: the AI reads ALL text records of the asker's
+  workspace (owner's decision 2026-12-25, replaces the totals-only rule); never page images, never another workspace. `llm.py` uses the vision provider and key; the default models are free.
 - `app/gst/`: 438 passages of 27 official pages, `passages.json` + `vectors.npy`, built by `scripts/build_gst_passages.py`. Below
   `ENOUGH` the answer is "not in the documents". `tests/gst_questions.py` has 40 questions and 10 that must find nothing. RULES
   CHANGE: rebuild the file when they do (`as_of` is shown to the person).

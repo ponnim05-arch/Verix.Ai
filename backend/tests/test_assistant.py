@@ -7,7 +7,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import assistant, gst, insights
+from app import assistant, dossier, gst, insights
 from app.business import build_report, judge
 from app.insights import money
 from app.main import create_app
@@ -72,11 +72,40 @@ def test_invented_numbers_are_found(answer, extra):
     assert assistant.invented(answer, given) == extra
 
 
-def test_the_model_never_sees_a_customer_or_a_supplier():
+RECORDS = """October 2026: sales 72000.00
+Customer Lotus Hotel: 4 invoices, 69400.00 before tax
+Customer Vetri Stores: 1 invoices, 32000.00 before tax
+s03.png: invoice AT-503, sale to Lotus Hotel, 5 October 2026, before tax 30200.00"""
+NAMES = {"Lotus Hotel", "Vetri Stores", "AT-503"}
+
+
+@pytest.mark.parametrize("answer, wrong", [
+    ("Lotus Hotel is the best customer with ₹69,400.", 0), ("Vetri Stores bought for ₹69,400.", 1), ("AT-503 is for ₹32,000.", 1),
+    ("Lotus Hotel paid ₹30,200 on 5 October 2026 (AT-503).", 0), ("Vetri Stores bought ₹32,000 of the ₹72,000 in October.", 0),
+    ("Lotus Hotel: ₹69,400. Vetri Stores: ₹32,000.", 0), ("The largest invoice is ₹30,200.", 0),
+])
+def test_an_amount_must_belong_to_the_one_it_is_said_of(answer, wrong):
+    assert len(assistant.misplaced(answer, RECORDS, NAMES)) == wrong
+
+
+@pytest.mark.parametrize("answer", ["Invoices from 5 October to 6 November.", "From 2025 to 2026.", "Invoices from AT-501 to AT-507."])
+def test_a_range_is_not_a_change(answer):
+    assert assistant.untrue_changes(answer, "") == []
+
+
+def test_changes_are_given_for_the_month_that_is_asked():
     judged, report, profit = trade()
-    text = assistant.figures(report, report, profit, insights.explain(judged, report, profit))
-    assert "Grocery" in text and "2750.00" in text
-    assert "Lotus" not in text and "N1" not in text
+    customers = dossier.parties(judged, "sale", 4)[2026]
+    text = assistant.figures(report, report, profit, [], customers, dossier.months_asked("Why did sales rise in October?"))
+    assert "Changes, September 2026 to October 2026, the largest first:\nTotal sales rose from 0.00 to 4100.00." in text
+    assert "Customer Lotus Hotel fell from 4100.00 to 2750.00." in text
+
+
+@pytest.mark.parametrize("question, year", [
+    ("How were sales in May 2026?", 2026), ("And in February 2026?", 2025), ("Sales of 2025?", 2025), ("Sales of 1999?", None), ("Why?", None),
+])
+def test_the_year_of_a_question(question, year):
+    assert dossier.year_asked(question, [2025, 2026], 4) == year
 
 
 GIVEN = "Department Grocery fell from 2600.00 to 1150.00.\nProduct Oil rose from 600.00 to 650.00. Product Oil: sales 1250.00"
@@ -167,12 +196,41 @@ def test_a_question_uses_a_free_model_and_the_persons_key_only_for_the_call(tmp_
     model = Model("Sales in May 2026 were 500.00.")
     client = app_with(tmp_path, model)
     body = client.post("/api/business/ask", json={"question": "How were sales?"}, headers=KEY).json()
-    assert body == {"answer": "Sales in May 2026 were 500.00.", "problem": None, "needs_key": False}
+    assert body == {"answer": "Sales in May 2026 were 500.00.", "problem": None, "needs_key": False, "entries": []}
     [(url, headers, sent)] = model.seen
     assert url == "https://openrouter.ai/api/v1/chat/completions" and headers["authorization"] == "Bearer sk-test-key-12345"
     assert all(m.endswith(":free") for m in sent["models"])
-    assert "Secret Customer" not in json.dumps(sent) and "sk-test" not in json.dumps(sent)
+    assert "sk-test" not in json.dumps(sent)
     assert "sk-test" not in caplog.text
+
+
+def test_the_assistant_reads_every_record_and_links_the_invoices_it_speaks_of(tmp_path):
+    model = Model("Invoice A1 for Secret Customer is 500.00.")
+    client = app_with(tmp_path, model)
+    client.post("/api/business/expenses", json={"date": "2026-05-06", "category": "Rent", "amount": "120", "note": "shop"})
+    store_doc(client, client.app, [verified("invoice_number", "B7"), verified("vendor_name", "Mill"), verified("total", "90.00")], filename="b7.png")
+    body = client.post("/api/business/ask", json={"question": "What is on invoice A1?"}, headers=KEY).json()
+    assert [e["number"] for e in body["entries"]] == ["A1"]
+    sent = model.seen[0][2]["messages"][1]["content"]
+    for part in ("Customer Secret Customer: 1 invoices, 500.00 before tax", "items: Rice x 5 = 500.00", "Rent 120", "NOT COUNTED: Not sorted",
+                 "Everything VERIX read on invoice.png", "invoice.png invoice number: A1 [verified"):
+        assert part in sent, part
+
+
+def test_the_assistant_never_reads_another_persons_files(tmp_path):
+    model = Model("ok")
+    other = TestClient(app_with(tmp_path, model).app)
+    other.get("/api/health")
+    other.post("/api/business/ask", json={"question": "What is on invoice A1 of Secret Customer?"}, headers=KEY)
+    records = model.seen[0][2]["messages"][1]["content"].split("Question:")[0]
+    assert "Secret Customer" not in records and "A1" not in records and "holds 0 documents" in records
+
+
+def test_a_long_list_is_cut_and_says_so(monkeypatch):
+    judged, _, profit = trade()
+    monkeypatch.setattr(dossier, "MAX_LIST", 150)
+    text, _ = dossier.write(judged, PROFILE, profit, [], [], dict.fromkeys(("verified", "healed", "filled", "not_recoverable"), 0), {}, [])
+    assert "of 3 documents (the other" in text
 
 
 def test_without_a_key_nothing_is_sent(tmp_path):
@@ -197,6 +255,13 @@ def test_question_input_is_checked(tmp_path, body):
     client = app_with(tmp_path, Model())
     for path in ("/api/business/ask", "/api/gst/ask", "/api/business/search"):
         assert client.post(path, json=body).status_code == 422
+
+
+def test_a_busy_provider_is_asked_once_more(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.llm.RETRY_AFTER", 0)
+    model = Model(status=502)
+    body = app_with(tmp_path, model).post("/api/business/ask", json={"question": "How were sales?"}, headers=KEY).json()
+    assert len(model.seen) == 2 and "HTTP 502" in body["problem"]
 
 
 def test_insights_over_the_api(tmp_path):

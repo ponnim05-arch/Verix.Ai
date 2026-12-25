@@ -57,8 +57,9 @@ left out; an invoice whose date, total or tax could not be read is left out and 
 added together. Sales minus purchases is not profit (the Profit page works that out) and the tax is not a tax return.
 
 How the assistant is kept honest: a written answer needs an AI key (your own, from the Settings page; the default models are
-free). The AI gets your question, totals, departments and product names, never an invoice, a customer or a supplier. An answer
-with a number or a "from A to B" that is not in your figures is thrown away. GST answers come only from 27 official pages (CBIC,
+free). The assistant has full access to your own files and reports: the AI service receives them as text, with customer and
+supplier names, but no page images and nothing of another user. An answer with a number or a "from A to B" that is not in your
+records, or an amount that belongs to another customer or invoice, is thrown away. GST answers come only from 27 official pages (CBIC,
 GST portal, Ministry of Finance, PIB; saved with their dates) and must cite them; without a key you get the official passages
 themselves; a question they do not cover gets no answer. It is not professional tax advice. Free AI services may keep what they
 are sent. Product matching and invoice search run on the server with a small model (`python scripts/fetch_model.py`, 22 MB; the

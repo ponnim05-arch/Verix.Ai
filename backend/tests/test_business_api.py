@@ -135,7 +135,8 @@ def test_csv_lists_every_invoice_of_the_year_and_adds_up(made):
     invoice(client, app, number="AT-9", day="09-05-2025", section="sale", filename="old.png")
     response = client.get("/api/business/report/export", params={"format": "csv", "year": 2026})
     assert response.headers["content-disposition"] == 'attachment; filename="verix-invoices-2026-27.csv"'
-    rows = list(csv.DictReader(io.StringIO(response.text)))
+    # by name: documents stored in the same millisecond come in either order
+    rows = sorted(csv.DictReader(io.StringIO(response.text)), key=lambda r: r["file"])
     assert [r["file"] for r in rows] == ["'=cmd.png", "credit.png", "nodate.png"]  # a formula is neutralised
     counted = [r for r in rows if r["counted"] == "yes"]
     assert [float(r["before_tax"]) for r in counted] == [1000.0, -1000.0]  # a number a spreadsheet can add up

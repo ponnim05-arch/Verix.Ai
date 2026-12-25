@@ -3,6 +3,8 @@
 The default models are FREE ones. A key is used for this call only and never logged; provider addresses are fixed.
 """
 
+import time
+
 import httpx
 
 from app.vision import (
@@ -13,6 +15,7 @@ OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 FREE_MODELS = ("nvidia/nemotron-3.5-super-vl:free", "google/gemma-4-31b-it:free")  # the second when the first is busy
 MAX_REPLY = 4000
 TIMEOUT = 60.0
+RETRY_AFTER = 1.0
 
 
 def usable(provider: VisionProvider) -> bool:
@@ -23,7 +26,7 @@ def ask(provider: VisionProvider, system: str, user: str, client: httpx.Client |
     """(the reply, or None) and (why not, a fixed sentence without the key or the provider's text)."""
     body: dict = {
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-        "temperature": 0, "max_tokens": 700, "stream": False,
+        "temperature": 0, "max_tokens": 900, "stream": False,
     }
     if isinstance(provider, OpenRouterVisionProvider):
         url = OPENROUTER_URL
@@ -36,8 +39,12 @@ def ask(provider: VisionProvider, system: str, user: str, client: httpx.Client |
     else:
         return None, "no AI key is set"
     try:
-        response = (client or httpx).post(
-            url, json=body, headers={"Authorization": f"Bearer {provider._api_key}"}, timeout=TIMEOUT)
+        for last in (False, True):
+            response = (client or httpx).post(
+                url, json=body, headers={"Authorization": f"Bearer {provider._api_key}"}, timeout=TIMEOUT)
+            if last or response.status_code not in (502, 503, 504):
+                break
+            time.sleep(RETRY_AFTER)  # a free service is busy for a moment now and then
         response.raise_for_status()
         text = response.json()["choices"][0]["message"]["content"]
     except Exception as exc:  # network, HTTP, JSON or shape errors all mean "no answer"

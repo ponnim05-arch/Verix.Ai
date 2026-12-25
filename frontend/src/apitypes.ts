@@ -170,6 +170,10 @@ export interface BusinessAnswer {
   needs_key: boolean
 }
 
+export interface RecordsAnswer extends BusinessAnswer {
+  entries: BusinessEntry[] // the invoices the answer names
+}
+
 export interface GstAnswer extends BusinessAnswer {
   found: boolean
   sources: { source: string; url: string; as_of: string; heading: string; text: string; close: boolean }[]

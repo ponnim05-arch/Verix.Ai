@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
 import * as api from '../api'
-import type { BusinessAnswer } from '../apitypes'
+import type { BusinessEntry, RecordsAnswer } from '../apitypes'
 import { AssistantPage } from './AssistantPage'
 
 vi.mock('../api', async (importOriginal) => ({
@@ -11,6 +11,10 @@ vi.mock('../api', async (importOriginal) => ({
 }))
 
 const SOURCE = { source: 'CGST Act, section 22', url: 'https://taxinformation.cbic.gov.in/x', as_of: '2026-12-23', heading: 'Persons liable', text: 'exceeds twenty lakh rupees', close: true }
+const ENTRY: BusinessEntry = {
+  id: 'a1', filename: 'p1.png', created_at: '', processing: 'done', section: 'purchase', kind: 'invoice', currency: 'INR', number: 'P-1', date: '2026-05-09',
+  total: '100.00', party: 'Steel House', net: '100.00', reason: null, warning: null, duplicate_of: null,
+}
 const ask = async (question: string, button = 'Ask') => {
   await userEvent.type(screen.getByRole('textbox'), question)
   await userEvent.click(screen.getByRole('button', { name: button }))
@@ -23,18 +27,19 @@ beforeEach(() => {
 })
 
 it('answers about the business and says what the AI receives', async () => {
-  vi.mocked(api.askBusiness).mockResolvedValue({ answer: 'Rice fell from 2000.00 to 500.00.', problem: null, needs_key: false })
+  vi.mocked(api.askBusiness).mockResolvedValue({ answer: 'Rice fell from 2000.00 to 500.00.', problem: null, needs_key: false, entries: [ENTRY] })
   render(<AssistantPage />)
-  expect(screen.getByText(/It never receives an invoice, a customer or a supplier/)).toBeInTheDocument()
+  expect(screen.getByText(/including customer and supplier names, but no page images/)).toBeInTheDocument()
   expect(await screen.findByText('Sales in November 2026 were ₹2,750.')).toBeInTheDocument()
   await ask('Why did sales fall?')
   expect(await screen.findByText('Rice fell from 2000.00 to 500.00.')).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'Steel House' })).toHaveAttribute('href', '#/doc/a1')
   expect(api.askBusiness).toHaveBeenCalledWith('Why did sales fall?')
 })
 
 it('explains a missing key and a failed answer', async () => {
-  vi.mocked(api.askBusiness).mockResolvedValueOnce({ answer: null, problem: null, needs_key: true })
-    .mockResolvedValueOnce({ answer: null, problem: 'the key was rejected', needs_key: false })
+  vi.mocked(api.askBusiness).mockResolvedValueOnce({ answer: null, problem: null, needs_key: true, entries: [] })
+    .mockResolvedValueOnce({ answer: null, problem: 'the key was rejected', needs_key: false, entries: [] })
   render(<AssistantPage />)
   await userEvent.click(screen.getByRole('button', { name: 'Am I making a profit?' })) // an example asks at once
   expect(await screen.findByText(/needs an AI key/)).toBeInTheDocument()
@@ -60,10 +65,7 @@ it('shows the official passages of a GST answer, and admits when there is none',
 
 it('finds invoices', async () => {
   vi.mocked(api.searchInvoices).mockResolvedValue({
-    entries: [{
-      id: 'a1', filename: 'p1.png', created_at: '', processing: 'done', section: 'purchase', kind: 'invoice', currency: 'INR', number: 'P-1', date: '2026-05-09',
-      total: '100.00', party: 'Steel House', net: '100.00', reason: null, warning: null, duplicate_of: null,
-    }],
+    entries: [ENTRY],
     by_meaning: true, pending: 3,
   })
   render(<AssistantPage />)
@@ -74,12 +76,12 @@ it('finds invoices', async () => {
 })
 
 it('drops an answer that arrives after the person moved to another topic', async () => {
-  let arrive: (a: BusinessAnswer) => void = () => {}
+  let arrive: (a: RecordsAnswer) => void = () => {}
   vi.mocked(api.askBusiness).mockImplementation(() => new Promise((r) => (arrive = r)))
   render(<AssistantPage />)
   await ask('Why did sales fall?')
   await userEvent.click(screen.getByRole('button', { name: 'GST rules' }))
-  arrive({ answer: 'Late answer.', problem: null, needs_key: false })
+  arrive({ answer: 'Late answer.', problem: null, needs_key: false, entries: [] })
   await Promise.resolve()
   expect(screen.queryByText('Late answer.')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Ask' })).toBeEnabled()

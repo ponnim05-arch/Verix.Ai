@@ -21,7 +21,7 @@ from fastapi import FastAPI, Form, Header, HTTPException, Query, Request, Respon
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from app import assistant, business, business_export, gst, insights, llm, products, profit, search, signin, spreadsheet
+from app import assistant, business, business_export, dossier, gst, insights, llm, products, profit, search, signin, spreadsheet
 from app.embed import embed_names
 from app.events import iso_utc
 from app.currency import CODES
@@ -553,6 +553,26 @@ def create_app(
         made = profit_of(workspace, report["year"])
         return report, made, insights.explain(business.judge(entries, who), report, made)
 
+    def records_for(workspace: str, question: str, year: int | None) -> tuple[str, set[str], list[business.Judged]]:
+        """Everything of this workspace the assistant reads for one question. Nothing here takes an id from outside."""
+        profile = {**business.DEFAULT_PROFILE, **(store.profile(workspace) or {})}
+        start = profile["year_start_month"]
+        entries = store.entries(workspace)
+        judged = business.judge(entries, profile)
+        years = sorted({business._year_of(j.entry.date, start) for j in judged if j.reason is None})
+        report, made, sentences = insights_of(workspace, year or dossier.year_asked(question, years, start))
+        before = business.build_report(entries, profile, report["year"] - 1, date.today())
+        catalogue = products.Catalogue(store.records(workspace, "product"))
+        ids = dossier.about(question, judged)
+        details = [d for i in ids if (d := store.get(workspace, i)) is not None]
+        found = search.find(store, workspace, entries, catalogue, question)["ids"] if len(entries) > 200 else []
+        text, names = dossier.write(
+            judged, profile, made, products.overview(judged, catalogue), [e for _, e in store.records(workspace, "expense")],
+            store.stats(workspace), {s.id: (s.healed + s.filled, s.not_recoverable) for s in store.list(workspace)}, details, [*ids, *found])
+        customers = dossier.parties(judged, "sale", start).get(report["year"], [])
+        given = assistant.figures(report, before, made, sentences, customers, dossier.months_asked(question))
+        return f"{given}\n{text}", names, judged
+
     def writer(provider: VisionProvider) -> assistant.Ask | None:
         if not llm.usable(provider):
             return None
@@ -577,13 +597,13 @@ def create_app(
     ) -> dict:
         ask = writer(choose_vision(x_vision_provider, x_vision_key, x_vision_model)[0])
         if ask is None:
-            return {"answer": None, "problem": None, "needs_key": True}
+            return {"answer": None, "problem": None, "needs_key": True, "entries": []}
         count_question(request)
         workspace = request.state.workspace
-        report, made, sentences = insights_of(workspace, body.year)
-        before = business.build_report(store.entries(workspace), store.profile(workspace), report["year"] - 1, date.today())
-        given = assistant.figures(report, before, made, sentences)
-        return {**assistant.about_business(body.question, given, ask), "needs_key": False}
+        given, names, judged = records_for(workspace, body.question, body.year)
+        result = assistant.about_business(body.question, given, ask, names)
+        spoken_of = dossier.named_in(result["answer"] or "", judged)
+        return {**result, "needs_key": False, "entries": business.as_rows(spoken_of[:10])}
 
     @app.post("/api/gst/ask")
     def ask_about_gst(
