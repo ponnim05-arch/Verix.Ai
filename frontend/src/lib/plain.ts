@@ -101,14 +101,30 @@ export function nextSteps(report: Authenticity): string[] {
 
 const SHOWN: [string, string][] = [['vendor_name', 'Seller'], ['invoice_number', 'Invoice number'], ['date', 'Date'], ['tax', 'GST'], ['total', 'Total']]
 
-export interface Detail { name: string; value: string | null; note?: string }
+// read: VERIX confirmed it. unsure: something readable is there, but nothing confirms it. unread / missing: no value to show.
+export interface Detail { name: string; state: 'read' | 'unsure' | 'unread' | 'missing'; value: string | null; note?: string }
 
-// The five details a person looks for. A value VERIX could not read stays empty; one it did not read on this page says so.
+const CLEAR = 0.55 // the least OCR confidence at which an unconfirmed reading is worth showing
+const SHAPE: Record<string, RegExp> = {
+  vendor_name: /^(?=(?:.*\p{L}){4})[\p{L}\d .,&()'/-]+$/u,
+  invoice_number: /^(?=.*\d)[A-Za-z0-9][A-Za-z0-9/._ -]{2,}$/,
+  date: /^\d{1,4}[-/. ][\dA-Za-z]{1,9}[-/., ]+\d{2,4}$/,
+  tax: /^(?:₹|Rs\.?|INR|RM|\$|€|£)?\s?\d[\d,]*[.,]\d{2}$/i,
+  total: /^(?:₹|Rs\.?|INR|RM|\$|€|£)?\s?\d[\d,]*(?:[.,]\d{2})?$/i,
+}
+
+// The five details a person looks for. A value that nothing confirms is shown as such, never as a fact; noise is not shown.
 export function detailsOf(fields: FieldRecord[]): Detail[] {
   return SHOWN.map(([field, name]) => {
     const f = fields.find((x) => x.field === field)
-    if (!f || f.status === 'not_recoverable' || !f.final_value) return { name, value: null }
-    const note = f.status === 'derived' ? 'Worked out from the other amounts' : f.status === 'from_history' ? 'Taken from your earlier invoices, not read on this one' : undefined
-    return { name, value: f.final_value, note }
+    if (f && f.status !== 'not_recoverable' && f.final_value) {
+      const note = f.status === 'derived' ? 'Worked out from the other amounts' : f.status === 'from_history' ? 'Taken from your earlier invoices, not read on this one' : undefined
+      return { name, state: 'read', value: f.final_value, note }
+    }
+    const seen = f?.original_value?.trim()
+    if (!f || !seen) return { name, state: 'missing', value: null }
+    const clear = (f.confidence?.signals ?? []).find((s) => s.name === 'ocr')?.value ?? 0
+    if (clear >= CLEAR && SHAPE[field].test(seen)) return { name, state: 'unsure', value: seen, note: 'Not confirmed. Check it on the invoice.' }
+    return { name, state: 'unread', value: null }
   })
 }

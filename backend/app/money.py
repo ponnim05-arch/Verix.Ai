@@ -4,7 +4,7 @@ import re
 from decimal import Decimal, InvalidOperation
 
 # A currency written before the amount: rupees, dollars, euros, pounds (symbol or code).
-CURRENCY = r"(?:rs\.?|inr|usd|eur|gbp|₹|\$|€|£)"
+CURRENCY = r"(?:rs\.?|inr|usd|eur|gbp|rm|myr|₹|\$|€|£)"
 # Tesseract cannot read the rupee sign: it comes back as % & © ® * = ¢ ¥ (a label's colon may also stay on the value).
 # Such a glyph, or a colon, in front of the number stands for the currency; the digits are never touched.
 _STRAY = r"[:;%&©®*=¢¥~#]"

@@ -47,7 +47,7 @@ def decide(outcomes: list[Outcome], kind: str, main_fields_read: bool, e_invoice
     if not needed or unproven:
         what = ", ".join(CHECK_LABELS[c].lower() for c in unproven) or "the file"
         missing.append(f"The checks for editing could not all be carried out ({what}).")
-    if not main_fields_read and status.get("pdf_embedded_data") != "passed":  # that check has compared the total itself
+    if not main_fields_read:  # an unread field is never a pass, whatever else agrees
         missing.append("The total, or both the invoice number and the date, could not be read reliably.")
     agreeing = [c for c in AGREEING if status.get(c) == "passed"]
     if not agreeing and not e_invoice_agrees:

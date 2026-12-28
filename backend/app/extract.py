@@ -429,8 +429,12 @@ def _block_value(lines: list[list[Word]], index: int, label: list[Word]) -> list
     below = lines[index + 1]
     if min(w.bbox[1] for w in below) - max(w.bbox[3] for w in label) > BLOCK_GAP * height:
         return None
-    start = next((w for w in below if left - height <= w.bbox[0] <= right), None)
-    return _run([w for w in below if w.bbox[0] >= start.bbox[0]], height) if start else None
+    start = next((i for i, w in enumerate(below) if left - height <= w.bbox[0] <= right), None)
+    if start is None:
+        return None
+    while start and below[start].bbox[0] - below[start - 1].bbox[2] <= height:
+        start -= 1  # the label may stand inside its heading ("Buyer (Bill to)"): the value starts further left
+    return _run(below[start:], height)
 
 
 def _block_candidates(lines: list[list[Word]], found: dict[str, Candidate]) -> None:
@@ -476,6 +480,13 @@ def _vendor_header(lines: list[list[Word]]) -> dict[str, Candidate]:
     if not _looks_like_name(name):
         return out  # unreadable or absent name line: the next line is the address, not the name
     out["vendor_name"] = _candidate("vendor_name", name)
+    if (address := address_under(lines, index)) is not None:
+        out["vendor_address"] = address
+    return out
+
+
+def address_under(lines: list[list[Word]], index: int) -> Candidate | None:
+    """The unlabelled lines right under the name on lines[index]."""
     address: list[list[Word]] = []
     previous = lines[index]
     for line in lines[index + 1 :]:
@@ -498,10 +509,8 @@ def _vendor_header(lines: list[list[Word]]) -> dict[str, Candidate]:
         for text in texts[1:]:
             joined += (" " if joined.endswith(",") else ", ") + text
         flat = [w for line in address for w in line]
-        out["vendor_address"] = Candidate(
-            field="vendor_address", text=joined, conf=sum(w.conf for w in flat) / len(flat), bbox=_union(flat)
-        )
-    return out
+        return Candidate(field="vendor_address", text=joined, conf=sum(w.conf for w in flat) / len(flat), bbox=_union(flat))
+    return None
 
 
 LATEST_WINS = AMOUNT_FIELDS | {"tax_rate"}  # over several pages the summary at the end states the amounts
@@ -618,4 +627,6 @@ def _extract_page(words: list[Word]) -> dict[str, Candidate]:
                 break
     for name, candidate in _vendor_header([_columns(line)[0] for line in lines]).items():  # the vendor block is left
         found.setdefault(name, candidate)
-    return found
+    from app.refine import refine  # it builds on the helpers above
+
+    return refine(words, lines, found)

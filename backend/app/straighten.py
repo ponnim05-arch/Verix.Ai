@@ -8,6 +8,8 @@ import numpy as np
 import pytesseract
 from pytesseract import Output
 
+from app.ocr import printed_blocks
+
 MIN_TURN_CONFIDENCE = 2.0  # Tesseract's orientation score; below this the page is left as it is
 MIN_TILT_DEGREES = 0.7  # a smaller tilt is read fine, and resampling would only soften the page
 MAX_TILT_DEGREES = 10.0
@@ -15,7 +17,6 @@ MIN_GAIN = 1.15  # levelling must make the text rows this much sharper than they
 _SEARCH_SIDE = 1000  # tilt and light are measured on a small copy
 MIN_EVEN = 0.75  # the darkest paper must be at least this bright next to the brightest
 _PAPER_WINDOW = 41
-_HARD_STEP, _HARD_SHARE = 25, 0.001  # a brightness jump this big over 8 px, on more than 0.1 % of the page, is print
 _TURNS = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
 
 
@@ -82,9 +83,7 @@ def even_light(image: np.ndarray) -> np.ndarray:
     low, high = np.percentile(paper, (2, 98))
     if low >= MIN_EVEN * high:
         return image
-    level = paper.astype(np.int16)
-    hard = max((np.abs(level[8:] - level[:-8]) > _HARD_STEP).mean(), (np.abs(level[:, 8:] - level[:, :-8]) > _HARD_STEP).mean())
-    if hard > _HARD_SHARE:
+    if printed_blocks(paper):
         return image
     paper = cv2.resize(paper, (gray.shape[1], gray.shape[0]), interpolation=cv2.INTER_LINEAR)
     return np.clip(image.astype(np.float32) * (255.0 / np.maximum(paper, 1)[:, :, None]), 0, 255).astype(np.uint8)

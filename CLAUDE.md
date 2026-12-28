@@ -62,6 +62,20 @@ Document `processing`: `queued|running|done|failed`. Document `outcome`: `proces
 - `not_recoverable`: `final_value` is null, `reason` says why.
 `original_value` is never overwritten; the uploaded file is never edited; the completed data is separate.
 
+### Reading by layout, and proofs (`refine.py`, `proof.py`, `ocr.clean_for_reading`)
+- `refine` runs at the end of every `extract` page: a value in the box under its label (Tally), a date or amount without what
+  stands beside it, the strongest total line, the last of several subtotals, the seller's GSTIN by block (never the buyer's), the
+  seller's name by label, company word or letterhead. It only chooses printed words; the gate still decides.
+- A total whose sums cannot be checked may pass on a proof from the page (`total_proofs`): the amount in words, cash less change, or
+  the same amount on another total, subtotal or payment line (both read at >= 0.8, and no read shows any other total). CGST and
+  SGST read alike on a line each prove the tax. A proof says the amount was READ right, never that the invoice is genuine.
+- A PDF text-layer value passes when OCR reads the same in the same place, and FAILS when the page clearly shows something else
+  there: a covered amount is evidence for the authenticity check, never a value (`heal._Healer.hidden`).
+- A date read at < 0.6 needs a second reading that agrees. A name that may not be the seller's gets confidence 0.59 (not accepted).
+- With a round-off line, or a whole-rupee total over parts with paise, no part is derived from the total.
+- `clean_for_reading` (shading, grain, table grid) is for OCR only; the stored page and the forensic checks keep the original.
+- Measured in `docs/reading.md`. "Likely genuine" now needs the total, and the number or date, to be read on every kind of file.
+
 ### Evidence kinds
 `Evidence.kind` is `document` (page + bbox of the source region), `formula` (formula + inputs) or `history`
 (source documents + note). Record validator: `not_recoverable` => no value and a reason; every other status =>

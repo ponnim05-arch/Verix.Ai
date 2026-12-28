@@ -47,19 +47,20 @@ source, licence, checksum and the exact change.
 
 | | Forged files caught | Genuine files wrongly flagged |
 |---|---|---|
-| Set 1, PDFs | **13 of 16, 81 %** (57 to 93) | 1 of 16 |
-| Set 1, photos and scans | **3 of 14, 21 %** (8 to 48) | 2 of 14 |
-| Set 1, all | 16 of 30, 53 % (36 to 70) | 3 of 30, 10 % (3 to 26) |
-| Set 2, photos and scans | **2 of 24, 8 %** (2 to 26); 12 files refused | 0 of 24; 12 files refused |
+| Set 1, PDFs | **14 of 16, 88 %** (64 to 97) | 1 of 16 |
+| Set 1, photos and scans | **4 of 14, 29 %** (12 to 55) | 2 of 14 |
+| Set 1, all | 18 of 30, 60 % (42 to 75) | 3 of 30, 10 % (3 to 26) |
+| Set 2, photos and scans (before the reading was improved, not repeated) | **2 of 24, 8 %** (2 to 26); 12 files refused | 0 of 24; 12 files refused |
 
-- No forged file was called "Likely genuine" (0 of 54). 9 of 30 genuine files of set 1 were; most others are "Unverified".
-- In all 16 caught files of set 1 a finding names the changed value.
-- Missed PDFs: both that were edited and then flattened to a picture, and one retyped in the same font as the rest.
+- No forged file was called "Likely genuine" (0 of 30 now, 0 of 54 before). Only 3 of 30 genuine files of set 1 are: since every file now
+  needs its total and its number or date read, invoices in German stay "Unverified". The first version said it for 9.
+- Set 1 was first measured before the reading was improved (`docs/reading.md`): 16 of 30 caught, 3 of 30 wrongly flagged.
+- Missed PDFs: one edited and then flattened to a picture, and one retyped in the same font as the rest.
 - Refused: scans of 4961 x 7016 pixels, above VERIX's 16-megapixel limit.
 
 **What was changed after seeing set 1.** The first run flagged 6 of 30 genuine files. Three were a bug: foreign tax numbers, or a label read
 as the number, were called invalid GSTINs. That was fixed, and small print was given a stricter limit from other receipts (026 to 099). The
-caught files stayed 16 of 30. Set 1 is therefore no longer unseen for false alarms; set 2 is. The PDF checks were tried on the ZUGFeRD
+caught files stayed 16 of 30 at that time. Set 1 is therefore no longer unseen for false alarms; set 2 is. The PDF checks were tried on the ZUGFeRD
 corpus, which includes the 9 used here, while they were written (47 files, no false alarm from the version, cover, note and font checks).
 
 ## The optional detector

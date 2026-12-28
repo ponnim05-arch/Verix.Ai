@@ -60,10 +60,11 @@ from app.history import FILLABLE, HistoryDoc, fits, lookup
 from app.limits import _int_setting
 from app.money import CURRENCY, format_amount, parse_amount
 from app.ocr import Word
+from app.proof import TWICE, rounded
 from app.recovery import NullVisionProvider, VisionProvider, read_step, skewed
 from app.recovery_log import event_id
 from app.rules import (
-    AMOUNT_FIELDS, FORMAT_FIELDS, RULE_INPUTS, check_tax_rate, present, rate_consistency_rule, rule_applies, rule_inputs, run_rule,
+    AMOUNT_FIELDS, FORMAT_FIELDS, RULE_INPUTS, check_tax_rate, parse_date, present, rate_consistency_rule, rule_applies, rule_inputs, run_rule,
     text_problem,
 )
 from app.schema import (
@@ -153,6 +154,32 @@ def judge(
         notes.append(f"rate_consistency: {linked.detail}")
         return ("passed" if linked.passed else "failed"), notes
     return "not_checked", notes
+
+
+UNCLEAR_DATE = "date: read too faintly to rely on, and no second reading agrees"
+ON_PAGE = "agreement: the PDF text layer and OCR read the same text in the same place"
+
+
+def proved(text: str, state: ValidationState, proofs: dict[Decimal, str]) -> str | None:
+    """Why the page itself shows that this total was read right, or None. When the sums contradict the total, only a statement
+    that needs no other amount line counts (the words, or cash less change): then the reading is right and the sums are what is off."""
+    note = proofs.get(parse_amount(text)) if parse_amount(text) is not None else None
+    return note if note and (state == "not_checked" or not note.startswith(TWICE)) else None
+
+
+def _whole_total(inputs: Mapping[str, str]) -> bool:
+    """A total in whole rupees over parts with paise was rounded, even when the round-off line itself was not read."""
+    amounts = {k: parse_amount(v) for k, v in inputs.items() if k != "tax_rate"}
+    total = amounts.pop("total", None)
+    return total is not None and total % 1 == 0 and any(v is not None and v % 1 for v in amounts.values())
+
+
+def _digits(text: str) -> str:
+    return "".join(c for c in text if c.isdigit())
+
+
+def _plain(text: str) -> str:
+    return "".join(c for c in text.casefold() if c.isalnum())
 
 
 def confident_note(conf: float, method: str) -> str:
@@ -354,8 +381,10 @@ class _Healer:
     def __init__(self, result: DocumentResult, image: np.ndarray, text_words: list[Word] | None,
                  vision: VisionProvider | None, history: list[HistoryDoc] | None, limits: HealLimits,
                  clock: Callable[[], float], now: Callable[[], datetime],
-                 progress: Callable[[Event], None] | None, today: date, rereads: bool = True):
-        self.rereads = rereads
+                 progress: Callable[[Event], None] | None, today: date, rereads: bool = True,
+                 words: list[Word] | None = None, proofs: dict[Decimal, str] | None = None):
+        self.rereads, self.words, self.proofs = rereads, words or [], proofs or {}
+        self.rounded = rounded([*self.words, *(text_words or [])])
         self.result = result.model_copy(deep=True)
         self.image, self.vision, self.history, self.limits = image, vision, history or [], limits
         self.clock, self.now, self.progress, self.today = clock, now, progress, today
@@ -417,12 +446,60 @@ class _Healer:
     def gate(self, field: str, reading: _Reading) -> tuple[ValidationState, list[str]]:
         if reading.text is None:
             return "not_checked", []
+        if self.hidden(reading):
+            return "failed", ["the page shows something else where the PDF text layer says this"]
         if field in RULE_FIELDS:
             state, notes = judge(field, reading.text, self.texts(), self.today, inclusive=self.inclusive, rate=self.rate())
+            if field == "total" and state != "passed" and not self.contradicted(field, reading) and (proof := proved(reading.text, state, self.proofs)):
+                return "passed", [proof]
+            if field == "date" and state == "passed" and not self.clear_date(reading):
+                return "not_checked", [UNCLEAR_DATE]
+            if state == "not_checked" and field in AMOUNT_FIELDS and self.on_page(reading):
+                return "passed", [ON_PAGE]
             if state == "not_checked" and field in AMOUNT_FIELDS and self._arithmetic_cannot_run(field, reading):
                 return self._amount_agreement(field, reading, notes)
             return state, notes
         return self._text_gate(field, reading)
+
+    def contradicted(self, field: str, reading: _Reading) -> bool:
+        """Another confident reading of the same place gives a different amount."""
+        value = parse_amount(reading.text)
+        return any(r is not reading and r.text and _confident(r) and (other := parse_amount(r.text)) is not None and other != value
+                   for r in self.tracks[field].readings)
+
+    def clear_date(self, reading: _Reading) -> bool:
+        """The format of a date does not show a misread digit, so a faint one must be read the same by a second reading."""
+        if reading.conf is None or reading.conf >= CLEAR_READING:
+            return True
+        day = parse_date(reading.text)
+        return any(r is not reading and r.method != reading.method and r.text and parse_date(r.text) == day
+                   for r in self.tracks["date"].readings)
+
+    def hidden(self, reading: _Reading) -> bool:
+        """A text-layer amount, date or number that the picture of the page clearly shows differently: it is covered by another
+        one. What a reader sees is what the invoice says; the covered text is evidence for the authenticity check, not a value."""
+        if reading.method != "text_layer" or not reading.bbox or not any(c.isdigit() for c in reading.text) or self.on_page(reading):
+            return False
+        x0, y0, x1, y1 = reading.bbox
+        want = _digits(reading.text)
+        return any(
+            w.conf >= ACCEPT_THRESHOLD and len(_digits(w.text)) >= 3 and _digits(w.text) not in want and want not in _digits(w.text)
+            for w in self.words if x0 <= (w.bbox[0] + w.bbox[2]) / 2 <= x1 and y0 <= (w.bbox[1] + w.bbox[3]) / 2 <= y1
+        )
+
+    def on_page(self, reading: _Reading) -> bool:
+        """A PDF text-layer reading that OCR, looking at the picture of the page, reads the same in the very same place: two
+        independent engines. Text that is hidden, or covered by something else, fails here."""
+        if reading.method != "text_layer" or not reading.bbox or not reading.text or not _confident(reading):
+            return False
+        x0, y0, x1, y1 = reading.bbox
+        seen = [w for w in self.words if x0 <= (w.bbox[0] + w.bbox[2]) / 2 <= x1 and y0 <= (w.bbox[1] + w.bbox[3]) / 2 <= y1]
+        want = _plain(reading.text)
+        rupee = "₹" in reading.text  # OCR reads the rupee sign as a digit or a symbol in front of the amount
+        for text in (_plain("".join(w.text for w in sorted(seen, key=lambda w: w.bbox[0]))), *(_plain(w.text) for w in seen)):
+            if len(want) >= 2 and (text == want or (rupee and len(text) == len(want) + 1 and text.endswith(want))):
+                return True
+        return False
 
     def _arithmetic_cannot_run(self, field: str, reading: _Reading) -> bool:
         """True when the totals equation has an input nobody could read (so it neither confirms nor contradicts the
@@ -458,6 +535,8 @@ class _Healer:
         problem = text_problem(field, reading.text)
         if problem:
             return "failed", [f"format: {problem}"]
+        if self.on_page(reading):
+            return "passed", [ON_PAGE]
         others = [r for r in self.tracks[field].readings
                   if r is not reading and r.text and r.method != reading.method and not text_problem(field, r.text)]
         conflict = next((r for r in others if _confident(r) and not _agree(r.text, reading.text)), None)
@@ -635,7 +714,8 @@ class _Healer:
             found = (self.layer or {}).get(field)
             if found is None or not found.text:
                 return _Reading(method, None, None, None)
-            return _Reading(method, found.text, TEXT_LAYER_CONFIDENCE, list(found.bbox))
+            sure = found.conf if field == "vendor_name" else TEXT_LAYER_CONFIDENCE  # the name may be only a guess at who sells
+            return _Reading(method, found.text, sure, list(found.bbox))
         if method == "vision_model":
             self.vision_calls += 1
         text, conf = read_step(method, self.image, field, tuple(bbox), self.vision)
@@ -732,7 +812,10 @@ class _Healer:
         if field not in self.tracks or not self.open(field) or not self.can_try(field, offline=True):
             return False
         track = self.tracks[field]
-        found = derive(field, self.inputs(), inclusive=self.inclusive)
+        # with a round-off line the total is not the exact sum, so a part worked out from it would be a few paise wrong
+        found = None if self.rounded and field != "tax_rate" else derive(field, self.inputs(), inclusive=self.inclusive)
+        if found is not None and field in ("tax", "subtotal") and _whole_total(found.inputs):
+            found = None
         if found is None:
             note = "it cannot be calculated, because the amounts it needs are not verified"
             if note not in track.notes:
@@ -988,14 +1071,16 @@ def heal_document(
     progress: Callable[[Event], None] | None = None,
     today: date | None = None,
     rereads: bool = True,
+    proofs: dict[Decimal, str] | None = None,
 ) -> DocumentResult:
     """Heal every field of `result` the first read could not confirm (see the module docstring). Returns a new
     result; `result` is not modified. `image` is the page the fields' regions refer to; `text_words` the PDF text
     layer (a second reading, judged by the gate, never merged); `vision` may be None (vision steps are logged as
     skipped); `history` the verified fields of earlier documents of the same workspace, newest first. `words` (the
-    page's OCR words) is accepted for callers that have them; the regions on the records are what is re-read.
+    page's OCR words) confirm a text-layer reading that says the same in the same place; `proofs` are the amounts the page
+    states a second time as its total (`proof.total_proofs`).
     `rereads=False` runs only the derive and history strategies (used to retry a finished document when a related
     document arrives): nothing is read again and no re-read attempt is logged.
     """
     today = today or (date.fromisoformat(result.validated_on) if result.validated_on else date.today())
-    return _Healer(result, image, text_words, vision, history, limits, clock, now, progress, today, rereads).heal()
+    return _Healer(result, image, text_words, vision, history, limits, clock, now, progress, today, rereads, words, proofs).heal()

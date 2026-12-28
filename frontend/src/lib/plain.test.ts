@@ -55,9 +55,18 @@ it('advises against paying only when something was found, and asks for the origi
 })
 
 it('shows no value that was not read, and says where a filled one came from', () => {
-  const field = (name: string, status: FieldRecord['status'], final: string | null): FieldRecord => ({ field: name, original_value: '()', final_value: final, status })
+  const field = (name: string, status: FieldRecord['status'], final: string | null, seen = '()', ocr = 0.9): FieldRecord => ({
+    field: name, original_value: seen, final_value: final, status, confidence: { score: 0.5, level: 'low', signals: [{ name: 'ocr', value: ocr, note: '' }] },
+  } as unknown as FieldRecord)
   const details = detailsOf([field('total', 'not_recoverable', null), field('tax', 'derived', '18.00'), field('vendor_name', 'from_history', 'Acme'), field('date', 'verified', '01/02/2026')])
-  expect(details.map((d) => [d.name, d.value])).toEqual([['Seller', 'Acme'], ['Invoice number', null], ['Date', '01/02/2026'], ['GST', '18.00'], ['Total', null]])
+  expect(details.map((d) => [d.name, d.state, d.value])).toEqual([
+    ['Seller', 'read', 'Acme'], ['Invoice number', 'missing', null], ['Date', 'read', '01/02/2026'], ['GST', 'read', '18.00'], ['Total', 'unread', null]])
   expect(details[0].note).toMatch(/not read on this one/)
   expect(details[2].note).toBeUndefined()
+
+  // a clear but unconfirmed reading is shown as unconfirmed; a faint one, or noise, is not shown
+  const total = (seen: string, ocr: number) => detailsOf([field('total', 'not_recoverable', null, seen, ocr)])[4]
+  expect(total('₹ 1,180.00', 0.9)).toMatchObject({ state: 'unsure', value: '₹ 1,180.00', note: expect.stringMatching(/Not confirmed/) })
+  expect(total('1,180.00', 0.4)).toMatchObject({ state: 'unread', value: null })
+  expect(total('Excl.6% GS] Ry', 0.9)).toMatchObject({ state: 'unread', value: null })
 })

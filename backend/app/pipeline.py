@@ -9,6 +9,7 @@ of `recovery_history`). A field whose label is not on the page has no record whe
 """
 
 import os
+import re
 import uuid
 from collections.abc import Callable
 from datetime import date, datetime
@@ -27,12 +28,13 @@ from app.extract import (
 )
 from app.money import parse_amount
 from app.heal import (  # noqa: F401  (field_confidence is re-exported for callers of the pipeline)
-    AWAITING_HEALING, NOT_FOUND, RULE_FIELDS, HealLimits, confident_note, field_confidence, heal_document, judge, utcnow,
+    AWAITING_HEALING, CLEAR_READING, NOT_FOUND, RULE_FIELDS, HealLimits, confident_note, field_confidence, heal_document, judge, proved, utcnow,
 )
 from app.history import HistoryDoc
 from app.items import read_tables, settle
 from app.loader import LoadedPage, load_first_page
-from app.ocr import CONFIRM_PASSES, SHARPEN_PASSES, Word, erase_rules, ocr_page, ocr_page_enhanced
+from app.ocr import CONFIRM_PASSES, SHARPEN_PASSES, Word, clean_for_reading, erase_rules, ocr_page, ocr_page_enhanced
+from app.proof import total_proofs
 from app.recovery import VisionProvider
 from app.remote_ocr import RULE_PREFERRED, config_from_env, merge_candidates, remote_words, same_text
 from app.rules import RULE_INPUTS, amounts_agree, rule_applies, run_rule, text_problem
@@ -52,7 +54,7 @@ REMOTE_FAILED_WARNING = "The second OCR service did not answer, so only the buil
 
 def _safe_ocr(image: np.ndarray, warnings: list[str]) -> list[Word]:
     try:
-        return ocr_page(image)
+        return ocr_page(clean_for_reading(image))
     except pytesseract.TesseractNotFoundError as exc:
         raise OcrUnavailable("Tesseract OCR is not installed or not on the PATH") from exc
     except Exception:  # an unreadable page must not crash the pipeline, but must be said: in a fixed sentence,
@@ -142,6 +144,16 @@ def _no_tax_printed(candidates: dict[str, Candidate], words: list[Word]) -> bool
     return amounts_agree(amounts["subtotal"] - amounts.get("discount", 0) + amounts.get("shipping", 0), amounts["total"])
 
 
+HALVES_MIN_CONF = 0.7
+_HALVES = re.compile(r"tax is CGST (\S+) \+ SGST (\S+)")
+
+
+def equal_halves(note: str) -> bool:
+    """CGST and SGST are always the same amount, printed twice: when both are read alike, the tax was read right."""
+    m = _HALVES.fullmatch(note)
+    return bool(m) and parse_amount(m[1]) is not None and parse_amount(m[1]) == parse_amount(m[2])
+
+
 def _initial_read(path: Path, loaded: LoadedPage, today: date) -> tuple[DocumentResult, list[Word], list[list[Word]]]:
     warnings = []
     if loaded.page_count > len(loaded.numbers):
@@ -185,6 +197,7 @@ def _initial_read(path: Path, loaded: LoadedPage, today: date) -> tuple[Document
         for f in FIELDS if f in candidates or f in expected
     }
     records: dict[str, FieldRecord] = {}
+    proofs = total_proofs(reads)
 
     def record(field: str, rate: str | None) -> FieldRecord:
         cand = candidates[field]
@@ -193,6 +206,12 @@ def _initial_read(path: Path, loaded: LoadedPage, today: date) -> tuple[Document
         if text is not None:
             if field in RULE_FIELDS:
                 state, notes = judge(field, text, texts, today, inclusive=inclusive, rate=rate)
+                if field == "total" and state != "passed" and (proof := proved(text, state, proofs)):
+                    state, notes = "passed", [proof]
+                elif field == "date" and state == "passed" and cand.conf < CLEAR_READING:
+                    state, notes = "not_checked", []  # its format cannot show a misread digit: read it again first
+                elif field == "tax" and state == "not_checked" and cand.conf >= HALVES_MIN_CONF and equal_halves(cand.note):
+                    state, notes = "passed", ["agreement: CGST and SGST are printed on a line each with the same amount"]
             elif field in agreed and text_problem(field, text) is None:
                 state, notes = "passed", ["two independent OCR engines read the same text"]
             elif cand.conf >= ACCEPT_THRESHOLD and text_problem(field, text) is None:
@@ -318,7 +337,7 @@ def run_document(
     try:
         result = heal_document(
             initial, loaded.image, words=words, text_words=layer, vision=vision, history=history,
-            limits=limits or HealLimits(), progress=progress, today=today, **extra,
+            limits=limits or HealLimits(), progress=progress, today=today, proofs=total_proofs([*reads, layer or []]), **extra,
         )
     except pytesseract.TesseractNotFoundError as exc:
         raise OcrUnavailable("Tesseract OCR is not installed or not on the PATH") from exc

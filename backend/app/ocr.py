@@ -50,6 +50,41 @@ def erase_rules(image: np.ndarray) -> np.ndarray | None:
     return out
 
 
+_LIGHT_SIDE, _LIGHT_WINDOW = 1000, 41  # the paper's brightness is measured on a small copy, in a window wider than print
+EVEN_ENOUGH, QUIET_ENOUGH = 0.90, 1.5  # darkest paper against the brightest; grain of the paper in grey levels (0 on a screenshot)
+MAX_LIFT = 1.7  # a printed dark bar keeps its darkness, so white text on it stays readable
+_BLACK, _WHITE = 20, 219  # after levelling: everything lighter than this is paper
+
+
+_HARD_STEP, _HARD_SHARE = 25, 0.001  # a brightness jump this big over 8 px, on more than 0.1 % of the page, is print
+
+
+def printed_blocks(paper: np.ndarray) -> bool:
+    """The dark areas have hard edges: they are printed bars, not a shadow, and their white text must not be washed out."""
+    level = paper.astype(np.int16)
+    return max((np.abs(level[8:] - level[:-8]) > _HARD_STEP).mean(), (np.abs(level[:, 8:] - level[:, :-8]) > _HARD_STEP).mean()) > _HARD_SHARE
+
+
+def clean_for_reading(image: np.ndarray) -> np.ndarray:
+    """The page as Tesseract reads it best: a photo's shading and paper grain taken out, a table's grid erased. Tesseract splits
+    ink from paper with one threshold for the whole page, so with one side a little darker it read noise on that half. A clean
+    page with no grid is returned as it is. Only for reading: the stored page and the authenticity checks keep the original."""
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    scale = min(1.0, _LIGHT_SIDE / max(gray.shape))
+    small = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else gray
+    paper = cv2.medianBlur(cv2.dilate(cv2.medianBlur(small, 3), np.ones((_LIGHT_WINDOW, _LIGHT_WINDOW), np.uint8)), 21)
+    low, high = np.percentile(paper, (5, 98))
+    light = gray[gray > 0.75 * high]
+    grain = float(np.median(np.abs(cv2.absdiff(gray, cv2.medianBlur(gray, 3))[gray > 0.75 * high]))) if light.size else 0.0
+    if grain > QUIET_ENOUGH or (low < EVEN_ENOUGH * high and not printed_blocks(paper)):
+        paper = cv2.resize(np.maximum(paper, int(high / MAX_LIFT)), (gray.shape[1], gray.shape[0]), interpolation=cv2.INTER_LINEAR)
+        lift = 255.0 / np.maximum(paper, 1).astype(np.float32)
+        level = image.astype(np.float32) * lift[:, :, None]
+        image = np.clip((level - _BLACK) * (255.0 / (_WHITE - _BLACK)), 0, 255).astype(np.uint8)
+    plain = erase_rules(image)
+    return image if plain is None else plain
+
+
 def ocr_words(image: np.ndarray, psm: int = 6, whitelist: str | None = None) -> list[Word]:
     """Tesseract words; `whitelist` limits the characters it may read (a field with a known alphabet)."""
     rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)

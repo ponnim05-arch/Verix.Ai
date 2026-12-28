@@ -25,7 +25,8 @@ _GST_TOLERANCE_POINTS = Decimal("0.5")
 # Day before month first; month/day/year (US) only when the day-first reading is impossible ("02/26/2019").
 _DATE_FORMATS = (
     "%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d", "%d %b %Y", "%d %B %Y", "%d-%b-%Y", "%b %d, %Y", "%B %d, %Y",
-    "%m/%d/%Y",
+    "%m/%d/%Y", "%d.%m.%Y", "%Y/%m/%d", "%d-%B-%Y", "%d%b%Y", "%b %d %Y", "%B %d %Y",
+    "%d/%m/%y", "%d-%m-%y", "%d.%m.%y", "%d-%b-%y", "%d %b %y", "%d-%B-%y",  # two-digit years last
 )
 # ASCII only: \d would also match Devanagari, Arabic-Indic and full-width digits, which are not GSTIN characters.
 _GSTIN = re.compile(r"[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]", re.ASCII)
@@ -39,6 +40,15 @@ def gstin_check_char(first14: str) -> str:
         product = _GSTIN_ALPHABET.index(ch) * (1 if i % 2 == 0 else 2)
         total += product // 36 + product % 36
     return _GSTIN_ALPHABET[(36 - total % 36) % 36]
+
+
+def _read_date(text: str, fmt: str) -> date | None:
+    try:
+        day = datetime.strptime(text, fmt).date()
+    except ValueError:
+        return None
+    # "28/09/20" may be 28/09/2026 cut short, so a two-digit 19 or 20 is not taken as a year
+    return None if fmt.endswith("%y") and day.year in (2019, 2020) else day
 
 
 def _missing(name: str, fields: list[str], **inputs: object) -> RuleResult | None:
@@ -158,9 +168,8 @@ def check_date(text: str | None, today: date) -> RuleResult:
         return absent
     candidate = text.strip()
     for fmt in _DATE_FORMATS if candidate.isascii() else ():  # strptime would accept non-ASCII digits
-        try:
-            parsed = datetime.strptime(candidate, fmt).date()
-        except ValueError:
+        parsed = _read_date(candidate, fmt)
+        if parsed is None:
             continue
         if parsed > today:
             return RuleResult(
@@ -281,10 +290,8 @@ def parse_date(text: str | None) -> date | None:
     if not candidate.isascii():  # strptime would accept non-ASCII digits
         return None
     for fmt in _DATE_FORMATS:
-        try:
-            return datetime.strptime(candidate, fmt).date()
-        except ValueError:
-            continue
+        if (day := _read_date(candidate, fmt)) is not None:
+            return day
     return None
 
 

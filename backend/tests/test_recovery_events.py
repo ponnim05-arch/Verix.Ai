@@ -136,7 +136,7 @@ def test_a_one_character_gstin_fix_is_not_applied(blank_png, monkeypatch):
 
 
 def test_a_date_that_needs_normalising_is_not_applied(blank_png, monkeypatch):
-    read_as(monkeypatch, date="14.03.2025")
+    read_as(monkeypatch, date="14:03:2025")
     result = run_document(blank_png, limits=HealLimits(), now=lambda: NOW, today=TODAY)[0]
     date_field = next(f for f in result.fields if f.field == "date")
     assert date_field.status == FieldStatus.NOT_RECOVERABLE and date_field.final_value is None

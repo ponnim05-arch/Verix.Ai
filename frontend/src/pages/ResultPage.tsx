@@ -236,7 +236,10 @@ function Details({ doc }: { doc: DocumentResult }) {
         {detailsOf(doc.fields).map((d) => (
           <div key={d.name}>
             <dt>{d.name}</dt>
-            <dd>{d.value ?? <span className="unread">Could not be read</span>}{d.note && <small>{d.note}</small>}</dd>
+            <dd className={d.state === 'unsure' ? 'unsure' : undefined}>
+              {d.value ?? <span className="unread">{d.state === 'missing' ? 'Not found on the page' : 'Could not be read'}</span>}
+              {d.note && <small>{d.note}</small>}
+            </dd>
           </div>
         ))}
       </dl>

@@ -56,7 +56,7 @@ def test_an_amount_that_cannot_be_cross_checked_is_low_confidence_not_a_mismatch
 
 
 def test_an_unparseable_date_is_an_invalid_format():
-    d = diagnose("date", "14.03.2025", 0.9, texts(date="14.03.2025"), TODAY)
+    d = diagnose("date", "14:03:2025", 0.9, texts(date="14:03:2025"), TODAY)
     assert d.category == "invalid_format"
 
 

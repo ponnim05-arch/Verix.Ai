@@ -17,6 +17,7 @@ from app.ocr import BBox, ocr_region
 
 CROP_PAD = 12
 DATE_CHARS = "0123456789/.-"
+GSTIN_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 SMALL_CROP = 40  # px: a crop lower than this is enlarged 3x, not 2x
 MAX_DESKEW_DEGREES = 10.0
 MIN_DESKEW_DEGREES = 0.5  # a smaller skew changes nothing, so the deskew step is not worth an attempt
@@ -119,6 +120,9 @@ def _alt_ocr(image: np.ndarray, field: str, bbox: BBox, vision: VisionProvider):
         factor = 3 if crop.shape[0] < SMALL_CROP else 2
         enlarged = cv2.resize(crop, None, fx=factor, fy=factor, interpolation=cv2.INTER_CUBIC)
         return _read_whole(enlarged, psm=7, whitelist=DATE_CHARS)
+    if field == "gstin":  # one word of capitals and digits; the check character decides whether it was read right
+        enlarged = cv2.resize(crop, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+        return _read_whole(enlarged, psm=7, whitelist=GSTIN_CHARS)
     enlarged = cv2.resize(crop, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
     return _read_whole(enlarged, psm=8)
 
