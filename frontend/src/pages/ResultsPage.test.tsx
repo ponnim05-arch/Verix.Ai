@@ -7,7 +7,7 @@ import { ResultsPage } from './ResultsPage'
 
 vi.mock('../api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api')>()),
-  getDocument: vi.fn(), deleteDocument: vi.fn(),
+  getDocument: vi.fn(), deleteDocument: vi.fn(), getAuthenticity: vi.fn(() => new Promise(() => {})),
 }))
 
 const doc: DocumentResult = {
@@ -22,7 +22,10 @@ const doc: DocumentResult = {
   ],
 }
 
-beforeEach(() => vi.resetAllMocks())
+beforeEach(() => {
+  vi.resetAllMocks()
+  vi.mocked(api.getAuthenticity).mockReturnValue(new Promise(() => {})) // has its own tests
+})
 
 describe('ResultsPage', () => {
   it('shows the ribbon, the fields and the checks', async () => {

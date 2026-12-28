@@ -14,6 +14,7 @@ them from the stored page image, without a vision key). Threads and the in-proce
 process: with several workers on one database two of them can pick up the same interrupted document.
 """
 
+import base64
 import logging
 import threading
 import time
@@ -27,9 +28,12 @@ import numpy as np
 
 from app.events import MAX_EVENTS, append_event, closing_events, iso_utc
 from app.db import Store
+from app.forensics import run as forensics
+from app.forensics.fusion import LABELS as VERDICTS
 from app.heal import HealLimits, heal_document
 from app.history import FILLABLE, load_history
 from app.loader import LoadedPage, load_first_page
+from app.ocr import Word
 from app.pipeline import OcrUnavailable, run_document
 from app.recovery import VisionProvider
 from app.schema import DocumentResult, Event, FieldStatus
@@ -40,6 +44,7 @@ log = logging.getLogger("verix.jobs")
 FAILED_WARNING = "Processing failed. The document could not be read."
 OCR_UNAVAILABLE_WARNING = "Text recognition is unavailable on the server."
 HISTORY_WARNING = "Earlier documents could not be consulted, so nothing was filled from history."
+AUTHENTICITY_WARNING = "The authenticity check could not be completed for this document."
 RETRY_MESSAGE = "Retried automatically after a related document arrived"
 RETRY_LIMIT = 20  # documents looked at per arrival
 FLUSH_SECONDS = 0.3  # progress is written at most this often (and when this many events are waiting)
@@ -109,7 +114,9 @@ class JobRunner:
         uploads: Path,
         history_max: int,
         now: Callable[[], datetime] = utcnow,
+        authenticity: forensics.Settings | None = None,
     ):
+        self.authenticity = authenticity or forensics.Settings()
         self.store, self.limits, self.inline, self.slots = store, limits, inline, slots
         self.uploads, self.history_max, self.now = Path(uploads), history_max, now
         self._active: set[str] = set()
@@ -183,13 +190,13 @@ class JobRunner:
                 log.error("could not resubmit a queued document: %s", type(exc).__name__)
                 self._fail(workspace, doc_id, FAILED_WARNING)
                 continue
-            self._execute(workspace, doc_id, temp, None, None, False)
+            self._execute(workspace, doc_id, temp, None, None, False, original=False)  # the stored page, not the upload
 
     # --- the job
 
     def _execute(
         self, workspace: str, doc_id: str, path: Path, vision: VisionProvider | None,
-        loaded: LoadedPage | None, holds_slot: bool,
+        loaded: LoadedPage | None, holds_slot: bool, original: bool = True,
     ) -> None:
         try:
             if not self.claim(doc_id):
@@ -198,7 +205,7 @@ class JobRunner:
                 if not holds_slot:
                     self.slots.acquire()
                     holds_slot = True
-                self._run(workspace, doc_id, path, vision, loaded)
+                self._run(workspace, doc_id, path, vision, loaded, original)
             finally:
                 self.release(doc_id)
         except BaseException as exc:  # nothing may escape a job thread, and the document is not left running
@@ -212,8 +219,11 @@ class JobRunner:
                 self.slots.release()
             path.unlink(missing_ok=True)
 
-    def _run(self, workspace: str, doc_id: str, path: Path, vision: VisionProvider | None, loaded: LoadedPage | None) -> None:
+    def _run(
+        self, workspace: str, doc_id: str, path: Path, vision: VisionProvider | None, loaded: LoadedPage | None, original: bool,
+    ) -> None:
         extra_warnings: list[str] = []
+        read: list[list[Word] | None] = [[], None]  # what OCR read, and the PDF's own text
         progress = _Progress(self.store, workspace, doc_id)
         try:
             def start(result: DocumentResult) -> DocumentResult:
@@ -239,9 +249,13 @@ class JobRunner:
                     progress=progress.push,
                 )
             else:
+                loaded = loaded or load_first_page(path)
                 result, _ = run_document(
                     path, vision=vision, history=history, limits=self.limits, progress=progress.push, loaded=loaded,
+                    on_words=lambda words, layer: read.__setitem__(slice(None), [words, layer]),
                 )
+                result.id, result.filename, result.content_hash = doc_id, started.filename, started.content_hash
+                extra_warnings += self._authenticity(workspace, result, path if original else None, loaded, read, progress)
             progress.flush()
             extra_warnings += getattr(vision, "errors", []) if isinstance(vision, ErrorCollector) else []
 
@@ -255,7 +269,9 @@ class JobRunner:
                 result.events = list(stored.events)[: MAX_EVENTS - len(closing)] + closing
                 return result
 
-            if self.store.mutate(workspace, doc_id, finish) is None:
+            if self.store.mutate(workspace, doc_id, finish) is None:  # deleted meanwhile: leave nothing of it behind
+                for kind in ("authenticity", "evidence"):
+                    self.store.delete_record(workspace, kind, doc_id)
                 return
         except OcrUnavailable as exc:
             log.error("OCR unavailable: %s", exc)
@@ -272,6 +288,32 @@ class JobRunner:
             )
         except Exception as exc:
             log.warning("related-document retry failed: %s", type(exc).__name__)
+
+    def _authenticity(
+        self, workspace: str, result: DocumentResult, path: Path | None, loaded: LoadedPage, read: list, progress: _Progress,
+    ) -> list[str]:
+        """Look for tampering on the original upload, before it is deleted, and store the report. Returns the warnings for the
+        document: when this fails the invoice is still read, but never shown as checked."""
+        words, layer = read
+        try:
+            try:
+                others = self.store.entries(workspace)
+            except Exception as exc:
+                log.warning("earlier documents unavailable for the authenticity check: %s", type(exc).__name__)
+                others = []
+            report, pictures = forensics.analyse(
+                path.read_bytes() if path else None, result.filename, result, loaded=loaded, words=words, layer=layer,
+                others=others, settings=self.authenticity, now=self.now(),
+            )
+            if pictures:
+                images = {name: base64.b64encode(raw).decode() for name, raw in pictures.items()}
+                self.store.save_records(workspace, "evidence", [(result.id, images)])
+            self.store.save_records(workspace, "authenticity", [(result.id, report.model_dump(mode="json"))])
+        except Exception as exc:  # the class only: a message can carry text of the invoice
+            log.error("authenticity check failed: %s", type(exc).__name__)
+            return [AUTHENTICITY_WARNING]
+        progress.push(Event(at=iso_utc(self.now()), kind="rule", message=f"Authenticity check -> {VERDICTS[report.verdict]}"))
+        return []
 
     def _fail(self, workspace: str, doc_id: str, warning: str, unfinished_only: bool = False) -> None:
         """Mark the document failed, even when its stored result can no longer be read. `unfinished_only`: leave a

@@ -174,3 +174,62 @@ export interface SearchResult {
   by_meaning: boolean
   pending: number
 }
+
+// The authenticity check (backend app/forensics/model.py).
+export type Verdict = 'likely_genuine' | 'suspicious' | 'potentially_forged' | 'unverified'
+export type Strength = 'strong' | 'moderate' | 'weak' | 'info'
+export type CheckStatus = 'passed' | 'flagged' | 'not_applicable' | 'not_run'
+
+export interface Finding {
+  check: string
+  strength: Strength
+  title: string
+  detail: string
+  field: string | null
+  page: number | null
+  bbox: number[] | null // pixels of the stored page image
+  before: string | null
+  after: string | null
+}
+
+export interface Authenticity {
+  version: number
+  verdict: Verdict
+  headline: string
+  reasons: string[]
+  risk_points: number // added up by fixed rules, not a probability
+  findings: Finding[]
+  checks: { id: string; label: string; status: CheckStatus; summary: string }[]
+  file: {
+    sha256: string
+    size: number
+    type: 'pdf' | 'jpeg' | 'png' | 'unknown'
+    kind: 'digital_pdf' | 'scanned_pdf' | 'image' | 'unknown'
+    pages: number
+    facts: Record<string, string>
+  }
+  gstin: {
+    number: string | null
+    valid_format: boolean | null
+    state: string | null
+    registry: 'found' | 'not_found' | 'unavailable' | 'not_checked'
+    registry_note: string
+  }
+  qr: {
+    kind: 'none' | 'e_invoice' | 'upi' | 'other' | 'unreadable'
+    signature: 'valid' | 'invalid' | 'not_verified' | 'not_applicable'
+    note: string
+    fields: Record<string, string>
+  }
+  pictures: { name: string; title: string; note: string }[]
+  limits: string[]
+  analysed_at: string
+}
+
+export interface VerdictSummary {
+  id: string
+  verdict: Verdict
+  headline: string
+  risk_points: number
+  analysed_at: string
+}

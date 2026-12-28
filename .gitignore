@@ -9,3 +9,4 @@ dist/
 .env
 backend/models/
 .venv-ocr/
+testdata/

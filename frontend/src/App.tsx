@@ -1,6 +1,7 @@
 import { Shell } from './components/Shell'
 import { BatchProvider } from './batch'
 import { AssistantPage } from './pages/AssistantPage'
+import { AuthenticityPage } from './pages/AuthenticityPage'
 import { BooksPage } from './pages/BooksPage'
 import { BusinessPage } from './pages/BusinessPage'
 import { LibraryPage } from './pages/LibraryPage'
@@ -21,6 +22,8 @@ function Page({ route }: { route: Route }) {
   switch (route.name) {
     case 'upload':
       return <UploadPage onUploaded={(id) => navigate({ name: 'doc', id })} />
+    case 'authenticity':
+      return <AuthenticityPage />
     case 'library':
       return <LibraryPage />
     case 'logs':

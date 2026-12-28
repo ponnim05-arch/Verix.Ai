@@ -72,6 +72,8 @@ class Backend(Protocol):
 
     def list_records(self, workspace: str, kind: str) -> list[tuple[str, dict]]: ...
 
+    def get_record(self, workspace: str, kind: str, record_id: str) -> dict | None: ...
+
     def put_records(self, workspace: str, kind: str, records: list[tuple[str, dict]]) -> None: ...
 
     def delete_record(self, workspace: str, kind: str, record_id: str) -> bool: ...
@@ -282,6 +284,9 @@ class Store:
 
     def records(self, workspace: str, kind: str) -> "list[tuple[str, dict]]":
         return self.backend.list_records(workspace, kind)
+
+    def record(self, workspace: str, kind: str, record_id: str) -> dict | None:
+        return self.backend.get_record(workspace, kind, record_id) if _ID.fullmatch(record_id) else None
 
     def save_records(self, workspace: str, kind: str, records: "list[tuple[str, dict]]") -> None:
         if records:

@@ -1,6 +1,6 @@
 import type {
-  BusinessEntry, BusinessReport, DocumentKind, DocumentSummary, Expense, ExportFormat, GstAnswer, ImportResult,
-  Insight, RecordsAnswer, Profile, ProfitReport, Sample, SearchResult, Section, Session, Stats,
+  Authenticity, BusinessEntry, BusinessReport, DocumentKind, DocumentSummary, Expense, ExportFormat, GstAnswer, ImportResult,
+  Insight, RecordsAnswer, Profile, ProfitReport, Sample, SearchResult, Section, Session, Stats, VerdictSummary,
 } from './apitypes'
 import { loadSettings, visionHeaders } from './settings'
 import type { DocumentResult, Processing as ProcessingState } from './types'
@@ -102,6 +102,14 @@ export async function deleteDocument(id: string): Promise<void> {
 export const deleteAll = (): Promise<{ deleted: number }> => json('/api/documents', { method: 'DELETE' })
 
 export const imageUrl = (id: string) => `/api/documents/${id}/image`
+
+export const getAuthenticity = (id: string): Promise<Authenticity> => json(`/api/documents/${id}/authenticity`)
+
+export const listAuthenticity = (): Promise<VerdictSummary[]> => json('/api/authenticity')
+
+export const evidenceUrl = (id: string, name: string) => `/api/documents/${id}/evidence/${encodeURIComponent(name)}`
+
+export const authenticityReportUrl = (id: string) => `/api/documents/${id}/authenticity/report`
 
 export const exportUrl = (format: ExportFormat, id?: string) =>
   id ? `/api/documents/${id}/export?format=${format}` : `/api/export?format=${format}`

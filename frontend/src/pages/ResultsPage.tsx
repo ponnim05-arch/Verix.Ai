@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { deleteDocument, imageUrl } from '../api'
+import { AuthenticityPanel } from '../components/AuthenticityPanel'
 import { ConfirmAction } from '../components/ConfirmAction'
 import { DownloadLink } from '../components/DownloadLink'
 import { EvidencePanel } from '../components/EvidencePanel'
@@ -127,6 +128,8 @@ function DocumentView({ doc }: { doc: DocumentResult }) {
           <ConfirmAction label="Delete" question="Delete this document and its page image?" confirmLabel="Delete document" onConfirm={remove} />
         </div>
       </header>
+
+      {!fromSheet && <AuthenticityPanel docId={doc.id} />}
 
       <SummaryStrip doc={doc} />
 

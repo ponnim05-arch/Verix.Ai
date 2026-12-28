@@ -4,7 +4,7 @@ import { routeHref, routeTitle } from '../router'
 import type { Route } from '../router'
 import { useTheme } from '../theme'
 import {
-  AssistantIcon, BooksIcon, BusinessIcon, CloseIcon, LibraryIcon, LockIcon, LogsIcon, MenuIcon, MoonIcon, OverviewIcon, ProfileIcon, ProfitIcon, ReportsIcon, SettingsIcon, SunIcon, UploadIcon,
+  AssistantIcon, BooksIcon, BusinessIcon, CloseIcon, LibraryIcon, LockIcon, LogsIcon, MenuIcon, MoonIcon, OverviewIcon, ProfileIcon, ProfitIcon, ReportsIcon, SettingsIcon, ShieldIcon, SunIcon, UploadIcon,
 } from './Icons'
 
 interface NavItem { route: Route; label: string; icon: ReactNode }
@@ -15,6 +15,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
     items: [
       { route: { name: 'overview' }, label: 'Overview', icon: <OverviewIcon /> },
       { route: { name: 'upload' }, label: 'Upload', icon: <UploadIcon /> },
+      { route: { name: 'authenticity' }, label: 'Authenticity', icon: <ShieldIcon /> },
       { route: { name: 'library' }, label: 'Library', icon: <LibraryIcon /> },
       { route: { name: 'logs' }, label: 'Recovery logs', icon: <LogsIcon /> },
       { route: { name: 'reports' }, label: 'Reports', icon: <ReportsIcon /> },

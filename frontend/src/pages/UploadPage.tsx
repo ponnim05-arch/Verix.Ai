@@ -89,7 +89,7 @@ export function UploadPage({ onUploaded }: { onUploaded: (id: string) => void })
     <>
       <header className="page-head">
         <h1>Check an invoice</h1>
-        <p className="muted-text">VERIX reads each field, checks it, and tries to recover anything it cannot verify.</p>
+        <p className="muted-text">Upload one invoice. VERIX looks for signs that it was changed, then reads each field and checks it.</p>
       </header>
       <div className="upload-grid">
         <section aria-label="Upload an invoice">

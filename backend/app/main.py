@@ -1,5 +1,6 @@
-"""HTTP API. Uploaded originals are deleted after processing; only the page image is kept."""
+"""HTTP API. Uploaded originals are deleted after processing; only the page image and the authenticity evidence are kept."""
 
+import base64
 import hashlib
 import json
 import logging
@@ -27,6 +28,9 @@ from app.events import iso_utc
 from app.currency import CODES
 from app.db import DocumentSummary, StorageUnavailable, Store
 from app.export import to_csv
+from app.forensics.model import Authenticity
+from app.forensics.report import render_authenticity
+from app.forensics.run import Settings as AuthenticitySettings
 from app.pdf_report import render_pdf
 from app.report import build_report
 from app.limits import (
@@ -193,7 +197,7 @@ def create_app(
     trust_proxy = trust_proxy_from_env(os.environ)
     runner = JobRunner(
         store, HealLimits.from_env(os.environ), inline=inline_jobs, slots=app.state.ocr_slots, uploads=uploads,
-        history_max=history_max_from_env(os.environ),
+        history_max=history_max_from_env(os.environ), authenticity=AuthenticitySettings.from_env(os.environ),
     )
     app.state.jobs = runner
     app.router.add_event_handler("shutdown", runner.shutdown)
@@ -746,6 +750,45 @@ def create_app(
             if result is not None:
                 results.append(result)
         return export_response(results, format)
+
+    def load_authenticity(workspace: str, doc_id: str) -> Authenticity:
+        data = store.record(workspace, "authenticity", doc_id)
+        if data is None:
+            raise HTTPException(404, "This document has no authenticity check. Upload the original file again to have it checked.")
+        try:
+            return Authenticity.model_validate(data)
+        except ValueError as exc:  # pydantic.ValidationError
+            raise StorageUnavailable("Stored report could not be loaded") from exc
+
+    @app.get("/api/authenticity")
+    def list_authenticity(request: Request) -> list[dict]:
+        """The verdict on every checked document, for the library and the history page."""
+        keep = ("verdict", "headline", "risk_points", "analysed_at")
+        return [{"id": i, **{k: d.get(k) for k in keep}} for i, d in store.records(request.state.workspace, "authenticity")]
+
+    @app.get("/api/documents/{doc_id}/authenticity")
+    def get_authenticity(request: Request, doc_id: str) -> Authenticity:
+        return load_authenticity(request.state.workspace, doc_id)
+
+    @app.get("/api/documents/{doc_id}/authenticity/report")
+    def authenticity_report(request: Request, doc_id: str) -> Response:
+        workspace = request.state.workspace
+        report = load_authenticity(workspace, doc_id)
+        result = store.get(workspace, doc_id)
+        if result is None:
+            raise HTTPException(404, "Document not found.")
+        pictures = {k: base64.b64decode(v) for k, v in (store.record(workspace, "evidence", doc_id) or {}).items()}
+        body = render_authenticity(report, result, store.image_bytes(workspace, doc_id), pictures)
+        return Response(content=body, media_type="application/pdf", headers={
+            "Content-Disposition": f'attachment; filename="verix-authenticity-{doc_id[:8]}.pdf"',
+        })
+
+    @app.get("/api/documents/{doc_id}/evidence/{name}")
+    def get_evidence(request: Request, doc_id: str, name: Literal["earlier", "recompression", "detector"]) -> Response:
+        raw = (store.record(request.state.workspace, "evidence", doc_id) or {}).get(name)
+        if raw is None:
+            raise HTTPException(404, "Picture not found.")
+        return Response(content=base64.b64decode(raw), media_type="image/jpeg")
 
     @app.get("/api/documents/{doc_id}/image")
     def get_image(request: Request, doc_id: str) -> Response:

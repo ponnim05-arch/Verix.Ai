@@ -66,13 +66,17 @@ LIST_ENTRIES = (
 GET_PROFILE = "SELECT data FROM profiles WHERE workspace = ?"
 PUT_PROFILE = "INSERT INTO profiles (workspace, data) VALUES (?, ?) ON CONFLICT (workspace) DO UPDATE SET data = excluded.data"
 DELETE_PROFILE = "DELETE FROM profiles WHERE workspace = ?"
-# Small encrypted records of the business part: kind = "product", "apart", "expense" or "vector" (id = the document's).
+# Small encrypted records: kind = "product", "apart", "expense", "vector", "authenticity" (the report) or "evidence" (its
+# pictures); the last three have the document's id.
+GET_RECORD = "SELECT id, data FROM records WHERE workspace = ? AND kind = ? AND id = ?"
 LIST_RECORDS = "SELECT id, data FROM records WHERE workspace = ? AND kind = ? ORDER BY id"
 PUT_RECORD = (
     "INSERT INTO records (workspace, kind, id, data) VALUES (?, ?, ?, ?)"
     " ON CONFLICT (workspace, kind, id) DO UPDATE SET data = excluded.data"
 )
 DELETE_RECORD = "DELETE FROM records WHERE workspace = ? AND kind = ? AND id = ?"
+# Records that belong to one document (id = the document's) and go with it.
+DOCUMENT_RECORDS = ("vector", "authenticity", "evidence")
 DELETE_RECORDS = "DELETE FROM records WHERE workspace = ?"
 MOVE_RECORDS = "UPDATE OR REPLACE records SET workspace = ? WHERE workspace = ?"
 INSERT_DOCUMENT = (
@@ -330,7 +334,8 @@ class SqliteBackend(Sealed):
             cur = self._conn.execute(
                 "DELETE FROM documents WHERE workspace = ? AND id = ?", (workspace, doc_id)
             )
-            self._conn.execute(DELETE_RECORD, (workspace, "vector", doc_id))
+            for kind in DOCUMENT_RECORDS:
+                self._conn.execute(DELETE_RECORD, (workspace, kind, doc_id))
             self._conn.commit()
             return cur.rowcount > 0
 
@@ -402,6 +407,10 @@ class SqliteBackend(Sealed):
     def list_records(self, workspace: str, kind: str) -> list[tuple[str, dict]]:
         rows = self._run("list_records", lambda: self._conn.execute(LIST_RECORDS, (workspace, kind)).fetchall())
         return self._open_records(kind, rows)
+
+    def get_record(self, workspace: str, kind: str, record_id: str) -> dict | None:
+        rows = self._run("get_record", lambda: self._conn.execute(GET_RECORD, (workspace, kind, record_id)).fetchall())
+        return next((data for _, data in self._open_records(kind, rows)), None)
 
     def put_records(self, workspace: str, kind: str, records: list[tuple[str, dict]]) -> None:
         def work() -> None:

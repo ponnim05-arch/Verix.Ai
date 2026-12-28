@@ -5,6 +5,7 @@ import type { Group } from './lib/groups'
 export type Route =
   | { name: 'overview' }
   | { name: 'upload' }
+  | { name: 'authenticity' }
   | { name: 'library' }
   | { name: 'logs' }
   | { name: 'reports' }
@@ -19,6 +20,7 @@ export type Route =
 const SIMPLE: Record<string, Route> = {
   '': { name: 'overview' },
   upload: { name: 'upload' },
+  authenticity: { name: 'authenticity' },
   library: { name: 'library' },
   logs: { name: 'logs' },
   reports: { name: 'reports' },
@@ -57,6 +59,7 @@ export function routeHref(route: Route): string {
 const TITLES: Record<Route['name'], string> = {
   overview: 'Overview',
   upload: 'Check an invoice',
+  authenticity: 'Authenticity',
   library: 'Library',
   logs: 'Recovery logs',
   reports: 'Reports',

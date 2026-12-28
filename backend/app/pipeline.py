@@ -294,10 +294,12 @@ def run_document(
     today: date | None = None,
     clock: Callable[[], float] | None = None,
     loaded: LoadedPage | None = None,
+    on_words: Callable[[list[Word], list[Word] | None], None] | None = None,
 ) -> tuple[DocumentResult, np.ndarray]:
     """Load -> OCR (+ the PDF text layer) -> initial read -> heal. Returns the result and the page image.
 
-    `loaded` is the page when the caller already decoded it (the upload request does, to store the image).
+    `loaded` is the page when the caller already decoded it (the upload request does, to store the image). `on_words`
+    receives what OCR read and the PDF's own text (None for a scan), for the authenticity check.
     Raises loader.UnsupportedDocument for a file that cannot be read and OcrUnavailable when Tesseract is missing.
     """
     path = Path(path)
@@ -308,6 +310,8 @@ def run_document(
         for event in read_events(initial, (now or utcnow)()):
             progress(event)
     layer = text_words(path, loaded)
+    if on_words is not None:
+        on_words(words, layer)
     extra = {"clock": clock} if clock is not None else {}
     if now is not None:
         extra["now"] = now

@@ -35,6 +35,25 @@ shipping, tax rate, tax and total (line items are not extracted).
 A PDF of several pages is read as one document (header from the first page, amounts from the last; up to 4 pages:
 the first three and the last). Sideways, upside-down, tilted and shadowed images are straightened first.
 
+## Authenticity check
+
+Every upload is also checked for signs that it was changed after it was made. The check looks at the original file, on its own
+(it never needs a "good copy" to compare with), before that file is deleted. The result is one of four:
+
+| Result | When |
+|---|---|
+| **Potentially forged** | A direct trace of a changed value: an older value under a white box, a text note over the total, an earlier version inside the PDF, a broken signature, an e-invoice QR code that disagrees with the page, digits copied from another place |
+| **Suspicious** | Something is hard to explain innocently: sums or the amount in words do not fit, a value in a font of its own, an amount printed differently from its neighbours |
+| **Unverified** | No sign of tampering, but not enough to call it genuine (a poor photo, or nothing on the page that confirms the total) |
+| **Likely genuine** | The checks for editing ran and found nothing, the main fields were read, and something independent agrees with the total |
+
+Open an invoice to see what was found, where on the page, the value that stood there before when the file still shows it, every check
+with its result, and a PDF report to download. **Authenticity** in the menu lists every result.
+
+It works well on PDFs and is weak on photos and scans; the measured numbers and all limits are in `docs/forensics.md`. "Likely
+genuine" never proves who issued an invoice. The GSTIN is checked for form and check character only: no official register is
+connected, and VERIX says so.
+
 ## Business report
 
 These pages turn checked invoices into business figures. Every figure is worked out by plain code, never by an AI.
@@ -127,9 +146,11 @@ Put these in your environment (never in code, and never commit a key). `backend/
 | `VERIX_UPLOADS_PER_IP_10MIN` | The same limit per client address, so sending no cookie does not give a fresh quota; `0` turns it off | `60` |
 | `VERIX_TRUST_PROXY` | `1` when a trusted proxy (Vercel, nginx) sits in front: the client address is then the last `X-Forwarded-For` entry the proxy appended. Otherwise the socket address is used and the header is ignored. The Docker image sets it to `1` | unset |
 | `VERIX_MAX_DOCS_PER_WORKSPACE` | Stored documents per workspace; at the cap an upload gets 409 "Delete some documents". `0` turns it off | `200` |
+| `VERIX_IRP_CERTS` | Public certificates of the e-invoice portal (a file or a folder); with them the signature of an e-invoice QR code is verified | unset (reported as not verified) |
+| `VERIX_TAMPER_MODEL` | The optional pretrained detector as an ONNX file (`backend/scripts/forensics/export_detector.py`). Nonprofit licence; about 2.3 GB of memory | unset (off) |
 | `VERIX_MAX_OCR_JOBS` | Documents read in parallel server-wide (1 to 16); size it to the container's memory | `2` |
 
-Uploaded originals are deleted when the job ends; only the page image and the result are kept, encrypted, in SQLite (see Storage below).
+Uploaded originals are deleted when the job ends; only the page image, the result, the authenticity report and its small evidence pictures are kept, encrypted (see Storage below).
 
 ## Storage
 
@@ -159,6 +180,8 @@ All endpoints are scoped to your workspace cookie. Errors are fixed strings that
 | `GET /api/documents/{id}` | The live result. Poll it (the UI does, once a second) until `processing` is `done` or `failed`; `events` grows as the agent works |
 | `GET /api/documents`, `DELETE /api/documents/{id}`, `GET .../image` | Library list (with `created_at` and the counts), delete, page image |
 | `GET /api/documents/{id}/export?format=json\|csv\|pdf` | One document. Read-only: it records nothing |
+| `GET /api/documents/{id}/authenticity`, `GET .../authenticity/report`, `GET .../evidence/{name}` | The authenticity report as JSON and as a PDF, and its evidence pictures. 404 for a document read before this check existed |
+| `GET /api/authenticity` | The result for every checked document |
 | `GET /api/export?format=json\|csv\|pdf` | Every document in your workspace |
 | `GET /api/samples`, `POST /api/samples/{name}` | Generated demo invoices (`clean`, `blurred_total`, `wrong_total`, `missing_total`, `bad_gstin`) run through the same path as an upload (202) |
 | `GET /api/stats`, `DELETE /api/documents` | Your totals (`documents, verified, healed, filled, not_recoverable`); delete everything in your workspace |
@@ -246,6 +269,7 @@ cd frontend && npx tsc -b && npm run lint && npm test && npm run build
 
 ## Limitations
 
+- The authenticity check gives evidence, not proof: see `docs/forensics.md` for what it misses and how often it is wrong.
 - At most 4 pages of a PDF. Item tables were tried on synthetic invoices only, and a table whose lines do not add up to the invoice is not used. Printed invoices in English only: handwriting and other languages are not supported, and a page with no readable invoice details says so. Real scans are untested.
 - The vision providers have never run live from this workspace; the vision strategy is tested with stubs only.
 - Jobs run in threads of one process. The live site serves the frontend on Vercel and proxies `/api/` (frontend/nginx.conf) to a free Render service whose documents are kept in Turso (`render.yaml`). On any host whose disk is ephemeral and whose background threads are frozen after the response (Vercel functions), set `VERIX_INLINE_JOBS=1`; otherwise use a long-running process with Turso or a persistent volume.

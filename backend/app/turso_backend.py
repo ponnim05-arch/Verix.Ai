@@ -21,7 +21,8 @@ from app.business import Entry
 from app.crypto import DecryptionError, Vault
 from app.db import StorageUnavailable
 from app.sqlite_backend import (
-    _SCHEMA, _UPDATE, ADD_FACTS, DELETE_PROFILE, DELETE_RECORD, DELETE_RECORDS, GET_PROFILE, INSERT_DOCUMENT, LIST_ENTRIES,
+    _SCHEMA, _UPDATE, ADD_FACTS, DELETE_PROFILE, DELETE_RECORD, DELETE_RECORDS, DOCUMENT_RECORDS, GET_PROFILE, GET_RECORD,
+    INSERT_DOCUMENT, LIST_ENTRIES,
     LIST_RECORDS, MOVE_DOCUMENTS, MOVE_RECORDS, PUT_PROFILE, PUT_RECORD, Sealed,
 )
 
@@ -201,7 +202,7 @@ class TursoBackend(Sealed):
     def delete_document(self, workspace: str, doc_id: str) -> bool:
         done = self._send("delete_document", [
             ("DELETE FROM documents WHERE workspace = ? AND id = ?", (workspace, doc_id)),
-            (DELETE_RECORD, (workspace, "vector", doc_id)),
+            *((DELETE_RECORD, (workspace, kind, doc_id)) for kind in DOCUMENT_RECORDS),
         ])
         return done[0]["affected_row_count"] > 0
 
@@ -255,6 +256,10 @@ class TursoBackend(Sealed):
     def list_records(self, workspace: str, kind: str) -> list[tuple[str, dict]]:
         rows = self._one("list_records", LIST_RECORDS, workspace, kind)["rows"]
         return self._open_records(kind, [(_val(r[0]), _val(r[1])) for r in rows])
+
+    def get_record(self, workspace: str, kind: str, record_id: str) -> dict | None:
+        rows = self._one("get_record", GET_RECORD, workspace, kind, record_id)["rows"]
+        return next((data for _, data in self._open_records(kind, [(_val(r[0]), _val(r[1])) for r in rows])), None)
 
     def put_records(self, workspace: str, kind: str, records: list[tuple[str, dict]]) -> None:
         self._send_all("put_records", [(PUT_RECORD, (workspace, kind, i, self._seal_record(kind, i, d))) for i, d in records])

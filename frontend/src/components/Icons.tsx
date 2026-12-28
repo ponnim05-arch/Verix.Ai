@@ -10,6 +10,7 @@ function Svg({ children, size = 20 }: { children: ReactNode; size?: number }) {
 
 export const OverviewIcon = () => <Svg><rect x="3.5" y="3.5" width="7" height="8" rx="1.5" /><rect x="13.5" y="3.5" width="7" height="5" rx="1.5" /><rect x="13.5" y="11.5" width="7" height="9" rx="1.5" /><rect x="3.5" y="14.5" width="7" height="6" rx="1.5" /></Svg>
 export const UploadIcon = () => <Svg><path d="M12 15V4" /><path d="m7.5 8.5 4.5-4.5 4.5 4.5" /><path d="M4.5 15v3.5a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5V15" /></Svg>
+export const ShieldIcon = () => <Svg><path d="M12 3.5 5 6v5.5c0 4.3 2.8 7.4 7 9 4.2-1.6 7-4.7 7-9V6Z" /><path d="m9 12 2.2 2.2L15.2 10" /></Svg>
 export const LibraryIcon = () => <Svg><path d="M5 4.5h14" /><path d="M5 9.5h14" /><rect x="4" y="13" width="16" height="7" rx="1.5" /></Svg>
 export const LogsIcon = () => <Svg><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></Svg>
 export const ReportsIcon = () => <Svg><path d="M4.5 20V10" /><path d="M10 20V5" /><path d="M15.5 20v-7" /><path d="M20 20H3.5" /></Svg>

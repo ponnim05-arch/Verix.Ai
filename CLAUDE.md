@@ -282,6 +282,22 @@ documents the new one has written (extra fields); nothing is lost, the new code 
 - `search.py`: item names by meaning, party and invoice number by word.
 - An AI or a search never fills or changes an invoice value.
 
+## Authenticity check (`backend/app/forensics`, 2026-12-28; method and numbers in `docs/forensics.md`)
+- Owner's rules: judge ONE invoice on its own; never claim an official check that was not made; a check that fails or cannot run is
+  `not_run`, never passed; no accuracy figure that was not measured; the original upload is still deleted, only evidence is kept.
+- `jobs._authenticity` runs after the reading, on the original bytes, before the temp file is deleted. A job resumed from the stored
+  page (`original=False`) reports the file checks as `not_run`. Its failure adds a warning to the document and stores no report.
+- `run.analyse` -> `intake`, `pdf_forensics` + `signature`, or `image_forensics` + `detector`, then `content`, `gstin`, `codes` ->
+  `fusion.decide`. `model.py` is the contract (mirrored by hand in `frontend/src/apitypes.ts`); `report.py` is the PDF.
+- `fusion`: strong -> Potentially forged; moderate, or weak from two checks -> Suspicious; Likely genuine needs EVERY editing check for
+  that kind of file, the main fields and one agreeing check; else Unverified. Points are not a probability.
+- Several `%%EOF` markers are normal. Only a printed value that differs between two versions counts (47 genuine PDFs: no false alarm).
+- Stored in `records`: kinds `authenticity` (the report) and `evidence` (JPEGs as base64); `DOCUMENT_RECORDS` go with the document.
+- The limits in `image_forensics` and `detector` were set on public receipts 026-279. Receipts 000-025 and 300-420 are test sets: never
+  tune on them. `scripts/forensics/`: `forge.py` (forgeries with a known answer), `dataset.py`, `evaluate.py`, `export_detector.py`.
+- The detector (TruFor) is off by default: NONPROFIT licence, 2.3 GB. Never commit or bundle its weights.
+- "Likely genuine" is teal in the UI, never green.
+
 ## Run and test
 ```
 cd backend && pip install -r requirements.txt -r requirements-dev.txt && python -m pytest -q   # needs Tesseract; ~5 min
