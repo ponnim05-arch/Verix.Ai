@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../api'
 import type { DocumentResult } from '../types'
-import { ResultsPage } from './ResultsPage'
+import { DetailsPage } from './DetailsPage'
 
 vi.mock('../api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api')>()),
@@ -27,10 +27,10 @@ beforeEach(() => {
   vi.mocked(api.getAuthenticity).mockReturnValue(new Promise(() => {})) // has its own tests
 })
 
-describe('ResultsPage', () => {
+describe('DetailsPage', () => {
   it('shows the ribbon, the fields and the checks', async () => {
     vi.mocked(api.getDocument).mockResolvedValue(doc)
-    render(<ResultsPage docId="d1" />)
+    render(<DetailsPage docId="d1" />)
     expect(await screen.findByRole('heading', { name: 'invoice.png' })).toBeInTheDocument()
     expect(screen.getAllByRole('img', { name: '1 verified, 0 auto-healed, 0 filled, 1 not recoverable' }).length).toBeGreaterThan(0)
     expect(screen.getByText(/1 rule passed of 1|0 rules passed of 1/)).toBeInTheDocument()
@@ -40,14 +40,14 @@ describe('ResultsPage', () => {
 
   it('shows the server error when the document is missing', async () => {
     vi.mocked(api.getDocument).mockRejectedValue(new api.ApiError('Document not found.', 404))
-    render(<ResultsPage docId="nope" />)
+    render(<DetailsPage docId="nope" />)
     expect(await screen.findByRole('alert')).toHaveTextContent('Document not found.')
   })
 
   it('asks before deleting', async () => {
     vi.mocked(api.getDocument).mockResolvedValue(doc)
     vi.mocked(api.deleteDocument).mockResolvedValue(undefined)
-    render(<ResultsPage docId="d1" />)
+    render(<DetailsPage docId="d1" />)
     await userEvent.click(await screen.findByRole('button', { name: 'Delete' }))
     expect(api.deleteDocument).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: 'Delete document' }))
@@ -55,7 +55,7 @@ describe('ResultsPage', () => {
   })
 })
 
-describe('ResultsPage evidence, summary and checks', () => {
+describe('DetailsPage evidence, summary and checks', () => {
   const rich: DocumentResult = {
     id: 'd2',
     filename: 'blurred.png',
@@ -85,7 +85,7 @@ describe('ResultsPage evidence, summary and checks', () => {
 
   it('shows the document summary and the overall outcome from the server', async () => {
     vi.mocked(api.getDocument).mockResolvedValue(rich)
-    render(<ResultsPage docId="d2" />)
+    render(<DetailsPage docId="d2" />)
     const strip = await screen.findByRole('region', { name: 'Document summary' })
     expect(within(strip).getByText('Partial', { selector: '.chip' })).toBeInTheDocument()
     expect(within(strip).getByText('Fields', { selector: 'dt' }).nextElementSibling).toHaveTextContent('3')
@@ -96,7 +96,7 @@ describe('ResultsPage evidence, summary and checks', () => {
 
   it('starts on the first field that is not recoverable and shows its evidence, then follows a click on another row', async () => {
     vi.mocked(api.getDocument).mockResolvedValue(rich)
-    render(<ResultsPage docId="d2" />)
+    render(<DetailsPage docId="d2" />)
     expect(await screen.findByRole('heading', { name: 'Evidence for GST' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Date' }))
     expect(screen.getByRole('heading', { name: 'Evidence for Date' })).toBeInTheDocument()
@@ -105,7 +105,7 @@ describe('ResultsPage evidence, summary and checks', () => {
 
   it('highlights the selected field on the page and moves the selection when another region is clicked', async () => {
     vi.mocked(api.getDocument).mockResolvedValue(rich)
-    render(<ResultsPage docId="d2" />)
+    render(<DetailsPage docId="d2" />)
     await screen.findByRole('heading', { name: 'Evidence for GST' })
     loadPage()
     expect(screen.getByRole('img', { name: 'Source region of GST' })).toHaveStyle({ left: '10%', top: '15%' })
@@ -117,7 +117,7 @@ describe('ResultsPage evidence, summary and checks', () => {
 
   it('shows no region, and no other field\'s region, for a field with no source', async () => {
     vi.mocked(api.getDocument).mockResolvedValue(rich)
-    render(<ResultsPage docId="d2" />)
+    render(<DetailsPage docId="d2" />)
     await screen.findByRole('heading', { name: 'Evidence for GST' })
     loadPage()
     await userEvent.click(screen.getByRole('button', { name: 'Total' }))
@@ -127,7 +127,7 @@ describe('ResultsPage evidence, summary and checks', () => {
 
   it('lists the validation checks with the failed one first and open', async () => {
     vi.mocked(api.getDocument).mockResolvedValue(rich)
-    render(<ResultsPage docId="d2" />)
+    render(<DetailsPage docId="d2" />)
     const section = await screen.findByRole('region', { name: 'Validation checks' })
     const headings = within(section).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
     expect(headings).toEqual(['Totals check', 'Date check'])
@@ -137,21 +137,21 @@ describe('ResultsPage evidence, summary and checks', () => {
 
   it('falls back to the plain rule list for a document with no validations', async () => {
     vi.mocked(api.getDocument).mockResolvedValue(doc)
-    render(<ResultsPage docId="d1" />)
+    render(<DetailsPage docId="d1" />)
     expect(await screen.findByText(/rule passed of 1|rules passed of 1/)).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Validation checks' })).not.toBeInTheDocument()
   })
 
   it('derives a summary for an older document that has none', async () => {
     vi.mocked(api.getDocument).mockResolvedValue(doc)
-    render(<ResultsPage docId="d1" />)
+    render(<DetailsPage docId="d1" />)
     const strip = await screen.findByRole('region', { name: 'Document summary' })
     expect(within(strip).getByText('Verified', { selector: 'dt' }).nextElementSibling).toHaveTextContent('1')
     expect(within(strip).getByText('Partial', { selector: '.chip' })).toBeInTheDocument()
   })
 })
 
-describe('ResultsPage while the agent is still working', () => {
+describe('DetailsPage while the agent is still working', () => {
   const working = (processing: DocumentResult['processing'], over: Partial<DocumentResult> = {}): DocumentResult => ({
     id: 'p1', filename: 'busy.png', fields: [], rule_results: [], processing, ...over,
   })
@@ -163,7 +163,7 @@ describe('ResultsPage while the agent is still working', () => {
       .mockResolvedValueOnce(working('queued'))
       .mockResolvedValueOnce(working('running', { events: [{ at: 't', kind: 'recovery', field: 'total', message: 'Total unclear -> enhanced image -> re-read -> verified' }] }))
       .mockResolvedValue({ ...doc, id: 'p1', processing: 'done' })
-    render(<ResultsPage docId="p1" />)
+    render(<DetailsPage docId="p1" />)
     expect(await screen.findByRole('heading', { name: 'busy.png' })).toBeInTheDocument()
     expect(screen.getByText('Waiting for the agent to start')).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Document summary' })).not.toBeInTheDocument()
@@ -178,7 +178,7 @@ describe('ResultsPage while the agent is still working', () => {
 
   it('does not poll a finished document', async () => {
     vi.mocked(api.getDocument).mockResolvedValue({ ...doc, processing: 'done' })
-    render(<ResultsPage docId="d1" />)
+    render(<DetailsPage docId="d1" />)
     await screen.findByRole('heading', { name: 'invoice.png' })
     await act(() => vi.advanceTimersByTimeAsync(5000))
     expect(api.getDocument).toHaveBeenCalledTimes(1)
@@ -188,7 +188,7 @@ describe('ResultsPage while the agent is still working', () => {
     vi.mocked(api.getDocument)
       .mockResolvedValueOnce(working('running'))
       .mockResolvedValue(working('failed', { warnings: ['Processing failed at /srv/uploads/x'] }))
-    render(<ResultsPage docId="p1" />)
+    render(<DetailsPage docId="p1" />)
     await screen.findByRole('heading', { name: 'busy.png' })
     await act(() => vi.advanceTimersByTimeAsync(1100))
     const alert = await screen.findByRole('alert')
@@ -202,7 +202,7 @@ describe('ResultsPage while the agent is still working', () => {
 
   it('stops polling when the page is left', async () => {
     vi.mocked(api.getDocument).mockResolvedValue(working('running'))
-    const { unmount } = render(<ResultsPage docId="p1" />)
+    const { unmount } = render(<DetailsPage docId="p1" />)
     await screen.findByRole('heading', { name: 'busy.png' })
     await act(() => vi.advanceTimersByTimeAsync(2500))
     unmount()
@@ -212,7 +212,7 @@ describe('ResultsPage while the agent is still working', () => {
   })
 })
 
-describe('ResultsPage is read-only and shows completed data', () => {
+describe('DetailsPage is read-only and shows completed data', () => {
   const completed: DocumentResult = {
     id: 'c1',
     filename: 'healed.png',
@@ -242,7 +242,7 @@ describe('ResultsPage is read-only and shows completed data', () => {
   beforeEach(() => vi.mocked(api.getDocument).mockResolvedValue(completed))
 
   it('has no text box, and no button or link to review, accept, correct, reject or enter a value', async () => {
-    render(<ResultsPage docId="c1" />)
+    render(<DetailsPage docId="c1" />)
     await screen.findByRole('heading', { name: 'healed.png' })
     expect(screen.queryAllByRole('textbox')).toHaveLength(0)
     expect(screen.queryAllByRole('button', { name: /review|accept|correct|reject|confirm|enter|edit/i })).toHaveLength(0)
@@ -252,7 +252,7 @@ describe('ResultsPage is read-only and shows completed data', () => {
   })
 
   it('puts the original page on the left and the completed data on the right', async () => {
-    render(<ResultsPage docId="c1" />)
+    render(<DetailsPage docId="c1" />)
     const page = await screen.findByRole('region', { name: 'Page image' })
     const data = screen.getByRole('heading', { name: 'Completed data' })
     expect(page.compareDocumentPosition(data) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -260,7 +260,7 @@ describe('ResultsPage is read-only and shows completed data', () => {
   })
 
   it('opens the before and after, and every attempt, when a healed value is clicked', async () => {
-    render(<ResultsPage docId="c1" />)
+    render(<DetailsPage docId="c1" />)
     await screen.findByRole('heading', { name: 'healed.png' })
     await userEvent.click(screen.getByRole('button', { name: 'Total' }))
     const evidence = screen.getByRole('heading', { name: 'Evidence for Total' }).closest('section')!
@@ -272,7 +272,7 @@ describe('ResultsPage is read-only and shows completed data', () => {
   })
 
   it('opens the formula and its inputs for a derived value', async () => {
-    render(<ResultsPage docId="c1" />)
+    render(<DetailsPage docId="c1" />)
     await screen.findByRole('heading', { name: 'healed.png' })
     await userEvent.click(screen.getByRole('button', { name: 'GST' }))
     const evidence = screen.getByRole('heading', { name: 'Evidence for GST' }).closest('section')!
@@ -281,7 +281,7 @@ describe('ResultsPage is read-only and shows completed data', () => {
   })
 
   it('opens the source document link for a value filled from history', async () => {
-    render(<ResultsPage docId="c1" />)
+    render(<DetailsPage docId="c1" />)
     await screen.findByRole('heading', { name: 'healed.png' })
     await userEvent.click(screen.getByRole('button', { name: 'Vendor' }))
     const evidence = screen.getByRole('heading', { name: 'Evidence for Vendor' }).closest('section')!
@@ -290,7 +290,7 @@ describe('ResultsPage is read-only and shows completed data', () => {
   })
 
   it('shows why a field could not be recovered', async () => {
-    render(<ResultsPage docId="c1" />)
+    render(<DetailsPage docId="c1" />)
     await screen.findByRole('heading', { name: 'healed.png' })
     await userEvent.click(screen.getByRole('button', { name: 'Vendor phone' }))
     const evidence = screen.getByRole('heading', { name: 'Evidence for Vendor phone' }).closest('section')!

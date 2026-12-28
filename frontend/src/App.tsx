@@ -1,16 +1,19 @@
 import { Shell } from './components/Shell'
 import { BatchProvider } from './batch'
 import { AssistantPage } from './pages/AssistantPage'
-import { AuthenticityPage } from './pages/AuthenticityPage'
 import { BooksPage } from './pages/BooksPage'
 import { BusinessPage } from './pages/BusinessPage'
+import { DetailsPage } from './pages/DetailsPage'
+import { HistoryPage } from './pages/HistoryPage'
+import { HomePage } from './pages/HomePage'
 import { LibraryPage } from './pages/LibraryPage'
 import { LogsPage } from './pages/LogsPage'
+import { MorePage } from './pages/MorePage'
 import { OverviewPage } from './pages/OverviewPage'
 import { ProfilePage } from './pages/ProfilePage'
 import { ProfitPage } from './pages/ProfitPage'
 import { ReportsPage } from './pages/ReportsPage'
-import { ResultsPage } from './pages/ResultsPage'
+import { ResultPage } from './pages/ResultPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { UploadPage } from './pages/UploadPage'
 import { navigate, useRoute } from './router'
@@ -22,8 +25,12 @@ function Page({ route }: { route: Route }) {
   switch (route.name) {
     case 'upload':
       return <UploadPage onUploaded={(id) => navigate({ name: 'doc', id })} />
-    case 'authenticity':
-      return <AuthenticityPage />
+    case 'history':
+      return <HistoryPage />
+    case 'more':
+      return <MorePage />
+    case 'workspace':
+      return <OverviewPage />
     case 'library':
       return <LibraryPage />
     case 'logs':
@@ -43,9 +50,11 @@ function Page({ route }: { route: Route }) {
     case 'profile':
       return <ProfilePage />
     case 'doc':
-      return <ResultsPage key={route.id} docId={route.id} />
+      return <ResultPage key={route.id} docId={route.id} />
+    case 'details':
+      return <DetailsPage key={route.id} docId={route.id} />
     default:
-      return <OverviewPage />
+      return <HomePage />
   }
 }
 

@@ -10,7 +10,10 @@ function Svg({ children, size = 20 }: { children: ReactNode; size?: number }) {
 
 export const OverviewIcon = () => <Svg><rect x="3.5" y="3.5" width="7" height="8" rx="1.5" /><rect x="13.5" y="3.5" width="7" height="5" rx="1.5" /><rect x="13.5" y="11.5" width="7" height="9" rx="1.5" /><rect x="3.5" y="14.5" width="7" height="6" rx="1.5" /></Svg>
 export const UploadIcon = () => <Svg><path d="M12 15V4" /><path d="m7.5 8.5 4.5-4.5 4.5 4.5" /><path d="M4.5 15v3.5a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5V15" /></Svg>
-export const ShieldIcon = () => <Svg><path d="M12 3.5 5 6v5.5c0 4.3 2.8 7.4 7 9 4.2-1.6 7-4.7 7-9V6Z" /><path d="m9 12 2.2 2.2L15.2 10" /></Svg>
+export const FileIcon = () => <Svg size={44}><path d="M6.5 3.5h7.5l4 4v12a1 1 0 0 1-1 1H6.5a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1Z" /><path d="M14 3.5V8h4" /><path d="M8.5 12.5h6.5M8.5 16h4" /></Svg>
+export const AlertIcon = ({ size = 20 }: { size?: number }) => <Svg size={size}><path d="M12 4 3 19.5h18Z" /><path d="M12 10v4.5M12 17v.01" /></Svg>
+export const InfoIcon = ({ size = 20 }: { size?: number }) => <Svg size={size}><circle cx="12" cy="12" r="8.5" /><path d="M12 11.5V16M12 8v.01" /></Svg>
+export const ShieldIcon = ({ size = 20 }: { size?: number }) => <Svg size={size}><path d="M12 3.5 5 6v5.5c0 4.3 2.8 7.4 7 9 4.2-1.6 7-4.7 7-9V6Z" /><path d="m9 12 2.2 2.2L15.2 10" /></Svg>
 export const LibraryIcon = () => <Svg><path d="M5 4.5h14" /><path d="M5 9.5h14" /><rect x="4" y="13" width="16" height="7" rx="1.5" /></Svg>
 export const LogsIcon = () => <Svg><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></Svg>
 export const ReportsIcon = () => <Svg><path d="M4.5 20V10" /><path d="M10 20V5" /><path d="M15.5 20v-7" /><path d="M20 20H3.5" /></Svg>
@@ -20,11 +23,10 @@ export const BusinessIcon = () => <Svg><path d="M4 4.5v15h16" /><path d="m7.5 14
 export const ProfitIcon = () => <Svg><path d="M12 3.5a8.5 8.5 0 1 0 8.5 8.5H12Z" /><path d="M15.5 3.8a8.5 8.5 0 0 1 4.7 4.7h-4.7Z" /></Svg>
 export const AssistantIcon = () => <Svg><path d="M4 5.5h16v11H9.5L5.5 20v-3.5H4Z" /><path d="M8 9.5h8M8 12.5h5" /></Svg>
 export const ProfileIcon = () => <Svg><path d="M4.5 9.5 6 4.5h12l1.5 5" /><path d="M4.5 9.5a2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 5 0" /><path d="M6 12.5v7h12v-7" /></Svg>
+export const EyeIcon = () => <Svg size={18}><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" /><circle cx="12" cy="12" r="3" /></Svg>
+export const SaveIcon = () => <Svg size={18}><path d="M12 4v11" /><path d="m7.5 11 4.5 4.5 4.5-4.5" /><path d="M4.5 20h15" /></Svg>
+export const SearchIcon = ({ size = 20 }: { size?: number }) => <Svg size={size}><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></Svg>
 export const LockIcon = () => <Svg size={16}><rect x="5" y="10.5" width="14" height="9.5" rx="2" /><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" /></Svg>
-export const SunIcon = () => <Svg size={18}><circle cx="12" cy="12" r="4" /><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4" /></Svg>
-export const MoonIcon = () => <Svg size={18}><path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10Z" /></Svg>
-export const MenuIcon = () => <Svg><path d="M4 7h16M4 12h16M4 17h16" /></Svg>
-export const CloseIcon = () => <Svg><path d="m6 6 12 12M18 6 6 18" /></Svg>
 export const DocIcon = () => <Svg size={18}><path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10.5a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5Z" /><path d="M14 3.5V8h4" /></Svg>
 
 export const CheckIcon = () => <Svg size={16}><path d="m5 12.5 4.5 4.5L19 7.5" /></Svg>

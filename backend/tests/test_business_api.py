@@ -151,9 +151,10 @@ def test_pdf_shows_the_figures_and_what_is_left_out(made):
     response = client.get("/api/business/report/export", params={"format": "pdf"})
     assert response.headers["content-type"] == "application/pdf"
     text = "\n".join(p.get_text() for p in pymupdf.open(stream=response.content, filetype="pdf"))
-    for expected in ("Asha <b>Traders</b> & Co", "2026-27", "May 2026", "1,000.00", "The same invoice as one.png",
-                     "not a tax return", "Business Report"):
+    for expected in ("Asha <b>Traders</b> & Co", "2026-27", "May 2026", "1,000.00", "not a tax return", "Business Report"):
         assert expected in text, expected
+    # documents stored in the same millisecond come in either order, so either one may be the copy
+    assert "The same invoice as one.png" in text or "The same invoice as copy.png" in text
     assert "Verification Report" not in text
 
 

@@ -63,7 +63,7 @@ These pages turn checked invoices into business figures. Every figure is worked 
 - **Sales and purchases**: put invoices you gave under Sales and bills you got under Purchases, several files at once.
 - **Business report**: sales and purchases before tax by month and financial year, changes, tax printed on the invoices, the
   invoices behind each month, what changed and why, a PDF report and a CSV invoice list.
-- **Overview** lists the files in two sections: invoices you only checked, and business files split into sales, purchases and not
+- **Totals and files** (under More tools) lists the files in two sections: invoices you only checked, and business files split into sales, purchases and not
   verified (in no figure, with the reason). You can delete one or several under Sales and purchases.
 - **Profit and loss**: for every month and every year, `sales - purchases + change in unsold stock - expenses`, from every counted
   invoice, with a chart, a PDF and a CSV. Goods you still have are not a loss: their cost is added back when the invoices list
@@ -115,10 +115,17 @@ uvicorn app.main:create_app --factory --port 8000
 cd frontend && npm run dev
 ```
 
-Open http://localhost:5173. The sidebar reaches Overview, Upload (with generated sample invoices that show each
-situation: clean, blurred total, missing total, wrong total, bad GSTIN), Library, Recovery logs, Reports and Settings.
-Open a document to see the page with the source region highlighted on the left and the completed data on the right;
-click a field for its evidence. Light and dark themes follow your system and can be toggled in the sidebar.
+Open http://localhost:5173. The menu has three pages:
+
+- **Home** says what VERIX does.
+- **Check Invoice** takes one PDF, JPG or PNG, or a generated example, and shows three steps while it works. The **result**
+  opens by itself: one outcome, the invoice with the suspicious places marked, key findings, evidence, a PDF report and what
+  to do next.
+- **History** lists every checked invoice with its result.
+
+**See full details** at the foot of a result opens all 18 checks, every field with its source, evidence and recovery, and the
+exports. **More tools**, at the foot of every page, leads to the Library, totals, Recovery logs, Reports, the business pages
+and Settings. The theme is light; the dark theme is a switch at the foot of the page.
 
 ## Settings (environment)
 

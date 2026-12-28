@@ -12,11 +12,8 @@ export function storedTheme(): Theme | null {
   }
 }
 
-export function systemTheme(): Theme {
-  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
-}
-
-export const resolveTheme = (): Theme => storedTheme() ?? systemTheme()
+// VERIX is white unless the person switches: the system's dark setting does not change it.
+export const resolveTheme = (): Theme => storedTheme() ?? 'light'
 
 export function applyTheme(theme: Theme): void {
   document.documentElement.dataset.theme = theme

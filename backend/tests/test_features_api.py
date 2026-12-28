@@ -62,7 +62,7 @@ def test_upload_result_has_a_server_built_timeline(client, clean_bytes):
     reads = [e for e in doc["events"] if e["kind"] == "ocr"]
     assert [e["message"] for e in reads if not e.get("field")] == ["Reading the page"]
     assert len([e for e in reads if e.get("field")]) == 12  # one line per field as page 1 was read
-    assert kinds.count("rule") == 4 + 1 + 1  # four rule results, the authenticity result and the closing summary
+    assert kinds.count("rule") == 4 + 2 + 1  # four rule results, the start and result of the authenticity check, the closing summary
     assert sum(e["message"].startswith("Authenticity check -> ") for e in doc["events"]) == 1
     assert doc["events"][-1]["message"].startswith("Verification finished:") and doc["events"][-1]["message"].endswith("0 not recoverable")
     assert all(e["at"].endswith("Z") for e in doc["events"])

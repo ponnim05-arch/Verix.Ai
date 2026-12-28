@@ -2,29 +2,19 @@ import { useEffect, useRef, useState } from 'react'
 import type { DragEvent } from 'react'
 import { ApiError, listSamples, runSample, uploadDocument } from '../api'
 import type { Sample } from '../apitypes'
-import { Link } from '../components/Link'
-import { LiveSteps } from '../components/LiveSteps'
-import { UploadIcon } from '../components/Icons'
+import { AnalysisView } from '../components/AnalysisView'
+import { InfoIcon, UploadIcon } from '../components/Icons'
 import { checkFile } from '../lib/upload'
 import { isWorking, useJob } from '../lib/useJob'
-import { loadSettings } from '../settings'
-import type { Provider } from '../settings'
 import { useWorkspace } from '../workspace-context'
 import type { StartedJob } from '../api'
 
 const GUIDANCE: Record<number, string> = {
   413: 'Choose a file under 15 MB, or scan at a lower resolution.',
   415: 'Use a PDF, JPG, JPEG or PNG file.',
-  422: 'Check that the file is a readable invoice, and that your vision settings are valid.',
+  422: 'Check that the file opens and shows a readable invoice.',
   429: 'Wait a few minutes before trying again.',
   503: 'The service is not available right now. Try again in a moment.',
-}
-
-const PROVIDER_NAMES: Record<Provider, string> = {
-  server: "the server's setting",
-  none: 'off',
-  openrouter: 'OpenRouter, with your key',
-  nvidia: 'NVIDIA, with your key',
 }
 
 export function UploadPage({ onUploaded }: { onUploaded: (id: string) => void }) {
@@ -35,7 +25,6 @@ export function UploadPage({ onUploaded }: { onUploaded: (id: string) => void })
   const [dragging, setDragging] = useState(false)
   const [samples, setSamples] = useState<Sample[] | null>(null)
   const [samplesFailed, setSamplesFailed] = useState(false)
-  const settings = loadSettings()
   const mounted = useRef(true)
   const { doc, error: pollError } = useJob(jobId)
   const busy = starting || (jobId !== null && !pollError && (doc === null || isWorking(doc)))
@@ -85,77 +74,65 @@ export function UploadPage({ onUploaded }: { onUploaded: (id: string) => void })
     handle(e.dataTransfer.files[0])
   }
 
-  return (
-    <>
-      <header className="page-head">
-        <h1>Check an invoice</h1>
-        <p className="muted-text">Upload one invoice. VERIX looks for signs that it was changed, then reads each field and checks it.</p>
-      </header>
-      <div className="upload-grid">
-        <section aria-label="Upload an invoice">
-          <input
-            id="file-input"
-            type="file"
-            className="visually-hidden"
-            accept=".pdf,.png,.jpg,.jpeg"
-            disabled={busy}
-            onChange={(e) => { handle(e.target.files?.[0]); e.target.value = '' }}
-          />
-          <label
-            htmlFor="file-input"
-            className={`dropzone${dragging ? ' dragging' : ''}${busy ? ' busy' : ''}`}
-            onDragOver={(e) => { e.preventDefault(); setDragging(true) }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={onDrop}
-          >
-            <UploadIcon />
-            <span className="drop-title">Drop an invoice here</span>
-            <span className="drop-sub">or choose a document. PDF, JPG or PNG, up to 15 MB.</span>
-          </label>
-          <div className="upload-status" role="status" aria-live="polite">
-            {starting && (
-              <>
-                <span className="progress" aria-hidden="true"><i /></span>
-                <span>Reading the invoice, checking totals...</span>
-              </>
-            )}
-          </div>
-          {jobId !== null && <LiveSteps doc={doc} />}
-          {pollError && <p role="alert" className="form-error upload-error">{pollError}</p>}
-          {error && (
-            <div role="alert" className="form-error upload-error">
-              <p>{error.message}</p>
-              {error.hint && <p className="hint">{error.hint}</p>}
-            </div>
-          )}
-        </section>
+  if (jobId !== null && !pollError && doc?.processing !== 'failed') return <AnalysisView doc={doc} />
 
-        <aside className="panel" aria-labelledby="samples-title">
-          <h2 id="samples-title">Try a sample</h2>
-          <p className="muted-text">Generated invoices that show how VERIX handles clean pages and damaged ones.</p>
-          {samplesFailed && <p className="form-error">Samples could not be loaded.</p>}
-          {samples === null && !samplesFailed && <p className="muted-text">Loading samples.</p>}
-          {samples && (
-            <ul className="sample-list">
-              {samples.map((s) => (
-                <li key={s.name}>
-                  <div>
-                    <strong>{s.title}</strong>
-                    <p className="muted-text">{s.description}</p>
-                  </div>
-                  <button type="button" className="btn btn-secondary" disabled={busy} aria-label={`Run sample: ${s.title}`} onClick={() => void run(() => runSample(s.name))}>
-                    Run sample
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          <p className="panel-foot vision-note">
-            Vision provider: {PROVIDER_NAMES[settings.provider]}. With no key, fields the page cannot confirm are marked not recoverable.{' '}
-            <Link to={{ name: 'settings' }} className="text-link">Change in settings</Link>
-          </p>
-        </aside>
-      </div>
-    </>
+  return (
+    <div className="check">
+      <header className="check-head">
+        <h1>Check if an invoice looks <em>genuine</em></h1>
+        <p className="lead">Upload one invoice to check for signs of editing and unusual details.</p>
+      </header>
+
+      <section aria-label="Upload an invoice">
+        <input
+          id="file-input"
+          type="file"
+          className="visually-hidden"
+          accept=".pdf,.png,.jpg,.jpeg"
+          disabled={busy}
+          onChange={(e) => { handle(e.target.files?.[0]); e.target.value = '' }}
+        />
+        <label
+          htmlFor="file-input"
+          className={`dropzone${dragging ? ' dragging' : ''}${busy ? ' busy' : ''}`}
+          onDragOver={(e) => { e.preventDefault(); setDragging(true) }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={onDrop}
+        >
+          <UploadIcon />
+          <span className="drop-title">Drag and drop your invoice here</span>
+          <span className="drop-or">or</span>
+          <span className="btn btn-primary btn-big">Choose Invoice</span>
+          <span className="drop-sub">PDF, JPG or PNG, up to 15 MB</span>
+        </label>
+        <p className="upload-status" role="status" aria-live="polite">{starting && 'Sending your invoice...'}</p>
+        {doc?.processing === 'failed' && <AnalysisView doc={doc} />}
+        {pollError && <p role="alert" className="form-error upload-error">{pollError}</p>}
+        {error && (
+          <div role="alert" className="form-error upload-error">
+            <p>{error.message}</p>
+            {error.hint && <p className="hint">{error.hint}</p>}
+          </div>
+        )}
+      </section>
+
+      <p className="check-tip"><InfoIcon /> <span>Have the original PDF? Use that. Photos, screenshots and forwarded pictures hide most signs of editing.</span></p>
+
+      <details className="samples">
+        <summary>No invoice at hand? Try an example</summary>
+        {samplesFailed && <p className="form-error">The examples could not be loaded.</p>}
+        {samples === null && !samplesFailed && <p className="muted-text">Loading the examples.</p>}
+        {samples && (
+          <ul className="sample-list">
+            {samples.map((s) => (
+              <li key={s.name}>
+                <div><strong>{s.title}</strong><p className="muted-text">{s.description}</p></div>
+                <button type="button" className="btn btn-secondary" disabled={busy} aria-label={`Check example: ${s.title}`} onClick={() => void run(() => runSample(s.name))}>Check</button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </details>
+    </div>
   )
 }

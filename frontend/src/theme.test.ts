@@ -8,17 +8,15 @@ afterEach(() => vi.unstubAllGlobals())
 const prefersDark = (dark: boolean) =>
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: dark && query.includes('dark'), media: query }))
 
-it('follows the system preference until the person chooses', () => {
+it('is light until the person chooses, whatever the system prefers', () => {
   prefersDark(true)
-  expect(resolveTheme()).toBe('dark')
-  prefersDark(false)
   expect(resolveTheme()).toBe('light')
 })
 
-it('a stored choice beats the system preference', () => {
+it('keeps a stored choice', () => {
   prefersDark(true)
-  localStorage.setItem(THEME_KEY, 'light')
-  expect(resolveTheme()).toBe('light')
+  localStorage.setItem(THEME_KEY, 'dark')
+  expect(resolveTheme()).toBe('dark')
 })
 
 it('toggles, sets data-theme on the page and remembers the choice', () => {

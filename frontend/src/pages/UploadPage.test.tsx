@@ -1,7 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../api'
-import { saveSettings } from '../settings'
 import { MAX_BYTES, checkFile } from '../lib/upload'
 import type { DocumentResult } from '../types'
 import { UploadPage } from './UploadPage'
@@ -19,7 +18,7 @@ const SAMPLES = [
 ]
 
 function choose(file: File) {
-  fireEvent.change(screen.getByLabelText(/choose a document/i), { target: { files: [file] } })
+  fireEvent.change(screen.getByLabelText(/choose invoice/i), { target: { files: [file] } })
 }
 
 describe('UploadPage', () => {
@@ -51,7 +50,7 @@ describe('UploadPage', () => {
     vi.mocked(api.getDocument).mockResolvedValue(job('dropped', 'done'))
     const onUploaded = vi.fn()
     render(<UploadPage onUploaded={onUploaded} />)
-    const zone = screen.getByText(/drop an invoice here/i).closest('label')!
+    const zone = screen.getByText(/drop your invoice here/i).closest('label')!
     fireEvent.drop(zone, { dataTransfer: { files: [new File(['x'], 'bad.exe')] } })
     expect(screen.getByRole('alert')).toHaveTextContent('Unsupported file type')
     fireEvent.drop(zone, { dataTransfer: { files: [new File(['x'], 'good.png')] } })
@@ -65,7 +64,7 @@ describe('UploadPage', () => {
     const onUploaded = vi.fn()
     render(<UploadPage onUploaded={onUploaded} />)
     choose(new File(['x'], 'a.png', { type: 'image/png' }))
-    expect(await screen.findByText('Reading the invoice, checking totals...')).toBeInTheDocument()
+    expect(await screen.findByText('Sending your invoice...')).toBeInTheDocument()
     finish(STARTED as never)
     await waitFor(() => expect(onUploaded).toHaveBeenCalledWith('abc'))
   })
@@ -75,16 +74,16 @@ describe('UploadPage', () => {
     vi.mocked(api.getDocument).mockResolvedValue(job('abc', 'running'))
     render(<UploadPage onUploaded={() => {}} />)
     choose(new File(['x'], 'a.png', { type: 'image/png' }))
-    await screen.findByText('The agent is reading and checking the invoice')
-    expect(screen.getByLabelText(/choose a document/i)).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Run sample: Blurred total' })).toBeDisabled()
+    await screen.findByRole('heading', { name: 'Checking your invoice' })
+    expect(screen.queryByLabelText(/choose invoice/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
 
   describe('following the job', () => {
     beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }))
     afterEach(() => vi.useRealTimers())
 
-    it('shows the live steps while the agent works, polls every second, then opens the document', async () => {
+    it('shows three plain steps and no technical log while the job runs, polls every second, then opens the document', async () => {
       vi.mocked(api.uploadDocument).mockResolvedValue(STARTED)
       vi.mocked(api.getDocument)
         .mockResolvedValueOnce(job('abc', 'queued'))
@@ -93,9 +92,10 @@ describe('UploadPage', () => {
       const onUploaded = vi.fn()
       render(<UploadPage onUploaded={onUploaded} />)
       choose(new File(['x'], 'a.png', { type: 'image/png' }))
-      expect(await screen.findByText('Waiting for the agent to start')).toBeInTheDocument()
+      expect(await screen.findByText('Step 1 of 3: Reading the invoice')).toBeInTheDocument()
       await act(() => vi.advanceTimersByTimeAsync(1000))
-      expect(await screen.findByText('Total unclear → enhanced image → re-read → verified')).toBeInTheDocument()
+      expect(await screen.findByText('Step 2 of 3: Checking the details')).toBeInTheDocument()
+      expect(document.body).not.toHaveTextContent(/enhanced image/)
       expect(onUploaded).not.toHaveBeenCalled()
       await act(() => vi.advanceTimersByTimeAsync(1000))
       await waitFor(() => expect(onUploaded).toHaveBeenCalledWith('abc'))
@@ -122,7 +122,7 @@ describe('UploadPage', () => {
       const calls = vi.mocked(api.getDocument).mock.calls.length
       await act(() => vi.advanceTimersByTimeAsync(10_000))
       expect(api.getDocument).toHaveBeenCalledTimes(calls)
-      expect(screen.getByLabelText(/choose a document/i)).toBeEnabled()
+      expect(screen.getByLabelText(/choose invoice/i)).toBeEnabled()
     })
 
     it('stops polling when the page is closed', async () => {
@@ -160,16 +160,8 @@ describe('UploadPage', () => {
     const onUploaded = vi.fn()
     render(<UploadPage onUploaded={onUploaded} />)
     expect(await screen.findByText('Blurred total')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Run sample: Blurred total' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Check example: Blurred total' }))
     await waitFor(() => expect(onUploaded).toHaveBeenCalledWith('s1'))
     expect(api.runSample).toHaveBeenCalledWith('blurred_total')
-  })
-
-  it('says which vision provider is selected and what no key means', async () => {
-    render(<UploadPage onUploaded={() => {}} />)
-    expect(await screen.findByText(/Vision provider: the server's setting/)).toHaveTextContent(/marked not recoverable/)
-    saveSettings({ provider: 'nvidia', apiKey: 'k', model: '' })
-    render(<UploadPage onUploaded={() => {}} />)
-    expect(await screen.findByText(/Vision provider: NVIDIA, with your key/)).toBeInTheDocument()
   })
 })

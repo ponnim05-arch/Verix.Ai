@@ -5,7 +5,9 @@ import type { Group } from './lib/groups'
 export type Route =
   | { name: 'overview' }
   | { name: 'upload' }
-  | { name: 'authenticity' }
+  | { name: 'history' }
+  | { name: 'more' }
+  | { name: 'workspace' }
   | { name: 'library' }
   | { name: 'logs' }
   | { name: 'reports' }
@@ -16,11 +18,15 @@ export type Route =
   | { name: 'profit' }
   | { name: 'assistant' }
   | { name: 'doc'; id: string }
+  | { name: 'details'; id: string } // everything VERIX did with one invoice
 
 const SIMPLE: Record<string, Route> = {
   '': { name: 'overview' },
   upload: { name: 'upload' },
-  authenticity: { name: 'authenticity' },
+  history: { name: 'history' },
+  authenticity: { name: 'history' }, // its address before the history page
+  more: { name: 'more' },
+  workspace: { name: 'workspace' },
   library: { name: 'library' },
   logs: { name: 'logs' },
   reports: { name: 'reports' },
@@ -39,6 +45,7 @@ export function parseHash(hash: string): Route {
   if (path in SIMPLE) return SIMPLE[path]
   const parts = path.split('/')
   if (parts.length === 2 && parts[0] === 'doc' && ID.test(parts[1])) return { name: 'doc', id: parts[1] }
+  if (parts.length === 3 && parts[0] === 'doc' && ID.test(parts[1]) && parts[2] === 'details') return { name: 'details', id: parts[1] }
   if (parts.length === 2 && parts[0] === 'books' && parts[1] in GROUPS) return { name: 'books', group: parts[1] as Group }
   return OVERVIEW
 }
@@ -49,6 +56,8 @@ export function routeHref(route: Route): string {
       return '#/'
     case 'doc':
       return `#/doc/${route.id}`
+    case 'details':
+      return `#/doc/${route.id}/details`
     case 'books':
       return route.group ? `#/books/${route.group}` : '#/books'
     default:
@@ -57,9 +66,11 @@ export function routeHref(route: Route): string {
 }
 
 const TITLES: Record<Route['name'], string> = {
-  overview: 'Overview',
+  overview: 'Home',
   upload: 'Check an invoice',
-  authenticity: 'Authenticity',
+  history: 'History',
+  more: 'More tools',
+  workspace: 'Totals and files',
   library: 'Library',
   logs: 'Recovery logs',
   reports: 'Reports',
@@ -69,7 +80,8 @@ const TITLES: Record<Route['name'], string> = {
   profile: 'Business profile',
   profit: 'Profit and loss',
   assistant: 'Assistant',
-  doc: 'Document',
+  doc: 'Result',
+  details: 'Full details',
 }
 
 export const routeTitle = (route: Route) => TITLES[route.name]

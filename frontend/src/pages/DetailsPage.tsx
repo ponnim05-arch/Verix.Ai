@@ -19,7 +19,8 @@ import { useToast } from '../toast-context'
 import type { DocumentResult } from '../types'
 import { useWorkspace } from '../workspace-context'
 
-export function ResultsPage({ docId }: { docId: string }) {
+// Everything VERIX did with one invoice: all checks, all fields with their evidence and recovery, exports.
+export function DetailsPage({ docId }: { docId: string }) {
   const { doc, error } = useJob(docId)
   const { refresh } = useWorkspace()
   const wasWorking = useRef(false)
@@ -38,7 +39,7 @@ export function ResultsPage({ docId }: { docId: string }) {
     return (
       <>
         <p role="alert" className="form-error">{error}</p>
-        <p><Link to={{ name: 'library' }} className="text-link">Back to the library</Link></p>
+        <p><Link to={{ name: 'history' }} className="text-link">Go to History</Link></p>
       </>
     )
   }
@@ -55,13 +56,13 @@ function ProcessingView({ doc, error }: { doc: DocumentResult; error: string | n
     await deleteDocument(doc.id)
     await refresh()
     toast('Document deleted.')
-    navigate({ name: 'library' })
+    navigate({ name: 'history' })
   }
   return (
     <>
       <header className="doc-head">
         <div className="doc-title">
-          <p className="crumb"><Link to={{ name: 'library' }} className="text-link">Library</Link></p>
+          <p className="crumb"><Link to={{ name: 'doc', id: doc.id }} className="text-link">Back to the result</Link></p>
           <h1 className="doc-name">{doc.filename}</h1>
         </div>
         {doc.processing === 'failed' && (
@@ -87,7 +88,7 @@ function DocumentView({ doc }: { doc: DocumentResult }) {
     await deleteDocument(doc.id)
     await refresh()
     toast('Document deleted.')
-    navigate({ name: 'library' })
+    navigate({ name: 'history' })
   }
 
   // one selection drives the field list, the evidence panel and the highlight on the page
@@ -113,7 +114,7 @@ function DocumentView({ doc }: { doc: DocumentResult }) {
     <>
       <header className="doc-head">
         <div className="doc-title">
-          <p className="crumb"><Link to={{ name: 'library' }} className="text-link">Library</Link></p>
+          <p className="crumb"><Link to={{ name: 'doc', id: doc.id }} className="text-link">Back to the result</Link></p>
           <h1 className="doc-name">{doc.filename}</h1>
           <p className="muted-text">Checked {formatWhen(created)}</p>
           <div className="doc-ribbon">

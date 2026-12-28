@@ -6,7 +6,7 @@ import App from './App'
 
 vi.mock('./api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api')>()),
-  listDocuments: vi.fn(), getStats: vi.fn(), listSamples: vi.fn(), getDocument: vi.fn(),
+  listDocuments: vi.fn(), getStats: vi.fn(), listSamples: vi.fn(), getDocument: vi.fn(), listAuthenticity: vi.fn(), getAuthenticity: vi.fn(),
 }))
 
 beforeEach(() => {
@@ -16,34 +16,50 @@ beforeEach(() => {
   vi.mocked(api.listDocuments).mockResolvedValue([])
   vi.mocked(api.getStats).mockResolvedValue({ documents: 0, verified: 0, healed: 0, filled: 0, not_recoverable: 0 })
   vi.mocked(api.listSamples).mockResolvedValue([])
+  vi.mocked(api.listAuthenticity).mockResolvedValue([])
+  vi.mocked(api.getAuthenticity).mockRejectedValue(new api.ApiError('This document has no authenticity check.', 404))
 })
 
-it('offers every module in the navigation and marks the current page', async () => {
+it('keeps the navigation to three links and marks the current page', async () => {
   render(<App />)
   const nav = screen.getByRole('navigation', { name: 'Main' })
   const labels = within(nav).getAllByRole('link').map((a) => a.textContent)
-  expect(labels).toEqual(['Overview', 'Upload', 'Authenticity', 'Library', 'Recovery logs', 'Reports', 'Sales and purchases', 'Business report',
-    'Profit and loss', 'Assistant', 'Business profile', 'Settings'])
-  expect(within(nav).getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page')
-  await screen.findByText('No invoices checked yet.')
+  expect(labels).toEqual(['Home', 'Check Invoice', 'History'])
+  expect(within(nav).getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page')
+  await userEvent.click(screen.getByRole('link', { name: 'Check Your Invoice' }))
+  expect(await screen.findByLabelText(/choose invoice/i)).toBeInTheDocument()
 })
 
-it('follows the hash, updates the page title and unknown routes go to the overview', async () => {
+it('keeps every tool one page away, under More tools', async () => {
+  render(<App />)
+  await userEvent.click(screen.getByRole('link', { name: 'More tools' }))
+  await screen.findByRole('heading', { name: 'More tools' })
+  const hrefs = within(screen.getByRole('main')).getAllByRole('link').map((a) => a.getAttribute('href'))
+  expect(hrefs).toEqual(['#/library', '#/workspace', '#/logs', '#/reports', '#/books', '#/business', '#/profit', '#/assistant', '#/profile', '#/settings'])
+})
+
+it('an old link to the authenticity page opens the history', async () => {
+  window.location.hash = '#/authenticity'
+  render(<App />)
+  expect(await screen.findByRole('heading', { name: 'History' })).toBeInTheDocument()
+})
+
+it('follows the hash, updates the page title and unknown routes go home', async () => {
   render(<App />)
   await userEvent.click(screen.getByRole('link', { name: 'Settings' }))
   expect(await screen.findByLabelText(/vision provider/i)).toBeInTheDocument()
   expect(document.title).toBe('Settings - VERIX')
   expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'page')
   window.location.hash = '#/definitely-not-a-page'
-  await waitFor(() => expect(document.title).toBe('Overview - VERIX'))
+  await waitFor(() => expect(document.title).toBe('Home - VERIX'))
 })
 
-it('keeps the library highlighted while a document is open', async () => {
+it('keeps the history highlighted while a result is open', async () => {
   vi.mocked(api.getDocument).mockResolvedValue({ id: 'q9', filename: 'q.png', fields: [], rule_results: [] })
   window.location.hash = '#/doc/q9'
   render(<App />)
-  expect(await screen.findByRole('heading', { name: 'q.png' })).toBeInTheDocument()
-  expect(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Library' })).toHaveAttribute('aria-current', 'page')
+  expect(await screen.findByText('q.png')).toBeInTheDocument()
+  expect(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'History' })).toHaveAttribute('aria-current', 'page')
 })
 
 it('toggles the dark theme and remembers it', async () => {
@@ -55,22 +71,22 @@ it('toggles the dark theme and remembers it', async () => {
   expect(localStorage.getItem('verix.theme')).toBe('dark')
 })
 
-it('shows the encryption note in the sidebar', () => {
+it('says on every page what happens to the file', () => {
   render(<App />)
-  expect(screen.getByText('Encrypted at rest')).toBeInTheDocument()
+  expect(screen.getByText(/original file is deleted after the check.*stored encrypted/)).toBeInTheDocument()
 })
 
-it('falls back to the overview for #/review and shows no review item or badge', async () => {
+it('falls back to the home page for #/review and shows no review item or badge', async () => {
   window.location.hash = '#/review'
   render(<App />)
-  await waitFor(() => expect(document.title).toBe('Overview - VERIX'))
-  expect(await screen.findByText('No invoices checked yet.')).toBeInTheDocument()
+  await waitFor(() => expect(document.title).toBe('Home - VERIX'))
+  expect(await screen.findByRole('link', { name: 'Check Your Invoice' })).toBeInTheDocument()
   const nav = screen.getByRole('navigation', { name: 'Main' })
   expect(within(nav).queryByRole('link', { name: /review/i })).not.toBeInTheDocument()
   expect(document.body).not.toHaveTextContent(/needs rev|rev\w* queue|reviewe/i)
 })
 
-it.each(['#/', '#/upload', '#/library', '#/logs', '#/reports'])('%s offers no way to type or approve a value', async (hash) => {
+it.each(['#/', '#/upload', '#/history', '#/doc/a', '#/doc/a/details', '#/more', '#/workspace', '#/library', '#/logs', '#/reports'])('%s offers no way to type or approve a value', async (hash) => {
   vi.mocked(api.listDocuments).mockResolvedValue([{ id: 'a', filename: 'a.png', created_at: '2026-12-15T10:00:00Z', verified: 1, healed: 0, filled: 0, not_recoverable: 1, processing: 'done' }])
   vi.mocked(api.getStats).mockResolvedValue({ documents: 1, verified: 1, healed: 0, filled: 0, not_recoverable: 1 })
   vi.mocked(api.getDocument).mockResolvedValue({ id: 'a', filename: 'a.png', fields: [], rule_results: [] })

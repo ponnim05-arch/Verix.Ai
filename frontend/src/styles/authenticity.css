@@ -1,9 +1,9 @@
 /* The authenticity result. "Likely genuine" is teal, not green: green is kept for a value VERIX has verified. */
 .auth-panel { margin-bottom: 28px; --tone: var(--history-fill); --tone-text: var(--history-text); --tone-wash: var(--history-wash); border-top: 4px solid var(--tone); }
-.auth-forged, .verdict-forged, .figure-verdict-forged { --tone: var(--danger); --tone-text: var(--danger); --tone-wash: var(--danger-wash); }
-.auth-suspicious, .verdict-suspicious, .figure-verdict-suspicious { --tone: var(--attention-fill); --tone-text: var(--attention-text); --tone-wash: var(--attention-wash); }
-.auth-genuine, .verdict-genuine, .figure-verdict-genuine { --tone: var(--healed-fill); --tone-text: var(--healed-text); --tone-wash: var(--healed-wash); }
-.auth-unverified, .verdict-unverified, .figure-verdict-unverified { --tone: var(--history-fill); --tone-text: var(--history-text); --tone-wash: var(--history-wash); }
+.auth-forged, .verdict-forged { --tone: var(--danger); --tone-text: var(--danger); --tone-wash: var(--danger-wash); }
+.auth-suspicious, .verdict-suspicious { --tone: var(--attention-fill); --tone-text: var(--attention-text); --tone-wash: var(--attention-wash); }
+.auth-genuine, .verdict-genuine { --tone: var(--healed-fill); --tone-text: var(--healed-text); --tone-wash: var(--healed-wash); }
+.auth-unverified, .verdict-unverified { --tone: var(--history-fill); --tone-text: var(--history-text); --tone-wash: var(--history-wash); }
 .auth-head { display: flex; flex-wrap: wrap; gap: 16px 32px; justify-content: space-between; }
 .auth-head > div:first-child { flex: 1 1 340px; }
 .auth-panel .auth-kicker { font-size: var(--t-14); color: var(--muted); font-weight: 500; margin: 0; }
@@ -57,7 +57,6 @@
 .evidence-pictures figcaption span { color: var(--muted); }
 
 .verdict-chip { background: var(--tone-wash); color: var(--tone-text); }
-[class*='figure-verdict-'] dd { color: var(--tone-text); }
 
 @media (max-width: 899px) {
   .auth-evidence { grid-template-columns: minmax(0, 1fr); }

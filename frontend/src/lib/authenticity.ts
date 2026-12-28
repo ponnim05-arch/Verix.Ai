@@ -1,9 +1,9 @@
-import type { CheckStatus, Finding, Strength, Verdict, VerdictSummary } from '../apitypes'
+import type { CheckStatus, Finding, Strength, Verdict } from '../apitypes'
 
 export const VERDICTS: Record<Verdict, { label: string; tone: string }> = {
   potentially_forged: { label: 'Potentially forged', tone: 'forged' },
   suspicious: { label: 'Suspicious', tone: 'suspicious' },
-  unverified: { label: 'Unverified', tone: 'unverified' },
+  unverified: { label: 'Unverified – Requires review', tone: 'unverified' },
   likely_genuine: { label: 'Likely genuine', tone: 'genuine' },
 }
 export const VERDICT_ORDER: Verdict[] = ['potentially_forged', 'suspicious', 'unverified', 'likely_genuine']
@@ -19,12 +19,6 @@ const CHECK_ORDER: CheckStatus[] = ['flagged', 'passed', 'not_run', 'not_applica
 
 export const sortChecks = <T extends { status: CheckStatus }>(checks: T[]): T[] =>
   [...checks].sort((a, b) => CHECK_ORDER.indexOf(a.status) - CHECK_ORDER.indexOf(b.status))
-
-export const countVerdicts = (rows: VerdictSummary[]): Record<Verdict, number> => {
-  const counts: Record<Verdict, number> = { potentially_forged: 0, suspicious: 0, unverified: 0, likely_genuine: 0 }
-  for (const row of rows) counts[row.verdict] += 1
-  return counts
-}
 
 // `stack`: how many earlier marks lie on the same spot, so their numbers can stand side by side.
 export interface Mark { number: number; bbox: number[]; strength: Strength; title: string; stack: number }

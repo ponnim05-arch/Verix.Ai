@@ -4,6 +4,7 @@ import type { Authenticity, Finding } from '../apitypes'
 import { CHECKS, marksOf, sortChecks, STRENGTHS, VERDICTS } from '../lib/authenticity'
 import { fieldLabel, plural } from '../lib/fields'
 import { DownloadLink } from './DownloadLink'
+import { FindingChange } from './FindingChange'
 import { RegionViewer } from './RegionViewer'
 
 type State = { status: 'loading' } | { status: 'missing' | 'failed'; message: string } | { status: 'ready'; report: Authenticity }
@@ -120,9 +121,6 @@ function Report({ docId, report }: { docId: string; report: Authenticity }) {
   )
 }
 
-// Only the file's own past shows what stood there before; every other check compares the page with something else on it.
-const isTrace = (f: Finding) => ['pdf_history', 'pdf_overlay', 'pdf_annotations'].includes(f.check)
-
 function Fact({ name, value, mono = false }: { name: string; value: string; mono?: boolean }) {
   return <><dt>{name}</dt><dd className={mono ? 'mono' : undefined}>{value}</dd></>
 }
@@ -136,11 +134,7 @@ function FindingItem({ finding, number, selected, onSelect }: { finding: Finding
           {onSelect ? <button type="button" className="finding-button" aria-pressed={selected} onClick={onSelect}>{finding.title}</button> : finding.title}
         </p>
         <p className="finding-strength">{STRENGTHS[finding.strength]}{finding.field ? `, ${fieldLabel(finding.field)}` : ''}</p>
-        {finding.before && finding.after && (
-          isTrace(finding)
-            ? <p className="finding-change"><span className="visually-hidden">Before: </span><del>{finding.before}</del> <span aria-hidden="true">→</span> <span className="visually-hidden">now: </span><ins>{finding.after}</ins></p>
-            : <p className="finding-change">expected {finding.before}, page says <strong>{finding.after}</strong></p>
-        )}
+        <FindingChange finding={finding} />
         <p>{finding.detail}</p>
       </div>
     </li>

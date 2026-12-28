@@ -44,6 +44,7 @@ log = logging.getLogger("verix.jobs")
 FAILED_WARNING = "Processing failed. The document could not be read."
 OCR_UNAVAILABLE_WARNING = "Text recognition is unavailable on the server."
 HISTORY_WARNING = "Earlier documents could not be consulted, so nothing was filled from history."
+EDITING_STARTED = "Looking for signs of editing"  # read by frontend/src/lib/progress.ts
 AUTHENTICITY_WARNING = "The authenticity check could not be completed for this document."
 RETRY_MESSAGE = "Retried automatically after a related document arrived"
 RETRY_LIMIT = 20  # documents looked at per arrival
@@ -295,6 +296,8 @@ class JobRunner:
         """Look for tampering on the original upload, before it is deleted, and store the report. Returns the warnings for the
         document: when this fails the invoice is still read, but never shown as checked."""
         words, layer = read
+        progress.push(Event(at=iso_utc(self.now()), kind="rule", message=EDITING_STARTED))
+        progress.flush()  # the web page moves to its last step on this line
         try:
             try:
                 others = self.store.entries(workspace)

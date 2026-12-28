@@ -46,7 +46,7 @@ code { overflow-wrap: anywhere; }
 .btn-danger-quiet { background: transparent; color: var(--danger); padding: 6px 10px; min-height: 32px; }
 .btn-danger-quiet:hover { background: var(--danger-wash); }
 .icon-btn { display: inline-grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; }
-.icon-btn:hover { background: var(--sidebar-hover); }
+.icon-btn:hover { background: var(--hover); }
 .text-link { color: var(--heading); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
 .text-link:hover { text-decoration-color: currentColor; }
 

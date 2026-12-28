@@ -144,8 +144,12 @@ derive formulas and never verifies anything.)
 - Exports: JSON (full result plus `report`), CSV (`document_id, filename, field, status, original_value, final_value,
   verification, confidence_score, confidence_level, recovery_status, validation_result, source_page, method,
   evidence`; cells starting with `= + - @` tab or CR get a leading `'`), PDF. Derived and history values are labelled.
-- `frontend/src`: React 19 + Vite + TypeScript, hash router (`router.ts`: `#/`, `#/upload`, `#/library`, `#/logs`,
-  `#/reports`, `#/settings`, `#/doc/<id>`; any other hash, including the removed `#/review`, falls back to Overview).
+- `frontend/src`: React 19 + Vite + TypeScript, hash router (`router.ts`; any unknown hash, including the removed `#/review`, falls back to Home).
+  The first-time path is `HomePage` -> `UploadPage` -> `ResultPage` (`#/doc/<id>`) -> `HistoryPage`, in plain words and with
+  nothing technical on it; styles in `styles/journey.css`. Keep the menu at those three links: a new tool goes on `MorePage`.
+  `DetailsPage` (`#/doc/<id>/details`) holds everything VERIX did. `lib/plain.ts` turns the authenticity report into the key
+  findings: a check that did not run is never a tick, and a clean photo or scan gets none either. `lib/progress.ts` reads
+  the three progress steps from the job's events; the last one starts on `EDITING_STARTED` in `backend/app/jobs.py`.
   There is NO review page. `lib/useJob.ts` (polls a document every 1 s while queued/running; stops at done/failed,
   after 5 failed requests in a row or 5 minutes), `components/LiveSteps` (the agent's steps from `events`),
   `StatusChip` (one chip per status), `EvidencePanel` (crop, or formula + inputs, or source-document links;
