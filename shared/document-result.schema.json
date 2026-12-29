@@ -101,6 +101,92 @@
       "title": "Confidence",
       "type": "object"
     },
+    "Detail": {
+      "additionalProperties": false,
+      "description": "A further printed detail (see app.details): what was read first, and the value only when something proves it.",
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Action"
+        },
+        "field": {
+          "enum": [
+            "customer_gstin",
+            "customer_address",
+            "due_date",
+            "cgst",
+            "sgst",
+            "igst",
+            "amount_in_words",
+            "bank_name",
+            "bank_account",
+            "ifsc"
+          ],
+          "title": "Field",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "note": {
+          "title": "Note",
+          "type": "string"
+        },
+        "original_value": {
+          "title": "Original Value",
+          "type": "string"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Source"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "status": {
+          "enum": [
+            "confirmed",
+            "unsure"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Value"
+        }
+      },
+      "required": [
+        "field",
+        "label",
+        "original_value",
+        "value",
+        "status",
+        "note"
+      ],
+      "title": "Detail",
+      "type": "object"
+    },
     "Event": {
       "additionalProperties": false,
       "description": "One line of the document's audit timeline.",
@@ -846,6 +932,13 @@
       ],
       "default": null,
       "title": "Currency"
+    },
+    "details": {
+      "items": {
+        "$ref": "#/$defs/Detail"
+      },
+      "title": "Details",
+      "type": "array"
     },
     "events": {
       "items": {

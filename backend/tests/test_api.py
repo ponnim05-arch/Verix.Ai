@@ -141,7 +141,7 @@ def test_upload_decodes_the_document_only_once(client, clean_bytes, monkeypatch)
 def test_oversized_page_is_a_422_not_a_crash(client, clean_bytes, monkeypatch):
     from app import loader
 
-    monkeypatch.setattr(loader, "MAX_PIXELS", 1_000_000)
+    monkeypatch.setattr(loader, "MAX_PNG_PIXELS", 1_000_000)
     response = upload(client, "invoice.png", clean_bytes)
     assert response.status_code == 422
     assert "too large" in response.json()["detail"]
@@ -355,12 +355,12 @@ def test_image_route_cache_control(client, clean_bytes):
     assert client.get(f"/api/documents/{doc_id}/image").headers["cache-control"] == "private, max-age=0, must-revalidate"
 
 
-def test_a_6300_square_upload_is_a_422_with_a_fixed_message(client, tmp_path):
+def test_a_7000_square_upload_is_a_422_with_a_fixed_message(client, tmp_path):
     import cv2
     import numpy as np
 
     path = tmp_path / "blank.png"
-    cv2.imwrite(str(path), np.full((6300, 6300, 3), 255, np.uint8))
+    cv2.imwrite(str(path), np.full((7000, 7000, 3), 255, np.uint8))
     response = upload(client, "blank.png", path.read_bytes())
     assert response.status_code == 422
     assert "too large" in response.json()["detail"]

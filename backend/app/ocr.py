@@ -65,6 +65,19 @@ def printed_blocks(paper: np.ndarray) -> bool:
     return max((np.abs(level[8:] - level[:-8]) > _HARD_STEP).mean(), (np.abs(level[:, 8:] - level[:, :-8]) > _HARD_STEP).mean()) > _HARD_SHARE
 
 
+_STRIP = 256  # rows worked on at once: a whole phone photo as decimal numbers would take 150 MB twice over
+
+
+def lift(image: np.ndarray, paper: np.ndarray, black: float = 0.0, white: float = 255.0) -> np.ndarray:
+    """The page divided by its paper's brightness (`paper`, one value per pixel), then `black`..`white` stretched to 0..255."""
+    out = np.empty_like(image)
+    for y in range(0, image.shape[0], _STRIP):
+        rows = slice(y, y + _STRIP)
+        level = image[rows].astype(np.float32) * (255.0 / np.maximum(paper[rows], 1).astype(np.float32))[:, :, None]
+        out[rows] = np.clip((level - black) * (255.0 / (white - black)), 0, 255).astype(np.uint8)
+    return out
+
+
 def clean_for_reading(image: np.ndarray) -> np.ndarray:
     """The page as Tesseract reads it best: a photo's shading and paper grain taken out, a table's grid erased. Tesseract splits
     ink from paper with one threshold for the whole page, so with one side a little darker it read noise on that half. A clean
@@ -78,9 +91,7 @@ def clean_for_reading(image: np.ndarray) -> np.ndarray:
     grain = float(np.median(np.abs(cv2.absdiff(gray, cv2.medianBlur(gray, 3))[gray > 0.75 * high]))) if light.size else 0.0
     if grain > QUIET_ENOUGH or (low < EVEN_ENOUGH * high and not printed_blocks(paper)):
         paper = cv2.resize(np.maximum(paper, int(high / MAX_LIFT)), (gray.shape[1], gray.shape[0]), interpolation=cv2.INTER_LINEAR)
-        lift = 255.0 / np.maximum(paper, 1).astype(np.float32)
-        level = image.astype(np.float32) * lift[:, :, None]
-        image = np.clip((level - _BLACK) * (255.0 / (_WHITE - _BLACK)), 0, 255).astype(np.uint8)
+        image = lift(image, paper, _BLACK, _WHITE)
     plain = erase_rules(image)
     return image if plain is None else plain
 

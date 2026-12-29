@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { getStats, listDocuments } from './api'
+import { ApiError, getStats, listDocuments } from './api'
 import type { DocumentSummary, Stats } from './apitypes'
 import { newestFirst } from './lib/library'
 import { WorkspaceContext } from './workspace-context'
@@ -17,7 +17,11 @@ const START: Snapshot = { loaded: false, error: null, summaries: [], stats: null
 
 // The library and its stored totals.
 async function loadWorkspace(): Promise<Snapshot> {
-  const [list, stats] = await Promise.all([listDocuments(), getStats()])
+  const [list, stats] = await Promise.all([
+    listDocuments(),
+    // an employee of an organization sees only their own invoices, so not the totals of all of them
+    getStats().catch((e: unknown) => { if (e instanceof ApiError && e.status === 403) return null; throw e }),
+  ])
   return { loaded: true, error: null, summaries: [...list].sort(newestFirst), stats }
 }
 

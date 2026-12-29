@@ -1,13 +1,28 @@
 import type { DocumentResult } from '../types'
 
-export const STAGES = ['Reading the invoice', 'Checking the details', 'Looking for signs of editing']
-// Written by the server when the last part starts (backend app/jobs.py).
-export const EDITING_STARTED = 'Looking for signs of editing'
+// The six parts of a check. The server writes a line when each part really starts (backend app/jobs.py STAGES); nothing here is timed.
+export const STAGES = [
+  'Reading invoice information',
+  'Examining the PDF and image structure',
+  'Detecting possible manipulation',
+  'Checking invoice consistency',
+  'Verifying GST and QR information',
+  'Preparing the final report',
+]
+export const STARTED = [
+  'Examining the PDF and image structure', 'Looking for signs of editing', 'Checking that the invoice agrees with itself', 'Checking the GST number and QR code',
+  'Preparing the report',
+]
+const FAILED = /^(.+): this check failed\. The other checks went on\.$/
 
-// Which of the three stages the job is in, from its own events: 0 while the page is read, 1 while values are checked and
-// recovered, 2 from the moment the server says that it looks for editing.
-export function stageOf(doc: Pick<DocumentResult, 'events'> | null): number {
-  const events = doc?.events ?? []
-  if (events.some((e) => e.message === EDITING_STARTED)) return 2
-  return events.some((e) => e.kind === 'recovery' || e.kind === 'vision' || (e.kind === 'ocr' && e.field)) ? 1 : 0
+type WithEvents = Pick<DocumentResult, 'events'> | null
+
+export function stageOf(doc: WithEvents): number {
+  const lines = new Set((doc?.events ?? []).map((e) => e.message))
+  for (let i = STARTED.length - 1; i >= 0; i--) if (lines.has(STARTED[i])) return i + 1
+  return 0
 }
+
+// Checks that broke off while the others went on, in the server's words.
+export const failedChecks = (doc: WithEvents): string[] =>
+  (doc?.events ?? []).flatMap((e) => FAILED.exec(e.message)?.[1] ?? [])

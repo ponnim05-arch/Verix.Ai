@@ -9,13 +9,14 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.platypus import CondPageBreak, Image, KeepTogether, PageBreak, Spacer
 
 from app.forensics.fusion import LABELS
-from app.forensics.model import Authenticity
+from app.forensics.model import GROUPS, Authenticity, described
 from app.pdf_report import BODY, H1, NOTE, WIDTH, _heading, _pairs, _table, build_pdf, para
 from app.schema import DocumentResult
 
-STATUS = {"passed": "Passed", "flagged": "Flagged", "not_applicable": "Does not apply", "not_run": "Not run"}
+RESULT = {"passed": "Passed", "failed": "Failed", "suspicious": "Suspicious", "inconclusive": "Inconclusive", "not_available": "Not available"}
 STRENGTH = {"strong": "Strong", "moderate": "Moderate", "weak": "Weak", "info": "For information"}
-COLOURS = {"potentially_forged": "#a4262c", "suspicious": "#8a5a00", "likely_genuine": "#1d6b3f", "unverified": "#3f4a5f"}
+RELIABILITY = {"high": "High", "medium": "Medium", "low": "Low", None: ""}
+COLOURS = {"potentially_forged": "#a4262c", "ai_generated": "#7a3d00", "suspicious": "#8a5a00", "likely_genuine": "#0b6f73", "unverified": "#3f4a5f"}
 MARKS = {"strong": (44, 38, 164), "moderate": (0, 120, 220), "weak": (150, 150, 60)}
 FOOTER = "VERIX: evidence for a person to weigh. Not proof, not legal advice."
 
@@ -43,7 +44,43 @@ def _picture(raw: bytes, height: float) -> Image:
     return Image(io.BytesIO(raw), width=w * scale, height=h * scale)
 
 
-def render_authenticity(report: Authenticity, result: DocumentResult, page_png: bytes | None, pictures: dict[str, bytes]) -> bytes:
+def _found(report: Authenticity) -> list:
+    if not report.findings:
+        return [para("Nothing that speaks against this invoice.", NOTE)]
+    return [_table(["No.", "Severity", "Reliability", "Finding", "Evidence", "Before", "Now", "Page", "What to do"], [
+        [para(n), para(STRENGTH[f.strength]), para(RELIABILITY[f.reliability]), para(f.title), para(f.detail), para(f.before), para(f.after), para(f.page), para(f.action)]
+        for n, f in enumerate(report.findings, 1)], [22, 50, 52, 120, 230, 66, 66, 32, 130])]
+
+
+def _every_check(report: Authenticity) -> list:
+    story = _heading("Every check")
+    for group, label in GROUPS.items():
+        checks = [c for c in report.checks if c.group == group]
+        if checks:
+            story += [CondPageBreak(60), Spacer(1, 4), para(label, BODY), Spacer(1, 2), _table(["Check", "Result", "What it says", "What it cannot do"], [
+                [para(c.label), para(RESULT[c.result]), para(c.summary), para(c.limitation)] for c in checks], [130, 70, 330, 210])]
+    return story
+
+
+def _details(result: DocumentResult) -> list:
+    if not result.details:
+        return []
+    return [*_heading("Further details that were read"), _table(["Detail", "First read as", "Accepted value", "Why"], [
+        [para(d.label), para(d.original_value), para(d.value or "Please check"), para(d.note)] for d in result.details], [110, 180, 180, 270])]
+
+
+def _reviews(reviews: list[dict]) -> list:
+    """What people decided, beside the automatic result and never in its place."""
+    if not reviews:
+        return []
+    return [*_heading("Review by a person"), para("The automatic result above is not changed by a review.", NOTE), Spacer(1, 3), _table(
+        ["When", "Who", "Decision", "Note"], [[para(r["at"]), para(r["by"]), para(r["label"]), para(r["note"])] for r in reviews], [120, 150, 150, 320])]
+
+
+def render_authenticity(
+    report: Authenticity, result: DocumentResult, page_png: bytes | None, pictures: dict[str, bytes], reviews: list[dict] | None = None,
+) -> bytes:
+    report = described(report)
     verdict = ParagraphStyle("verdict", parent=H1, fontSize=15, leading=20, textColor=colors.HexColor(COLOURS[report.verdict]))
     values = {f.field: f for f in result.fields}
     story: list = [
@@ -55,18 +92,14 @@ def render_authenticity(report: Authenticity, result: DocumentResult, page_png: 
             ("Risk points", f"{report.risk_points} of 100 (added up by fixed rules, not a probability)"),
             *((label, values[k].final_value or values[k].original_value or "(not read)") for k, label in (
                 ("vendor_name", "Seller"), ("invoice_number", "Invoice number"), ("date", "Date"), ("total", "Total")) if k in values),
-            ("GSTIN", report.gstin.number or "(not read)"), ("GSTIN register", report.gstin.registry_note), ("QR code", report.qr.note),
+            ("GSTIN", report.gstin.number or "(not read)"), ("GST registration", report.gstin.registry_note), *([("Registered name", report.gstin.legal_name or report.gstin.trade_name)] if report.gstin.legal_name or report.gstin.trade_name else []), ("QR code", report.qr.note),
         ]),
-        *_heading("What was found"),
+        *_heading("Key findings"),
     ]
-    if report.findings:
-        story.append(_table(["No.", "Weight", "Finding", "Details", "Before", "Now", "Page"], [
-            [para(n), para(STRENGTH[f.strength]), para(f.title), para(f.detail), para(f.before), para(f.after), para(f.page)]
-            for n, f in enumerate(report.findings, 1)], [22, 60, 150, 300, 80, 80, 34]))
-    else:
-        story.append(para("Nothing that speaks against this invoice.", NOTE))
-    story += [*_heading("Every check"), _table(["Check", "Result", "What it says"], [
-        [para(c.label), para(STATUS[c.status]), para(c.summary)] for c in report.checks], [160, 80, 480])]
+    story += [*_found(report), *_reviews(reviews or []), *_every_check(report), *_details(result)]
+    if report.timeline:
+        story += [*_heading("What the file says happened to it"), para("Any program can set these dates, so they are not proof.", NOTE), Spacer(1, 3), _table(
+            ["When", "What", "Where it says so"], [[para((m.at or "Not dated").replace("T", " ")), para(m.what), para(m.source)] for m in report.timeline], [150, 400, 190])]
     if report.file.facts:
         story += [*_heading("What the file says about itself"), _pairs(list(report.file.facts.items()))]
     story += [CondPageBreak(120), *_heading("What this check cannot do"), *(para(f"• {text}", BODY) for text in report.limits)]

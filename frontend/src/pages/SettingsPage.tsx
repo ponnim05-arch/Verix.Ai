@@ -1,5 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
+import { getServiceParts } from '../api'
+import type { ServiceParts } from '../apitypes'
 import {
   DEFAULT_MODELS,
   DEFAULT_SETTINGS,
@@ -111,6 +113,37 @@ export function SettingsPage() {
           {saved && <p role="status" className="form-ok">Settings saved in this browser.</p>}
         </form>
       </section>
+      <Parts />
     </>
+  )
+}
+
+const PARTS: { key: keyof ServiceParts; name: string; without: string }[] = [
+  { key: 'ai_model', name: 'AI model for edited pictures', without: 'Photos and scans are checked by the other tests only, and are never called genuine.' },
+  { key: 'gst_register', name: 'GST register', without: 'Only the form and the check character of a GSTIN are tested, not whether it is registered.' },
+  { key: 'portal_key', name: 'Key of the e-invoice portal', without: 'The QR code is compared with the page, but its signature is not verified.' },
+  { key: 'signer_roots', name: 'Authorities for digital signatures', without: 'A signature is tested for changes, but not for who the signer is.' },
+]
+
+// What this server really has. Read from the server, so the page cannot promise a check that is not there.
+function Parts() {
+  const [parts, setParts] = useState<ServiceParts | null>(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let live = true
+    getServiceParts().then((p) => live && setParts(p)).catch(() => live && setFailed(true))
+    return () => { live = false }
+  }, [])
+  return (
+    <section className="panel settings" aria-labelledby="parts-title">
+      <h2 id="parts-title">Checks that need extra setup</h2>
+      <p className="muted-text">All other checks always run. Whoever runs this server can switch these on; the README file explains how.</p>
+      {failed && <p role="alert" className="form-error">The server did not say which of them it has.</p>}
+      {parts && (
+        <ul className="parts">
+          {PARTS.map((p) => <li key={p.key}><strong>{p.name}</strong><span>{parts[p.key] ? 'Ready' : 'Not set up'}</span>{!parts[p.key] && <p>{p.without}</p>}</li>)}
+        </ul>
+      )}
+    </section>
   )
 }

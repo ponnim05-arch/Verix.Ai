@@ -176,9 +176,23 @@ export interface SearchResult {
 }
 
 // The authenticity check (backend app/forensics/model.py).
-export type Verdict = 'likely_genuine' | 'suspicious' | 'potentially_forged' | 'unverified'
+// potentially_forged is shown as "Edited / manipulation detected"; the name is the stored one.
+export type Verdict = 'likely_genuine' | 'suspicious' | 'potentially_forged' | 'ai_generated' | 'unverified'
 export type Strength = 'strong' | 'moderate' | 'weak' | 'info'
-export type CheckStatus = 'passed' | 'flagged' | 'not_applicable' | 'not_run'
+export type CheckStatus = 'passed' | 'flagged' | 'inconclusive' | 'unavailable' | 'not_applicable' | 'not_run'
+export type CheckResult = 'passed' | 'failed' | 'suspicious' | 'inconclusive' | 'not_available'
+export type CheckGroup = 'image' | 'pdf' | 'ai' | 'reading' | 'gst' | 'qr' | 'signature' | 'sums' | 'metadata' | 'duplicates'
+
+export interface Check {
+  id: string
+  label: string
+  status: CheckStatus
+  summary: string
+  group: CheckGroup
+  result: CheckResult
+  looks_at: string
+  limitation: string
+}
 
 export interface Finding {
   check: string
@@ -190,6 +204,8 @@ export interface Finding {
   bbox: number[] | null // pixels of the stored page image
   before: string | null
   after: string | null
+  reliability: 'high' | 'medium' | 'low' | null
+  action: string | null
 }
 
 export interface Authenticity {
@@ -199,7 +215,7 @@ export interface Authenticity {
   reasons: string[]
   risk_points: number // added up by fixed rules, not a probability
   findings: Finding[]
-  checks: { id: string; label: string; status: CheckStatus; summary: string }[]
+  checks: Check[]
   file: {
     sha256: string
     size: number
@@ -214,6 +230,10 @@ export interface Authenticity {
     state: string | null
     registry: 'found' | 'not_found' | 'unavailable' | 'not_checked'
     registry_note: string
+    legal_name: string | null
+    trade_name: string | null
+    registration_status: string | null
+    registered_address: string | null
   }
   qr: {
     kind: 'none' | 'e_invoice' | 'upi' | 'other' | 'unreadable'
@@ -221,6 +241,7 @@ export interface Authenticity {
     note: string
     fields: Record<string, string>
   }
+  timeline: { at: string | null; what: string; source: string }[] // the file's own words: dates in it can be set by anyone
   pictures: { name: string; title: string; note: string }[]
   limits: string[]
   analysed_at: string
@@ -232,4 +253,47 @@ export interface VerdictSummary {
   headline: string
   risk_points: number
   analysed_at: string
+  filename: string
+  created_at: string
+  number: string | null
+  seller: string | null
+  total: string | null
+  currency: string | null
+  review: ReviewStatus
+  sent_by: string | null // in an organization: who uploaded it
 }
+
+// What a person decided about a result (backend app/review.py). It never changes the automatic result.
+export type Decision = 'accepted' | 'rejected' | 'ask_seller'
+export type ReviewStatus = 'none' | 'waiting' | Decision
+export interface Review {
+  status: ReviewStatus
+  entries: { at: string; by: string; decision: Exclude<ReviewStatus, 'none'>; label: string; note: string; automatic: string }[]
+}
+export type ReviewView = Review & { may_decide: boolean; labels: Record<string, string> }
+
+export type Role = 'administrator' | 'reviewer' | 'employee'
+export interface TeamMember { email: string; role: Role; state: 'invited' | 'active'; since: string; invited_by: string }
+export interface Team {
+  signed_in: boolean
+  email: string | null
+  roles: Record<Role, string>
+  space: 'organization' | 'personal'
+  organization: { name: string; role: Role; state: 'invited' | 'active'; invited_by: string; members: TeamMember[] } | null
+}
+
+export interface AuditLine {
+  number: number
+  at: string
+  by: string
+  action: string
+  label: string
+  document: string | null
+  filename: string | null
+  sha256: string | null
+  detail: string
+}
+export interface AuditTrail { intact: boolean; total: number; lines: AuditLine[] }
+
+// Which optional parts this server has (backend GET /api/status).
+export interface ServiceParts { ai_model: boolean; gst_register: boolean; portal_key: boolean; signer_roots: boolean }

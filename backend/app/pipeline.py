@@ -22,6 +22,7 @@ from app.config import FIELDS, OPTIONAL_FIELDS
 from app.confidence import ACCEPT_THRESHOLD
 from app.currency import page_currency, with_rupee_sign
 from app.derived import ensure_derived
+from app.details import Read, find_details
 from app.events import read_events
 from app.extract import (
     AMOUNT_FIELDS, RATE_LABELS, Candidate, _token, detect_tax_inclusive, document_kind, extract_candidates, mentions_gst,
@@ -38,7 +39,7 @@ from app.proof import total_proofs
 from app.recovery import VisionProvider
 from app.remote_ocr import RULE_PREFERRED, config_from_env, merge_candidates, remote_words, same_text
 from app.rules import RULE_INPUTS, amounts_agree, rule_applies, run_rule, text_problem
-from app.schema import Attempt, DocumentResult, Event, FieldRecord, FieldStatus, Source
+from app.schema import Attempt, Detail, DocumentResult, Event, FieldRecord, FieldStatus, Source
 from app.textlayer import text_words
 
 Texts = dict[str, str | None]
@@ -296,6 +297,17 @@ def _items_without_grid(loaded: LoadedPage, result: DocumentResult) -> None:
             result.items, result.items_note = items, note
 
 
+def _details(loaded: LoadedPage, result: DocumentResult, reads: list[list[Word]], layer: list[Word] | None) -> list[Detail]:
+    names = ["first reading", *["sharpened reading"] * (len(reads) - 1)]
+    found = [Read(name, words) for name, words in zip(names, reads) if words]
+    if layer:
+        found.append(Read("PDF's own text", layer))
+    try:
+        return find_details(found, result, loaded.page_of)
+    except Exception:  # an extra: the invoice is read without it
+        return []
+
+
 def process_document(path: Path, *, today: date | None = None, loaded: LoadedPage | None = None) -> DocumentResult:
     """The initial read of page 1 (see the module docstring). Healing is `heal.heal_document`."""
     path = Path(path)
@@ -347,4 +359,5 @@ def run_document(
     result.items, result.items_note = settle([read_tables(read) for read in [layer or [], *reversed(reads)]], result)
     if not result.items:
         _items_without_grid(loaded, result)
+    result.details = _details(loaded, result, reads, layer)
     return result, loaded.image

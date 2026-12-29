@@ -29,6 +29,13 @@ export const SearchIcon = ({ size = 20 }: { size?: number }) => <Svg size={size}
 export const LockIcon = () => <Svg size={16}><rect x="5" y="10.5" width="14" height="9.5" rx="2" /><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" /></Svg>
 export const DocIcon = () => <Svg size={18}><path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10.5a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5Z" /><path d="M14 3.5V8h4" /></Svg>
 
+export const PersonIcon = () => <Svg size={18}><circle cx="12" cy="8.5" r="3.8" /><path d="M4.8 20a7.2 7.2 0 0 1 14.4 0" /></Svg>
+export const ChevronIcon = () => <Svg size={18}><path d="m6.5 9.5 5.5 5.5 5.5-5.5" /></Svg>
+export const PlusIcon = () => <Svg size={16}><path d="M12 5.5v13M5.5 12h13" /></Svg>
+export const PageIcon = ({ size = 24 }: { size?: number }) => <Svg size={size}><path d="M6.5 3.5h7.5l4 4v12a1 1 0 0 1-1 1H6.5a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1Z" /><path d="M14 3.5V8h4" /><path d="M8.5 12.5h6.5M8.5 16h4" /></Svg>
+export const StampIcon = () => <Svg size={24}><path d="M9.5 13V9.8A3.5 3.5 0 1 1 14.5 9.8V13" /><path d="M5.5 16.5A3.5 3.5 0 0 1 9 13h6a3.5 3.5 0 0 1 3.5 3.5Z" /><path d="M5 20h14" /></Svg>
+export const QrIcon = () => <Svg size={24}><rect x="4" y="4" width="6" height="6" rx="1" /><rect x="14" y="4" width="6" height="6" rx="1" /><rect x="4" y="14" width="6" height="6" rx="1" /><path d="M14 14h2.5v2.5M20 14v6h-6v-1.5M17.5 20v-2" /></Svg>
+export const ReportIcon = () => <Svg size={24}><path d="M7 4.5h10a1.5 1.5 0 0 1 1.5 1.5v14h-13V6A1.5 1.5 0 0 1 7 4.5Z" /><path d="m8.5 10 1.3 1.3L12 9M8.5 15.5l1.3 1.3 2.2-2.3M14 10.5h2M14 16h2" /></Svg>
 export const CheckIcon = () => <Svg size={16}><path d="m5 12.5 4.5 4.5L19 7.5" /></Svg>
 export const CrossIcon = () => <Svg size={16}><path d="m6.5 6.5 11 11M17.5 6.5l-11 11" /></Svg>
 export const MinusIcon = () => <Svg size={16}><path d="M6 12h12" /></Svg>

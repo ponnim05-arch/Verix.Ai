@@ -1,24 +1,26 @@
 """The digital signature of a signed PDF: does it still fit the file?
 
 Three things are checked by arithmetic: the signed part of the file still has the signed fingerprint, the signature was made
-with the key of the certificate it carries, and nothing was added after signing. Whether that certificate belongs to who
-it says (the chain up to a licensed authority) is NOT checked, and the summary says so.
+with the key of the certificate it carries, and nothing was added after signing. Whether that certificate belongs to who it says
+is a check of its own (`signer`): it needs the root certificates of the licensed authorities (VERIX_SIGN_ROOTS), for India those of
+the Controller of Certifying Authorities, and without them it is reported as unavailable.
 """
 
 import hashlib
+import io
 import re
+from pathlib import Path
 
 from asn1crypto import cms, x509 as asn1_x509
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 
 from app.forensics.model import Finding, Outcome, flagged
 
 _RANGE = re.compile(rb"/ByteRange\s*\[\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*\]")
 _HASHES = {"sha1": hashes.SHA1, "sha256": hashes.SHA256, "sha384": hashes.SHA384, "sha512": hashes.SHA512}
-TRUST_NOTE = "Whether the certificate really belongs to that name was not checked."
 
 
 class _Unreadable(Exception):
@@ -104,4 +106,46 @@ def check(data: bytes) -> Outcome:
         ))
     if findings:
         return flagged("pdf_signature", "The signature does not cover the file as it is now.", findings)
-    return Outcome("pdf_signature", "passed", f"Signed by “{names[-1]}” and unchanged since. {TRUST_NOTE}")
+    return Outcome("pdf_signature", "passed", f"Signed by “{names[-1]}” and unchanged since.")
+
+
+def load_roots(folder_or_file: str | None) -> list[asn1_x509.Certificate]:
+    """The root certificates this server trusts (PEM or DER files). An unreadable one is an error at start, not a silent skip."""
+    if not folder_or_file:
+        return []
+    path = Path(folder_or_file)
+    roots = []
+    for file in sorted(p for p in path.iterdir() if p.is_file()) if path.is_dir() else [path]:
+        raw = file.read_bytes()
+        try:
+            found = x509.load_pem_x509_certificates(raw) if b"-----BEGIN" in raw else [x509.load_der_x509_certificate(raw)]
+        except ValueError as exc:
+            raise ValueError(f"VERIX_SIGN_ROOTS: {file.name} is not a certificate") from exc
+        roots += [asn1_x509.Certificate.load(c.public_bytes(serialization.Encoding.DER)) for c in found]
+    return roots
+
+
+def signer(data: bytes, roots: list[asn1_x509.Certificate]) -> Outcome:
+    """Does the signer's certificate lead up to one of `roots`? Nothing is asked on the internet, so a withdrawn certificate is not noticed."""
+    if not _RANGE.search(data):
+        return Outcome("pdf_signer", "not_applicable", "The PDF is not digitally signed.")
+    if not roots:
+        return Outcome("pdf_signer", "unavailable", "Verification unavailable: this server has no root certificates, so it cannot say whether the signer is who the certificate names.")
+    from pyhanko.pdf_utils.reader import PdfFileReader  # only for a signed file, and only when roots are set
+    from pyhanko.sign.validation import validate_pdf_signature
+    from pyhanko_certvalidator import ValidationContext
+
+    signatures = PdfFileReader(io.BytesIO(data), strict=False).embedded_signatures
+    if not signatures:
+        return Outcome("pdf_signer", "not_run", "The signature could not be opened to look at its certificate.")
+    names, untrusted = [], []
+    for embedded in signatures:
+        status = validate_pdf_signature(embedded, ValidationContext(trust_roots=roots, allow_fetching=False), skip_diff=True)
+        name = str(embedded.signer_cert.subject.native.get("common_name") or "an unnamed signer")
+        (names if status.trusted else untrusted).append(name)
+    if untrusted:
+        return flagged("pdf_signer", f"The certificate of “{untrusted[0]}” does not lead to a trusted authority.", [Finding(
+            check="pdf_signer", strength="weak", title="The signer could not be confirmed",
+            detail=f"The certificate of “{untrusted[0]}” was not issued by any authority this server trusts, or it has expired. Anyone can make such a certificate.",
+        )])
+    return Outcome("pdf_signer", "passed", f"The certificate of “{names[-1]}” was issued by an authority this server trusts. Whether it was withdrawn was not asked.")

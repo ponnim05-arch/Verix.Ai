@@ -128,4 +128,5 @@ def finish(
     if not (fresh and ours and isinstance(sub, str) and sub):
         raise SignInFailed("the ID token is not for this sign-in")
     email = claims.get("email")
-    return sub, email if isinstance(email, str) else None
+    proven = claims.get("email_verified") in (True, "true")  # an organization knows its people by this address
+    return sub, email.lower() if isinstance(email, str) and proven else None

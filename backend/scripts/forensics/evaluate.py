@@ -3,9 +3,10 @@
     python scripts/forensics/dataset.py --out ../testdata/invoices
     python scripts/forensics/evaluate.py --set ../testdata/invoices --out ../testdata/results.json
 
-With VERIX_TAMPER_MODEL set, the optional detector takes part (use --jobs 1: it needs about 3 GB).
+With VERIX_TAMPER_MODEL set, the AI model takes part (use --jobs 1: it needs over 1 GB). Run once with it and once without to compare.
 Every file goes through the same reading and the same checks as an upload (no vision model, no earlier documents).
-"Caught" = the verdict is Suspicious or Potentially forged. "Right place" = a finding names the changed value or points to it.
+"Caught" = the verdict is Edited, Potentially AI-generated or Suspicious. "Right place" = a finding names the changed value or points to it.
+Precision = of the files VERIX flagged, how many were really changed. Recall = of the changed files, how many it flagged.
 """
 
 import argparse
@@ -19,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-BAD = ("suspicious", "potentially_forged")
+BAD = ("suspicious", "potentially_forged", "ai_generated")
 
 
 def check(path: Path, name: str):
@@ -50,16 +51,13 @@ def one(job: tuple[str, dict]) -> dict:
     except UnsupportedDocument as exc:  # an upload like this is answered with an error, so nothing is caught
         return {"file": row["file"], "label": row["label"], "source": row["source"], "method": (row.get("edit") or {}).get("method"),
                 "verdict": "refused", "points": 0, "right_place": False, "seconds": 0.0, "findings": [], "reasons": [str(exc)],
-                "not_run": [], "read": {}, "caught_without_detector": False}
+                "not_run": [], "read": {}}
     against = [f for f in report.findings if f.strength != "info"]
     edit = row.get("edit")
     named = bool(edit) and any(
         _digits(v) and _digits(v) in (_digits(edit["before"]), _digits(edit["after"])) for f in against for v in (f.before, f.after))
-    others = [f.strength for f in against if f.check != "image_detector"]
-    weak = {f.check for f in against if f.strength == "weak"}
-    without = "strong" in others or "moderate" in others or len(weak) >= 2  # the rules of app.forensics.fusion
     return {
-        "caught_without_detector": without, "file": row["file"], "label": row["label"], "source": row["source"], "method": edit["method"] if edit else None,
+        "file": row["file"], "label": row["label"], "source": row["source"], "method": edit["method"] if edit else None,
         "verdict": report.verdict, "points": report.risk_points, "right_place": named, "seconds": round(seconds, 1),
         "findings": [f"{f.strength}: {f.check}: {f.detail}" for f in against], "reasons": report.reasons,
         "not_run": [c.id for c in report.checks if c.status == "not_run"],
@@ -77,21 +75,15 @@ def interval(k: int, n: int) -> str:
 
 
 def summary(rows: list[dict]) -> str:
-    text = _summary(rows)
-    if any("image_detector" in f for r in rows for f in r["findings"]):
-        plain = [{**r, "verdict": "suspicious" if r["caught_without_detector"] else "unverified"} for r in rows]
-        lines = _summary(plain).splitlines()
-        cut = lines.index("Forged, by kind of edit:")
-        text += "\n\nThe same files without the optional detector:\n" + "\n".join(lines[:1] + lines[2:3] + lines[cut:-2])
-    return text
-
-
-def _summary(rows: list[dict]) -> str:
     genuine, forged = [r for r in rows if r["label"] == "genuine"], [r for r in rows if r["label"] == "forged"]
     def caught(group):
         return sum(r["verdict"] in BAD for r in group)
 
+    hits, false = caught(forged), caught(genuine)
+    precision, recall = hits / (hits + false) if hits + false else 0.0, hits / len(forged)
+    f1 = 2 * precision * recall / (precision + recall) if hits else 0.0
     lines = [
+        f"Precision {precision:.0%}, recall {recall:.0%}, F1 {f1:.2f}, false-positive rate {false / len(genuine):.0%}",
         f"Forged files caught:        {interval(caught(forged), len(forged))}",
         f"  changed value named:      {sum(r['right_place'] and r['verdict'] in BAD for r in forged)}/{len(forged)}",
         f"Genuine files wrongly flagged: {interval(caught(genuine), len(genuine))}",

@@ -41,6 +41,9 @@
   --series-loss: #c23b30;
   --danger: #b3261e;
   --danger-wash: #fdecea;
+  --violet: #6b4fb8;  /* only for "Potentially AI-generated" */
+  --violet-text: #553c9c;
+  --violet-wash: #f0ecfb;
   --neutral-text: #54627d;
   --neutral-wash: #edf1f7;
 
@@ -104,6 +107,9 @@
   --series-loss: #e0675d;
   --danger: #ff9a92;
   --danger-wash: #3d1d1b;
+  --violet: #9a83e0;
+  --violet-text: #c3b4f5;
+  --violet-wash: #2a2350;
   --neutral-text: #9bafbc;
   --neutral-wash: #1d3052;
 

@@ -6,6 +6,9 @@ export type Route =
   | { name: 'overview' }
   | { name: 'upload' }
   | { name: 'history' }
+  | { name: 'dashboard' }
+  | { name: 'team' }
+  | { name: 'audit' }
   | { name: 'more' }
   | { name: 'workspace' }
   | { name: 'library' }
@@ -25,6 +28,9 @@ const SIMPLE: Record<string, Route> = {
   upload: { name: 'upload' },
   history: { name: 'history' },
   authenticity: { name: 'history' }, // its address before the history page
+  dashboard: { name: 'dashboard' },
+  team: { name: 'team' },
+  audit: { name: 'audit' },
   more: { name: 'more' },
   workspace: { name: 'workspace' },
   library: { name: 'library' },
@@ -69,6 +75,9 @@ const TITLES: Record<Route['name'], string> = {
   overview: 'Home',
   upload: 'Check an invoice',
   history: 'History',
+  dashboard: 'Dashboard',
+  team: 'Organization',
+  audit: 'Audit trail',
   more: 'More tools',
   workspace: 'Totals and files',
   library: 'Library',

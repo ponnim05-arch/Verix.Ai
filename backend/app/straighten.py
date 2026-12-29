@@ -8,12 +8,13 @@ import numpy as np
 import pytesseract
 from pytesseract import Output
 
-from app.ocr import printed_blocks
+from app.ocr import lift, printed_blocks
 
 MIN_TURN_CONFIDENCE = 2.0  # Tesseract's orientation score; below this the page is left as it is
 MIN_TILT_DEGREES = 0.7  # a smaller tilt is read fine, and resampling would only soften the page
 MAX_TILT_DEGREES = 10.0
 MIN_GAIN = 1.15  # levelling must make the text rows this much sharper than they are now
+_TURN_SIDE = 2400  # an A4 page at 200 dpi
 _SEARCH_SIDE = 1000  # tilt and light are measured on a small copy
 MIN_EVEN = 0.75  # the darkest paper must be at least this bright next to the brightest
 _PAPER_WINDOW = 41
@@ -22,8 +23,12 @@ _TURNS = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_C
 
 def _turn(image: np.ndarray) -> int:
     """Degrees clockwise that make the text upright: 0, 90, 180 or 270. 0 when Tesseract cannot tell."""
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    scale = _TURN_SIDE / max(gray.shape)
+    if scale < 1.0:  # the direction shows on a smaller copy too, and Tesseract takes 290 MB for this on a phone photo
+        gray = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     try:
-        found = pytesseract.image_to_osd(cv2.cvtColor(image, cv2.COLOR_BGR2RGB), output_type=Output.DICT)
+        found = pytesseract.image_to_osd(gray, output_type=Output.DICT)
     except Exception:  # too little text, or no orientation data installed: not a reason to fail the upload
         return 0
     return int(found["rotate"]) if float(found["orientation_conf"]) >= MIN_TURN_CONFIDENCE else 0
@@ -86,7 +91,7 @@ def even_light(image: np.ndarray) -> np.ndarray:
     if printed_blocks(paper):
         return image
     paper = cv2.resize(paper, (gray.shape[1], gray.shape[0]), interpolation=cv2.INTER_LINEAR)
-    return np.clip(image.astype(np.float32) * (255.0 / np.maximum(paper, 1)[:, :, None]), 0, 255).astype(np.uint8)
+    return lift(image, paper)
 
 
 def straighten(image: np.ndarray) -> np.ndarray:

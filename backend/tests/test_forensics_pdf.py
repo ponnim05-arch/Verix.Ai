@@ -89,10 +89,10 @@ def test_an_unsigned_file_is_not_held_against_it():
     assert signature.check(clean_pdf()).check.status == "not_applicable"
 
 
-def test_an_intact_signature_passes_and_says_what_was_not_checked():
+def test_an_intact_signature_passes():
     outcome = signature.check(signed_pdf(clean_pdf()))
     assert outcome.check.status == "passed"
-    assert "Sharma Traders" in outcome.check.summary and signature.TRUST_NOTE in outcome.check.summary
+    assert "Sharma Traders" in outcome.check.summary
 
 
 def test_a_changed_byte_breaks_the_signature():

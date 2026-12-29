@@ -7,6 +7,8 @@ _UNITS = {w: i for i, w in enumerate(
 _TENS = {w: 10 * i for i, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)} | {"fourty": 40}
 _SCALES = {"thousand": 10**3, "lakh": 10**5, "lakhs": 10**5, "lac": 10**5, "lacs": 10**5, "million": 10**6, "crore": 10**7, "crores": 10**7}
 
+NUMBER_WORDS = frozenset({*_UNITS, *_TENS, *_SCALES, "hundred", "and"})
+
 
 def words_to_number(words: list[str]) -> int | None:
     """'four lakh twelve thousand five hundred' -> 412500. None when the words are not one well-formed number."""
@@ -33,10 +35,9 @@ def words_to_number(words: list[str]) -> int | None:
 
 def amount_in_words(text: str) -> int | None:
     """The one amount written out in words on the page. None when there is none, or when it is not clear which it is."""
-    known = {*_UNITS, *_TENS, *_SCALES, "hundred", "and"}
     runs, run = [], []
     for word in [*re.findall(r"[a-z]+", text.lower()), ""]:
-        if word in known:
+        if word in NUMBER_WORDS:
             run.append(word)
             continue
         while run and run[-1] == "and":

@@ -7,8 +7,32 @@
 
 export type ContentHash = string | null;
 export type Currency = string | null;
+export type Action = string | null;
+export type Field =
+  | "customer_gstin"
+  | "customer_address"
+  | "due_date"
+  | "cgst"
+  | "sgst"
+  | "igst"
+  | "amount_in_words"
+  | "bank_name"
+  | "bank_account"
+  | "ifsc";
+export type Label = string;
+export type Note = string;
+export type OriginalValue = string;
+/**
+ * @minItems 4
+ * @maxItems 4
+ */
+export type Bbox = [number, number, number, number];
+export type Page = number;
+export type Status = "confirmed" | "unsure";
+export type Value = string | null;
+export type Details = Detail[];
 export type At = string;
-export type Field = string | null;
+export type Field1 = string | null;
 export type Kind = "upload" | "ocr" | "rule" | "recovery" | "vision" | "export";
 export type Message = string;
 export type Events = Event[];
@@ -18,22 +42,22 @@ export type Level = "high" | "medium" | "low";
 export type Method = string;
 export type Score = number;
 export type Name = string;
-export type Note = string;
-export type Value = number | null;
+export type Note1 = string;
+export type Value1 = number | null;
 export type Signals = Signal[];
-export type Bbox = [number, number, number, number] | null;
+export type Bbox1 = [number, number, number, number] | null;
 export type Formula = string | null;
 export type Inputs = {
   [k: string]: string;
 } | null;
 export type Kind1 = "document" | "formula" | "history";
-export type Note1 = string | null;
-export type Page = number | null;
+export type Note2 = string | null;
+export type Page1 = number | null;
 export type SourceDocuments = string[] | null;
-export type Field1 = string;
+export type Field2 = string;
 export type FinalValue = string | null;
 export type Method1 = string | null;
-export type OriginalValue = string | null;
+export type OriginalValue1 = string | null;
 export type Reason = string | null;
 export type Attempt1 = number;
 export type Confidence1 = number | null;
@@ -51,12 +75,6 @@ export type Method2 =
   | "history";
 export type Result = string | null;
 export type RecoveryHistory = Attempt[];
-/**
- * @minItems 4
- * @maxItems 4
- */
-export type Bbox1 = [number, number, number, number];
-export type Page1 = number;
 export type FieldStatus = "verified" | "healed" | "derived" | "from_history" | "not_recoverable";
 export type Fields = FieldRecord[];
 export type Filename = string;
@@ -81,7 +99,7 @@ export type DetectedError = string;
 export type Diagnosis = string;
 export type ErrorCategory =
   "ocr_misread" | "arithmetic_mismatch" | "invalid_format" | "missing_value" | "low_confidence" | "unreadable_region";
-export type Field2 = string;
+export type Field3 = string;
 export type Id1 = string;
 export type Method3 =
   | "ocr"
@@ -95,13 +113,13 @@ export type Method3 =
   | "constrained"
   | "derive"
   | "history";
-export type OriginalValue1 = string | null;
+export type OriginalValue2 = string | null;
 export type Outcome1 = "recovered" | "unsuccessful" | "skipped";
 export type RecoveredValue = string | null;
 export type Run = number;
 export type ValidationResult = "passed" | "failed" | "not_checked";
 export type RecoveryEvents = RecoveryEvent[];
-export type Detail = string;
+export type Detail1 = string;
 export type Fields1 = string[];
 export type Name2 = string;
 export type Passed = boolean;
@@ -121,11 +139,11 @@ export type Attempted = string[];
 export type Expected = string;
 export type FailingFields = string[];
 export type Fields3 = string[];
-export type Label = string;
+export type Label1 = string;
 export type Reason1 = string;
 export type Rule = string;
 export type Severity = "error" | "warning" | "info";
-export type Status = "passed" | "failed" | "not_applicable";
+export type Status1 = "passed" | "failed" | "not_applicable";
 export type Suggestion = string;
 export type Tried = string[];
 export type Validations = Validation[];
@@ -134,6 +152,7 @@ export type Warnings = string[];
 export interface DocumentResult {
   content_hash?: ContentHash;
   currency?: Currency;
+  details?: Details;
   events?: Events;
   fields: Fields;
   filename: Filename;
@@ -153,11 +172,28 @@ export interface DocumentResult {
   warnings?: Warnings;
 }
 /**
+ * A further printed detail (see app.details): what was read first, and the value only when something proves it.
+ */
+export interface Detail {
+  action?: Action;
+  field: Field;
+  label: Label;
+  note: Note;
+  original_value: OriginalValue;
+  source?: Source | null;
+  status: Status;
+  value: Value;
+}
+export interface Source {
+  bbox: Bbox;
+  page: Page;
+}
+/**
  * One line of the document's audit timeline.
  */
 export interface Event {
   at: At;
-  field?: Field;
+  field?: Field1;
   kind: Kind;
   message: Message;
 }
@@ -165,10 +201,10 @@ export interface FieldRecord {
   checks_passed?: ChecksPassed;
   confidence?: Confidence | null;
   evidence?: Evidence | null;
-  field: Field1;
+  field: Field2;
   final_value: FinalValue;
   method?: Method1;
-  original_value: OriginalValue;
+  original_value: OriginalValue1;
   reason?: Reason;
   recovery_history?: RecoveryHistory;
   source?: Source | null;
@@ -189,19 +225,19 @@ export interface Confidence {
  */
 export interface Signal {
   name: Name;
-  note: Note;
-  value: Value;
+  note: Note1;
+  value: Value1;
 }
 /**
  * What a filled value rests on: a region of the document, a formula over inputs, or earlier documents.
  */
 export interface Evidence {
-  bbox?: Bbox;
+  bbox?: Bbox1;
   formula?: Formula;
   inputs?: Inputs;
   kind: Kind1;
-  note?: Note1;
-  page?: Page;
+  note?: Note2;
+  page?: Page1;
   source_documents?: SourceDocuments;
 }
 export interface Attempt {
@@ -209,10 +245,6 @@ export interface Attempt {
   confidence: Confidence1;
   method: Method2;
   result: Result;
-}
-export interface Source {
-  bbox: Bbox1;
-  page: Page1;
 }
 /**
  * One line of an item table whose amounts add up to the invoice (see app.items). Decimal text.
@@ -237,17 +269,17 @@ export interface RecoveryEvent {
   detected_error: DetectedError;
   diagnosis: Diagnosis;
   error_category: ErrorCategory;
-  field: Field2;
+  field: Field3;
   id: Id1;
   method: Method3;
-  original_value: OriginalValue1;
+  original_value: OriginalValue2;
   outcome: Outcome1;
   recovered_value: RecoveredValue;
   run: Run;
   validation_result: ValidationResult;
 }
 export interface RuleResult {
-  detail: Detail;
+  detail: Detail1;
   fields: Fields1;
   name: Name2;
   passed: Passed;
@@ -271,11 +303,11 @@ export interface Validation {
   expected: Expected;
   failing_fields?: FailingFields;
   fields: Fields3;
-  label: Label;
+  label: Label1;
   reason: Reason1;
   rule: Rule;
   severity: Severity;
-  status: Status;
+  status: Status1;
   suggestion: Suggestion;
   tried?: Tried;
 }

@@ -1,25 +1,30 @@
 import { useEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
+import { useAccount } from '../account-context'
 import { routeHref, routeTitle } from '../router'
 import type { Route } from '../router'
 import { useTheme } from '../theme'
+import { PersonIcon } from './Icons'
 import { Link } from './Link'
 import { Logo } from './Logo'
 
 const NAV: { route: Route; label: string }[] = [
   { route: { name: 'overview' }, label: 'Home' },
   { route: { name: 'upload' }, label: 'Check Invoice' },
+  { route: { name: 'dashboard' }, label: 'Dashboard' },
   { route: { name: 'history' }, label: 'History' },
 ]
 
 // An open result belongs to the history; a tool belongs to "More tools".
 const section = (route: Route): Route['name'] => {
   if (route.name === 'doc' || route.name === 'details') return 'history'
+  if (route.name === 'team' || route.name === 'audit') return 'team'
   return NAV.some((n) => n.route.name === route.name) ? route.name : 'more'
 }
 
 export function Shell({ route, children }: { route: Route; children: ReactNode }) {
   const [theme, toggleTheme] = useTheme()
+  const { session, team } = useAccount()
   const main = useRef<HTMLElement>(null)
   const arrived = useRef(false)
   const key = route.name === 'doc' || route.name === 'details' ? `${route.name}/${route.id}` : route.name
@@ -33,6 +38,8 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
   }, [key, title])
 
   const active = section(route)
+  const shared = team?.space === 'organization' ? team.organization?.name : null
+  const account = shared ?? session?.email ?? (session?.available && !session.signed_in ? 'Sign In' : 'Organization')
   return (
     <div className="shell">
       <a className="skip-link" href="#main" onClick={(e) => { e.preventDefault(); main.current?.focus() }}>Skip to content</a>
@@ -48,6 +55,10 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
               ))}
             </ul>
           </nav>
+          <a href={routeHref({ name: 'team' })} className="account-link" aria-current={active === 'team' ? 'page' : undefined}>
+            <PersonIcon /><span>{account}</span>
+            {team?.organization?.state === 'invited' && <span className="account-new">Invitation</span>}
+          </a>
         </div>
       </header>
       <main id="main" ref={main} tabIndex={-1}>

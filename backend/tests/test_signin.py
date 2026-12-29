@@ -89,7 +89,7 @@ def test_signing_in_gives_a_session_and_the_secret_goes_only_to_google(app, goog
     client = browser(app)
     assert client.get("/api/session").json() == {"available": True, "signed_in": False, "email": None, "sign_in_url": f"{ORIGIN}/api/session/google"}
     response = sign_in(client, google)
-    assert response.status_code == 302 and response.headers["location"] == f"{ORIGIN}/#/profile"
+    assert response.status_code == 302 and response.headers["location"] == f"{ORIGIN}/#/team"
     [(address, form)] = google.asked
     assert address == "https://oauth2.googleapis.com/token" and form["client_secret"] == ENV["VERIX_GOOGLE_CLIENT_SECRET"]
     assert form["grant_type"] == "authorization_code" and form["code"] == "c-1"
@@ -132,7 +132,7 @@ def test_signing_out_ends_access_in_this_browser_only(app, google):
     assert len(client.get("/api/documents").json()) == 1
 
 
-FAILED = f"{ORIGIN}/?signin=failed#/profile"
+FAILED = f"{ORIGIN}/?signin=failed#/team"
 
 
 @pytest.mark.parametrize("claims", [
@@ -172,7 +172,7 @@ def test_cancelling_at_google_says_so(app, google):
     client = browser(app)
     start(client, google)
     response = client.get("/api/session/google/callback", params={"error": "access_denied", "state": "x"})
-    assert response.headers["location"] == f"{ORIGIN}/?signin=cancelled#/profile"
+    assert response.headers["location"] == f"{ORIGIN}/?signin=cancelled#/team"
 
 
 @pytest.mark.parametrize("status", [400, 500])

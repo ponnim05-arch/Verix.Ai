@@ -26,9 +26,10 @@ from app import assistant, business, business_export, direct, dossier, gst, insi
 from app.embed import embed_names
 from app.events import iso_utc
 from app.currency import CODES
+from app.audit import Trail
 from app.db import DocumentSummary, StorageUnavailable, Store
 from app.export import to_csv
-from app.forensics.model import Authenticity
+from app.forensics.model import Authenticity, described
 from app.forensics.report import render_authenticity
 from app.forensics.run import Settings as AuthenticitySettings
 from app.pdf_report import render_pdf
@@ -53,7 +54,11 @@ from app.recovery import NullVisionProvider, VisionProvider
 from app.samples import SAMPLE_NAMES, SAMPLES, render_sample
 from app.rules import check_gstin
 from app.schema import DocumentKind, DocumentResult
+from app.review import Reviews
 from app.storage import make_store
+from app.team import Teams, allowed
+from app.team_api import owner_of, settle_space, visible, who
+from app.team_api import register as register_team
 from app.vision import ErrorCollector, InvalidVisionSettings, make_provider, provider_from_request
 
 log = logging.getLogger("verix.api")
@@ -200,6 +205,8 @@ def create_app(
         history_max=history_max_from_env(os.environ), authenticity=AuthenticitySettings.from_env(os.environ),
     )
     app.state.jobs = runner
+    teams, trail, reviews = Teams(store), Trail(store), Reviews(store)
+    runner.trail = trail
     app.router.add_event_handler("shutdown", runner.shutdown)
     _sweep_stale_uploads(uploads)
     if inline_jobs:  # tests: deterministic, finished before create_app returns
@@ -217,6 +224,14 @@ def create_app(
         session = signin.read_session(vault, request.cookies.get(signin.SESSION_COOKIE, ""))
         request.state.session = session
         request.state.workspace = session["workspace"] if session else request.state.browser_workspace
+        try:
+            settle_space(request, teams)
+            permitted = request.state.role is None or allowed(
+                request.state.role, request.method, request.url.path,
+                lambda doc_id: owner_of(store, request.state.workspace, doc_id) == who(request),
+            )
+        except StorageUnavailable:  # raised here it would pass the exception handlers by
+            return JSONResponse({"detail": "Storage is unavailable. Try again shortly."}, status_code=503)
         declared = request.headers.get("content-length", "")
         if (
             request.method == "POST"
@@ -226,6 +241,8 @@ def create_app(
             and int(declared) > MAX_UPLOAD_BYTES + UPLOAD_OVERHEAD_BYTES
         ):  # refused before the body is read or spooled
             response = JSONResponse({"detail": "File is larger than 15 MB."}, status_code=413)
+        elif not permitted:
+            response = JSONResponse({"detail": "Your role in this organization does not allow this."}, status_code=403)
         else:
             response = await call_next(request)
         if minted:
@@ -305,6 +322,9 @@ def create_app(
                         raise HTTPException(409, FULL_MESSAGE)
                     stub = new_stub(doc_id, filename, section=section, content_hash=hashlib.sha256(data).hexdigest())
                     store.save(request.state.workspace, stub, png)
+                if request.state.role:
+                    store.save_records(request.state.workspace, "submission", [(doc_id, {"by": who(request)})])
+                trail.add(request.state.workspace, who(request), "uploaded", document=doc_id, sha256=stub.content_hash)
                 collector = ErrorCollector(provider, label)
                 vision = None if isinstance(provider, NullVisionProvider) else collector  # none: steps logged as skipped
                 handed_over = True  # submit takes over the temp file and the slot, whatever happens next
@@ -364,7 +384,7 @@ def create_app(
             raise HTTPException(404, "Sign-in is not set up on this server.")
 
         def back(outcome: str = "") -> RedirectResponse:
-            response = RedirectResponse(f"{google.public_url}/{outcome}#/profile", status_code=302)
+            response = RedirectResponse(f"{google.public_url}/{outcome}#/team", status_code=302)
             response.delete_cookie(signin.FLOW_COOKIE, path="/api/session")  # one answer per sign-in
             return response
 
@@ -380,6 +400,7 @@ def create_app(
             log.warning("sign-in failed: %s", exc)
             return back("?signin=failed")
         store.move(request.state.browser_workspace, signin.workspace_of(sub))
+        trail.absorb(request.state.browser_workspace, signin.workspace_of(sub))
         response = back()
         response.set_cookie(
             signin.SESSION_COOKIE, signin.session_cookie(vault, sub, email), max_age=signin.SESSION_SECONDS, path="/",
@@ -426,11 +447,14 @@ def create_app(
 
     @app.get("/api/documents")
     def list_documents(request: Request) -> list[DocumentSummary]:
-        return store.list(request.state.workspace)
+        shown = visible(request, store)
+        return [s for s in store.list(request.state.workspace) if shown(s.id)]
 
     @app.delete("/api/documents")
     def delete_all_documents(request: Request) -> dict:
-        return {"deleted": store.delete_all(request.state.workspace)}
+        deleted = store.delete_all(request.state.workspace)
+        trail.add(request.state.workspace, who(request), "all_deleted", detail=f"{deleted} invoice(s)")
+        return {"deleted": deleted}
 
     @app.get("/api/stats")
     def stats(request: Request) -> dict:
@@ -445,8 +469,13 @@ def create_app(
 
     @app.delete("/api/documents/{doc_id}", status_code=204)
     def delete_document(request: Request, doc_id: str) -> Response:
+        try:
+            found = store.get(request.state.workspace, doc_id)
+        except StorageUnavailable:  # a damaged row can still be deleted
+            found = None
         if not store.delete(request.state.workspace, doc_id):
             raise HTTPException(404, "Document not found.")
+        trail.add(request.state.workspace, who(request), "deleted", document=doc_id, sha256=found.content_hash if found else None)
         return Response(status_code=204)
 
     @app.put("/api/documents/{doc_id}/business", status_code=204)
@@ -756,19 +785,43 @@ def create_app(
         if data is None:
             raise HTTPException(404, "This document has no authenticity check. Upload the original file again to have it checked.")
         try:
-            return Authenticity.model_validate(data)
+            return described(Authenticity.model_validate(data))
         except ValueError as exc:  # pydantic.ValidationError
             raise StorageUnavailable("Stored report could not be loaded") from exc
 
     @app.get("/api/authenticity")
     def list_authenticity(request: Request) -> list[dict]:
-        """The verdict on every checked document, for the library and the history page."""
+        """One line per checked invoice, for the history, the library and the dashboard: every figure there is counted from these."""
+        workspace, shown = request.state.workspace, visible(request, store)
         keep = ("verdict", "headline", "risk_points", "analysed_at")
-        return [{"id": i, **{k: d.get(k) for k in keep}} for i, d in store.records(request.state.workspace, "authenticity")]
+        entries, decided = {e.id: e for e in store.entries(workspace)}, reviews.statuses(workspace)
+        sent = {i: d.get("by") for i, d in store.records(workspace, "submission")}
+        rows = []
+        for i, d in store.records(workspace, "authenticity"):
+            entry = entries.get(i)
+            if entry is None or not shown(i):
+                continue
+            rows.append({
+                "id": i, **{k: d.get(k) for k in keep}, "filename": entry.filename, "created_at": entry.created_at, "number": entry.number,
+                "seller": entry.seller, "total": entry.total, "currency": entry.currency, "review": decided.get(i, "none"), "sent_by": sent.get(i),
+            })
+        return rows
 
     @app.get("/api/documents/{doc_id}/authenticity")
     def get_authenticity(request: Request, doc_id: str) -> Authenticity:
         return load_authenticity(request.state.workspace, doc_id)
+
+    def render_report(workspace: str, result: DocumentResult, report: Authenticity) -> tuple[bytes, dict[str, bytes]]:
+        pictures = {k: base64.b64decode(v) for k, v in (store.record(workspace, "evidence", result.id) or {}).items()}
+        entries = [e.model_dump() for e in reviews.get(workspace, result.id).entries]
+        return render_authenticity(report, result, store.image_bytes(workspace, result.id), pictures, entries), pictures
+
+    register_team(app, store, teams, trail, reviews, load_authenticity, render_report, _is_https)
+
+    @app.get("/api/status")
+    def service_status() -> dict:
+        """Which optional parts this server has. A part that is missing shows as "Not available" in every result."""
+        return {"parts": runner.authenticity.parts()}
 
     @app.get("/api/documents/{doc_id}/authenticity/report")
     def authenticity_report(request: Request, doc_id: str) -> Response:
@@ -777,8 +830,8 @@ def create_app(
         result = store.get(workspace, doc_id)
         if result is None:
             raise HTTPException(404, "Document not found.")
-        pictures = {k: base64.b64decode(v) for k, v in (store.record(workspace, "evidence", doc_id) or {}).items()}
-        body = render_authenticity(report, result, store.image_bytes(workspace, doc_id), pictures)
+        body, _ = render_report(workspace, result, report)
+        trail.add(workspace, who(request), "report_downloaded", document=doc_id, sha256=result.content_hash)
         return Response(content=body, media_type="application/pdf", headers={
             "Content-Disposition": f'attachment; filename="verix-authenticity-{doc_id[:8]}.pdf"',
         })

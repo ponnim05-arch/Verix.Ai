@@ -1,15 +1,22 @@
 import { expect, it } from 'vitest'
 import type { DocumentResult } from '../types'
-import { EDITING_STARTED, stageOf } from './progress'
+import { failedChecks, STAGES, STARTED, stageOf } from './progress'
 
 type Events = NonNullable<DocumentResult['events']>
-const event = (kind: Events[number]['kind'], message: string, field: string | null = null): Events[number] => ({ at: 't', kind, message, field })
+const event = (message: string, kind: Events[number]['kind'] = 'rule'): Events[number] => ({ at: 't', kind, message, field: null })
 
-it('moves through the three stages on the job’s own events, and never ahead of them', () => {
+it('moves through the six stages on the server’s own lines, and never ahead of them', () => {
+  expect(STAGES).toHaveLength(STARTED.length + 1)
   expect(stageOf(null)).toBe(0)
-  expect(stageOf({ events: [event('upload', 'Uploaded'), event('ocr', 'Reading the page')] })).toBe(0)
-  const reading = [event('ocr', 'Total read', 'total')]
-  expect(stageOf({ events: reading })).toBe(1)
-  expect(stageOf({ events: [...reading, event('rule', 'Totals -> passed')] })).toBe(1)
-  expect(stageOf({ events: [...reading, event('rule', EDITING_STARTED)] })).toBe(2)
+  const events = [event('Uploaded', 'upload'), event('Total read', 'ocr'), event('Totals -> passed')]
+  expect(stageOf({ events })).toBe(0)
+  STARTED.forEach((line, i) => {
+    events.push(event(line))
+    expect(stageOf({ events })).toBe(i + 1)
+  })
+})
+
+it('names a check that broke off', () => {
+  expect(failedChecks({ events: [event('QR code and IRN: this check failed. The other checks went on.'), event(STARTED[0])] })).toEqual(['QR code and IRN'])
+  expect(failedChecks(null)).toEqual([])
 })

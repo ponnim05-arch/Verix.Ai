@@ -1,6 +1,7 @@
 import type {
-  Authenticity, BusinessEntry, BusinessReport, DocumentKind, DocumentSummary, Expense, ExportFormat, GstAnswer, ImportResult,
-  Insight, RecordsAnswer, Profile, ProfitReport, Sample, SearchResult, Section, Session, Stats, VerdictSummary,
+  AuditLine, AuditTrail, Authenticity, BusinessEntry, BusinessReport, DocumentKind, DocumentSummary, Expense, ExportFormat, GstAnswer, ImportResult,
+  Decision, Insight, RecordsAnswer, Profile, ProfitReport, Review, ReviewView, Role, Sample, SearchResult, Section, ServiceParts, Session, Stats, Team,
+  VerdictSummary,
 } from './apitypes'
 import { loadSettings, visionHeaders } from './settings'
 import type { DocumentResult, Processing as ProcessingState } from './types'
@@ -86,6 +87,27 @@ export async function uploadDocument(file: File, section?: Section): Promise<Sta
   return json('/api/documents', { method: 'POST', body: form, headers: visionHeaders(loadSettings()) })
 }
 
+// The same upload with its progress (0 to 1, of the bytes really sent). fetch cannot report that, so this one uses XMLHttpRequest.
+export async function sendDocument(file: File, onProgress: (share: number) => void): Promise<StartedJob> {
+  if (firstRequest !== null) await firstRequest
+  else await getSession() // the workspace cookie must be there first
+  const form = new FormData()
+  form.append('file', file)
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest()
+    request.open('POST', '/api/documents')
+    for (const [name, value] of Object.entries(visionHeaders(loadSettings()))) request.setRequestHeader(name, value)
+    request.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total)
+    request.onerror = () => reject(new ApiError('Could not reach the server. Check your connection and try again.', 0))
+    request.onload = () => {
+      const response = new Response(request.responseText, { status: request.status, headers: { 'Retry-After': request.getResponseHeader('Retry-After') ?? '' } })
+      if (response.ok) response.json().then(resolve, reject)
+      else failure(response).then(reject, reject)
+    }
+    request.send(form)
+  })
+}
+
 export const listDocuments = (): Promise<DocumentSummary[]> => json('/api/documents')
 
 export const getStats = (): Promise<Stats> => json('/api/stats')
@@ -111,12 +133,16 @@ export const evidenceUrl = (id: string, name: string) => `/api/documents/${id}/e
 
 export const authenticityReportUrl = (id: string) => `/api/documents/${id}/authenticity/report`
 
+export const evidencePackUrl = (id: string) => `/api/documents/${id}/authenticity/evidence-pack`
+
+export const getServiceParts = async (): Promise<ServiceParts> => (await json<{ parts: ServiceParts }>('/api/status')).parts
+
 export const exportUrl = (format: ExportFormat, id?: string) =>
   id ? `/api/documents/${id}/export?format=${format}` : `/api/export?format=${format}`
 
 // The report as a file, fetched in the page so a failure can be explained (a bare download link fails silently). The file
 // name is the server's when it is a plain name; anything with a path in it is replaced.
-export async function fetchExport(format: ExportFormat, url: string): Promise<{ blob: Blob; filename: string }> {
+export async function fetchExport(format: ExportFormat | 'zip', url: string): Promise<{ blob: Blob; filename: string }> {
   const response = await send(url)
   const named = /filename="?([^";]+)"?/.exec(response.headers.get('Content-Disposition') ?? '')?.[1]
   const safe = named && /^[A-Za-z0-9._-]+$/.test(named) && !named.includes('..') ? named : `verix-report.${format}`
@@ -191,5 +217,23 @@ export async function deleteExpense(id: string): Promise<void> {
 
 // A question goes with the person's own AI key, exactly like an upload; the server uses it for this call only.
 export const askBusiness = (question: string): Promise<RecordsAnswer> => json('/api/business/ask', post({ question }, visionHeaders(loadSettings())))
+
+// --- reviews, the audit trail and the organization
+export const getReview = (id: string): Promise<ReviewView> => json(`/api/documents/${id}/review`)
+export const decideReview = (id: string, decision: Decision, note: string): Promise<Review> => json(`/api/documents/${id}/review`, post({ decision, note }))
+export const requestReview = (id: string, note: string): Promise<Review> => json(`/api/documents/${id}/review/request`, post({ note }))
+export const getAudit = (): Promise<AuditTrail> => json('/api/audit')
+export const getDocumentAudit = (id: string): Promise<AuditLine[]> => json(`/api/documents/${id}/audit`)
+export const auditCsvUrl = '/api/audit?format=csv'
+export const getTeam = (): Promise<Team> => json('/api/team')
+export const createTeam = (name: string): Promise<Team> => json('/api/team', post({ name }))
+export const answerInvitation = (accept: boolean): Promise<Team> => json('/api/team/invitation', post({ accept }))
+export const inviteMember = (email: string, role: Role): Promise<Team> => json('/api/team/members', post({ email, role }))
+export const changeRole = (email: string, role: Role): Promise<Team> => json(`/api/team/members/${encodeURIComponent(email)}`, put({ role }))
+export const removeMember = (email: string): Promise<Team> => json(`/api/team/members/${encodeURIComponent(email)}`, { method: 'DELETE' })
+export async function chooseSpace(space: Team['space']): Promise<void> {
+  await send('/api/team/space', put({ space }))
+}
+
 export const askGst = (question: string): Promise<GstAnswer> => json('/api/gst/ask', post({ question }, visionHeaders(loadSettings())))
 export const searchInvoices = (question: string): Promise<SearchResult> => json('/api/business/search', post({ question }))

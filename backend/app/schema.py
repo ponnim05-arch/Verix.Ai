@@ -190,6 +190,25 @@ class Item(_Model):
     sure: bool = True  # False: the name was hard to read (the numbers are checked either way)
 
 
+class Detail(_Model):
+    """A further printed detail (see app.details): what was read first, and the value only when something proves it."""
+
+    field: Literal["customer_gstin", "customer_address", "due_date", "cgst", "sgst", "igst", "amount_in_words", "bank_name", "bank_account", "ifsc"]
+    label: str
+    original_value: str
+    value: str | None  # None unless confirmed
+    status: Literal["confirmed", "unsure"]
+    note: str  # what confirms it, or why it is unsure
+    action: str | None = None  # how the value was got when the first reading was not it
+    source: Source | None = None
+
+    @model_validator(mode="after")
+    def _only_confirmed_has_a_value(self) -> "Detail":
+        if (self.status == "confirmed") != (self.value is not None):
+            raise ValueError("a detail has a value exactly when it is confirmed")
+        return self
+
+
 class DocumentResult(_Model):
     id: str
     filename: str
@@ -206,6 +225,7 @@ class DocumentResult(_Model):
     currency: str | None = None  # ISO code, "mixed", or None when the page does not say (see app.currency)
     items: list[Item] = Field(default_factory=list)  # only a list that adds up is kept
     items_note: str | None = None  # why there is no item list
+    details: list[Detail] = Field(default_factory=list)  # further printed details, never used to verify a main field
     content_hash: str | None = None  # SHA-256 of the uploaded file: the same file twice is one invoice
     outcome: Literal["processing", "complete", "partial", "failed"] | None = None  # derived
     summary: Summary | None = None  # derived

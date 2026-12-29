@@ -44,7 +44,11 @@ log = logging.getLogger("verix.jobs")
 FAILED_WARNING = "Processing failed. The document could not be read."
 OCR_UNAVAILABLE_WARNING = "Text recognition is unavailable on the server."
 HISTORY_WARNING = "Earlier documents could not be consulted, so nothing was filled from history."
-EDITING_STARTED = "Looking for signs of editing"  # read by frontend/src/lib/progress.ts
+# The parts of the check, written as each one really starts. The web page shows its stages from these lines (frontend/src/lib/progress.ts).
+STAGES = {
+    "structure": "Examining the PDF and image structure", "manipulation": "Looking for signs of editing", "consistency": "Checking that the invoice agrees with itself",
+    "gst_qr": "Checking the GST number and QR code", "report": "Preparing the report",
+}
 AUTHENTICITY_WARNING = "The authenticity check could not be completed for this document."
 RETRY_MESSAGE = "Retried automatically after a related document arrived"
 RETRY_LIMIT = 20  # documents looked at per arrival
@@ -120,6 +124,7 @@ class JobRunner:
         self.authenticity = authenticity or forensics.Settings()
         self.store, self.limits, self.inline, self.slots = store, limits, inline, slots
         self.uploads, self.history_max, self.now = Path(uploads), history_max, now
+        self.trail = None  # an app.audit.Trail, set by the server
         self._active: set[str] = set()
         self._lock = threading.Lock()
         self._stopping = threading.Event()
@@ -296,8 +301,11 @@ class JobRunner:
         """Look for tampering on the original upload, before it is deleted, and store the report. Returns the warnings for the
         document: when this fails the invoice is still read, but never shown as checked."""
         words, layer = read
-        progress.push(Event(at=iso_utc(self.now()), kind="rule", message=EDITING_STARTED))
-        progress.flush()  # the web page moves to its last step on this line
+
+        def stage(name: str) -> None:
+            progress.push(Event(at=iso_utc(self.now()), kind="rule", message=STAGES[name]))
+            progress.flush()  # the web page moves on with this line
+
         try:
             try:
                 others = self.store.entries(workspace)
@@ -306,17 +314,32 @@ class JobRunner:
                 others = []
             report, pictures = forensics.analyse(
                 path.read_bytes() if path else None, result.filename, result, loaded=loaded, words=words, layer=layer,
-                others=others, settings=self.authenticity, now=self.now(),
+                others=others, settings=self.authenticity, now=self.now(), stage=stage,
             )
+            stage("report")
+            for check in report.checks:
+                if check.summary == forensics.BROKEN:
+                    progress.push(Event(at=iso_utc(self.now()), kind="rule", message=f"{check.label}: this check failed. The other checks went on."))
             if pictures:
                 images = {name: base64.b64encode(raw).decode() for name, raw in pictures.items()}
                 self.store.save_records(workspace, "evidence", [(result.id, images)])
             self.store.save_records(workspace, "authenticity", [(result.id, report.model_dump(mode="json"))])
         except Exception as exc:  # the class only: a message can carry text of the invoice
             log.error("authenticity check failed: %s", type(exc).__name__)
+            self._note(workspace, "check_failed", result)
             return [AUTHENTICITY_WARNING]
+        self._note(workspace, "checked", result, VERDICTS[report.verdict])
         progress.push(Event(at=iso_utc(self.now()), kind="rule", message=f"Authenticity check -> {VERDICTS[report.verdict]}"))
         return []
+
+    def _note(self, workspace: str, action: str, result: DocumentResult, detail: str = "") -> None:
+        """A line in the audit trail. A trail that cannot be written does not stop the check."""
+        if self.trail is None:
+            return
+        try:
+            self.trail.add(workspace, "VERIX", action, document=result.id, sha256=result.content_hash, detail=detail)
+        except Exception as exc:
+            log.warning("could not write the audit trail: %s", type(exc).__name__)
 
     def _fail(self, workspace: str, doc_id: str, warning: str, unfinished_only: bool = False) -> None:
         """Mark the document failed, even when its stored result can no longer be read. `unfinished_only`: leave a

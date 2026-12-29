@@ -18,7 +18,7 @@ import cv2
 import numpy as np
 from PIL import ExifTags, Image
 
-from app.forensics.model import Finding, Outcome, flagged
+from app.forensics.model import Finding, Moment, Outcome, flagged
 from app.forensics.text import core, overlap, value_kind
 from app.ocr import Word
 
@@ -84,6 +84,28 @@ def editor(data: bytes) -> tuple[dict[str, str], Outcome]:
     return facts, Outcome("image_editor", "passed", "The picture's details name no editing program." if facts else "The picture carries no details about how it was made. This is common.")
 
 
+def timeline(data: bytes) -> list[Moment]:
+    """When the picture's own details say it was taken and last saved. Any program can set them."""
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            exif = image.getexif()
+            taken, saved = exif.get_ifd(0x8769).get(0x9003), exif.get(0x0132)
+            camera, software = " ".join(str(exif.get(t) or "").strip("\x00 ") for t in (0x010F, 0x0110)).strip(), str(exif.get(0x0131) or "").strip("\x00 ")
+    except Exception:  # a picture without readable details has no history to show
+        return []
+    out = []
+    if taken:
+        out.append(Moment(at=_iso(str(taken)), what=f"The photo was taken{f' with {camera[:60]}' if camera else ''}.", source="Picture details"))
+    if saved and saved != taken:
+        out.append(Moment(at=_iso(str(saved)), what=f"It was last saved{f' with {software[:60]}' if software else ''}.", source="Picture details"))
+    return out
+
+
+def _iso(text: str) -> str | None:
+    m = re.match(r"(\d{4}):(\d{2}):(\d{2}) (\d{2}:\d{2}:\d{2})", text)
+    return f"{m[1]}-{m[2]}-{m[3]}T{m[4]}" if m else None
+
+
 # --- finding the values on the original image -------------------------------------------------------------------------
 
 def align(page: np.ndarray, original: np.ndarray) -> np.ndarray | None:
@@ -136,12 +158,14 @@ def values_on(words: list[Word], matrix: np.ndarray, shape: tuple) -> list[Value
 
 def _print(grey: np.ndarray, value: Value) -> Print | None:
     x0, y0, x1, y1 = value.box
-    crop = grey[y0:y1, x0:x1]
+    crop = grey[y0:y1, x0:x1].astype(np.float32)
     light, dark = np.percentile(crop, 90), np.percentile(crop, 2)
     if light - dark < 30:
         return None
     ink = crop < (light + dark) / 2
     rows, columns = np.where(ink.any(axis=1))[0], np.where(ink.any(axis=0))[0]
+    # only the print and its rim: with a loose box the blank paper around it made the same print look softer
+    crop, ink = (a[max(0, rows[0] - 2):rows[-1] + 3, max(0, columns[0] - 2):columns[-1] + 3] for a in (crop, ink))
     edges = np.hypot(cv2.Sobel(crop, cv2.CV_32F, 1, 0, ksize=3), cv2.Sobel(crop, cv2.CV_32F, 0, 1, ksize=3)) / 4 / (light - dark)
     return Print(
         value, (x0 + int(columns[0]), y0 + int(rows[0]), x0 + int(columns[-1]) + 1, y0 + int(rows[-1]) + 1),
@@ -152,14 +176,19 @@ def _print(grey: np.ndarray, value: Value) -> Print | None:
 def paper_map(grey: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """(where there is only paper, how far each pixel lies from its smoothed surroundings)."""
     light = cv2.morphologyEx(cv2.blur(grey, (3, 3)), cv2.MORPH_CLOSE, np.ones((25, 25), np.uint8))
-    ink = cv2.dilate((grey < light - 30).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
-    return ~ink, grey - cv2.GaussianBlur(grey, (0, 0), 1.5)
+    ink = cv2.dilate((cv2.subtract(light, grey) > 30).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+    rest = np.empty(grey.shape, np.float16)
+    for y in range(0, grey.shape[0], 512):  # in strips, with a margin for the blur: decimals of a whole photo take 100 MB
+        top = max(0, y - 16)
+        part = grey[top:y + 512 + 16].astype(np.float32)
+        rest[y:y + 512] = (part - cv2.GaussianBlur(part, (0, 0), 1.5))[y - top:y - top + 512]
+    return ~ink, rest
 
 
 def grain(paper: np.ndarray, rest: np.ndarray) -> float:
     """How grainy the plain paper is: 0 for a screenshot, about 0.5 to 3 for a photo or scan."""
     far = cv2.erode(paper.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
-    return float(rest[far].std()) if far.sum() > 500 else 0.0
+    return float(rest[far].astype(np.float32).std()) if far.sum() > 500 else 0.0
 
 
 def _gap(value: float, peers: list[float], floor: float) -> float:
@@ -247,7 +276,7 @@ def examine(original: np.ndarray, words: list[Word], page: np.ndarray, page_numb
     values = values_on(local, matrix, original.shape)
     if sum(v.value for v in values) < 2:
         return all_of("not_applicable", "Too few amounts could be read to compare them with each other.")
-    grey = cv2.cvtColor(original, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    grey = cv2.cvtColor(original, cv2.COLOR_BGR2GRAY)
     paper, rest = paper_map(grey)
     grainy = grain(paper, rest)
     prints = [p for v in values if (p := _print(grey, v))]

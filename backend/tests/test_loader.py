@@ -80,19 +80,18 @@ def test_a_long_pdf_renders_only_the_pages_it_reads_but_counts_all(tmp_path, mon
     assert rendered == [0, 1, 2, 59]  # never all 60
 
 
-def test_oversized_pdf_page_is_rejected_before_rendering(tmp_path):
+def test_a_poster_size_pdf_page_is_drawn_smaller_instead_of_refused(tmp_path):
     import pymupdf
 
     pdf = tmp_path / "huge.pdf"
     with pymupdf.open() as doc:
         doc.new_page(width=14400, height=14400)  # 200 inches square
         doc.save(pdf)
-    with pytest.raises(UnsupportedDocument, match="too large"):
-        load_first_page(pdf)
+    assert max(load_first_page(pdf).image.shape) <= 4000
 
 
 def test_oversized_image_is_rejected_before_decoding(invoice_png, monkeypatch):
-    monkeypatch.setattr(loader, "MAX_PIXELS", 1_000_000)
+    monkeypatch.setattr(loader, "MAX_PNG_PIXELS", 1_000_000)
     with pytest.raises(UnsupportedDocument, match="too large"):
         load_first_page(invoice_png)
 
@@ -105,12 +104,39 @@ def test_the_pixel_cap_is_16_megapixels():
     assert loader.MAX_SIDE == 4000
 
 
-def test_a_blank_6300_square_png_is_rejected_before_decoding(tmp_path, monkeypatch):
+@pytest.mark.parametrize("name", ["big.jpg", "big.png"])
+def test_a_35_megapixel_scan_is_opened_smaller_instead_of_refused(tmp_path, name):
+    import cv2
+    import numpy as np
+
+    page = np.full((7016, 4961, 3), 255, np.uint8)
+    page[1000:1100, 500:4000] = 0
+    path = tmp_path / name
+    cv2.imwrite(str(path), page)
+    image = load_first_page(path).image
+    height, width = image.shape[:2]
+    assert height * width <= loader.MAX_PHOTO_PIXELS + 5000
+    assert height / width == pytest.approx(7016 / 4961, abs=0.01)
+    assert image.min() < 30  # the print is still there
+
+
+def test_the_light_is_evened_in_strips_exactly_as_in_one_go():
+    import numpy as np
+
+    from app.ocr import lift
+
+    rng = np.random.default_rng(1)
+    image, paper = rng.integers(0, 256, (700, 90, 3), np.uint8), rng.integers(100, 256, (700, 90), np.uint8)
+    whole = np.clip((image.astype(np.float32) * (255.0 / paper.astype(np.float32))[:, :, None] - 20) * (255.0 / 199), 0, 255).astype(np.uint8)
+    assert np.array_equal(lift(image, paper, 20, 219), whole)
+
+
+def test_a_blank_7000_square_png_is_rejected_before_decoding(tmp_path, monkeypatch):
     import cv2
     import numpy as np
 
     path = tmp_path / "blank.png"
-    cv2.imwrite(str(path), np.full((6300, 6300, 3), 255, np.uint8))
+    cv2.imwrite(str(path), np.full((7000, 7000, 3), 255, np.uint8))
     decoded = []
     monkeypatch.setattr(cv2, "imdecode", lambda *a, **k: decoded.append(1))
     with pytest.raises(UnsupportedDocument, match="too large"):
@@ -138,7 +164,8 @@ def test_a_large_pdf_page_is_downscaled_too(tmp_path):
 
     pdf = tmp_path / "a3.pdf"
     with pymupdf.open() as doc:
-        doc.new_page(width=17 * 72, height=22 * 72)  # 3400 x 4400 px at 200 dpi, 15 MP
+        page = doc.new_page(width=17 * 72, height=22 * 72)  # 3400 x 4400 px at 200 dpi, 15 MP
+        page.insert_text((100, 100), "INVOICE")  # drawn text, not a scan
         doc.save(pdf)
     image = load_first_page(pdf).image
     assert max(image.shape[:2]) == 4000

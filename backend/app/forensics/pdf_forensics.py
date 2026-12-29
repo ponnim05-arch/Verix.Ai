@@ -13,7 +13,7 @@ import numpy as np
 import pymupdf
 from defusedxml import ElementTree
 
-from app.forensics.model import Finding, Outcome, flagged
+from app.forensics.model import Finding, Moment, Outcome, flagged
 from app.forensics.text import as_date, core, digits, overlap, value_kind
 from app.loader import LoadedPage, page_indices, pdf_render_scale
 
@@ -197,6 +197,104 @@ def annotations(doc: pymupdf.Document, pages: list[int], views: list[PageView], 
     return flagged("pdf_annotations", f"{len(findings)} note(s) on the page.", findings[:12]), boxes
 
 
+def _off_layers(doc: pymupdf.Document) -> dict[str, int]:
+    """The layers that are switched off when the file is opened: name -> number."""
+    return {str(info.get("name") or "unnamed"): xref for xref, info in (doc.get_ocgs() or {}).items() if not info.get("on", True)}
+
+
+def layers(data: bytes, doc: pymupdf.Document, views: list[PageView], digital: bool, place: Placer) -> Outcome:
+    """Values on a layer that is switched off, and values drawn as invisible text on a page that otherwise shows its text."""
+    findings: list[Finding] = []
+    off = _off_layers(doc)
+    if off:
+        with pymupdf.open(stream=data, filetype="pdf") as copy:
+            copy.set_layer(-1, basestate="ON", on=[*off.values()], off=[])
+            opened = copy.tobytes()  # which layers show is settled when a file is opened, so the change needs a new file
+        with pymupdf.open(stream=opened, filetype="pdf") as shown:
+            for page in views:
+                seen = {(core(t.text), round(t.box[0]), round(t.box[1])) for t in page.visible}
+                extra = [w for w in _words(shown[page.number - 1]) if value_kind(w[0]) and (core(w[0]), round(w[1][0]), round(w[1][1])) not in seen]
+                printed_values = {digits(t.text) for t in page.visible if value_kind(t.text)}
+                other = [w for w in extra if digits(w[0]) not in printed_values]
+                if other:
+                    findings.append(Finding(
+                        check="pdf_layers", strength="moderate", title="A hidden layer holds other values",
+                        detail=f"The layer “{', '.join(off)[:80]}” is switched off. It shows " + ", ".join(f"“{core(t)}”" for t, _ in other[:4]) + ".",
+                        before=core(other[0][0]), **place(page.number, other[0][1]),
+                    ))
+    if digital:
+        for page in views:
+            shown_values = {digits(t.text) for t in page.visible}
+            unseen = [t for t in _joined(tokens(doc[page.number - 1])) if t.invisible and value_kind(t.text) in ("amount", "date") and digits(t.text) not in shown_values]
+            if unseen:
+                findings.append(Finding(
+                    check="pdf_layers", strength="weak", title="The page holds values that cannot be seen",
+                    detail="Drawn as invisible text: " + ", ".join(f"“{core(t.text)}”" for t in unseen[:4]) + ".",
+                    before=core(unseen[0].text), **place(page.number, unseen[0].box),
+                ))
+    if findings:
+        return flagged("pdf_layers", "The file holds values that the page does not show.", findings[:6])
+    return Outcome("pdf_layers", "passed", "No hidden layer or invisible text holds another value." + (f" ({len(off)} layer(s) are switched off.)" if off else ""))
+
+
+_PDF_DATE = re.compile(r"D:(\d{4})(\d{2})(\d{2})(?:(\d{2})(\d{2})(\d{2})?)?(Z|[+-]\d{2}'?\d{2})?")
+_STEP = "{http://ns.adobe.com/xap/1.0/sType/ResourceEvent#}"
+
+
+def _iso(text: str | None) -> str | None:
+    m = _PDF_DATE.search(text or "")
+    if not m:
+        return None
+    zone = {None: "", "Z": "Z"}.get(m[7], None)
+    zone = f"{m[7][:3]}:{m[7][-2:]}" if zone is None and m[7] else zone or ""
+    return f"{m[1]}-{m[2]}-{m[3]}" + (f"T{m[4]}:{m[5]}:{m[6] or '00'}{zone}" if m[4] else "")
+
+
+def _plain_date(text: str) -> str:
+    """D:20261228103921+00'00' as 2026-12-28 10:39; every other text as it is."""
+    return (_iso(text) or text)[:16].replace("T", " ") if text.startswith("D:") else text
+
+
+def _steps(xmp: str) -> list[dict[str, str]]:
+    """The history some design programs write into the file: one entry per save, with action, when and softwareAgent."""
+    try:
+        root = ElementTree.fromstring(xmp[xmp.index("<"):xmp.rindex(">") + 1].encode()) if xmp and len(xmp) < MAX_XML else None
+    except (ElementTree.ParseError, ValueError):  # damaged: the line is left out
+        return []
+    out = []
+    for node in root.iter() if root is not None else ():
+        entry = {k.removeprefix(_STEP): v for k, v in node.attrib.items() if k.startswith(_STEP)}
+        entry |= {c.tag.removeprefix(_STEP): (c.text or "").strip() for c in node if isinstance(c.tag, str) and c.tag.startswith(_STEP)}
+        if entry.get("action"):
+            out.append({k: v[:100] for k, v in entry.items()})
+    return out[:12]
+
+
+def timeline(data: bytes, doc: pymupdf.Document) -> list[Moment]:
+    """What the file says happened to it. The dates are the file's own words: any program can set them."""
+    meta = doc.metadata or {}
+    with_ = {k: f" with {str(meta[v])[:80]}" if meta.get(v) else "" for k, v in (("made", "creator"), ("pdf", "producer"))}
+    out = []
+    if meta.get("creationDate"):
+        out.append(Moment(at=_iso(meta["creationDate"]), what=f"The file was created{with_['made'] or with_['pdf']}.", source="PDF details"))
+    for step in _steps(doc.get_xml_metadata() or ""):
+        agent = f" with {step['softwareAgent']}" if step.get("softwareAgent") else ""
+        out.append(Moment(at=step.get("when") or None, what=f"{step['action'].capitalize()}{agent}.", source="PDF history"))
+    count = len(versions(data)) + 1
+    if count > 1:
+        out.append(Moment(at=None, what=f"It was saved again {'once' if count == 2 else f'{count - 1} times'} and still holds {'its earlier version' if count == 2 else 'its earlier versions'}.", source="File structure"))
+    if meta.get("modDate") and meta.get("modDate") != meta.get("creationDate"):
+        out.append(Moment(at=_iso(meta["modDate"]), what=f"It was last changed{with_['pdf']}.", source="PDF details"))
+    try:
+        for widget in (w for page in doc for w in page.widgets() if w.field_type == pymupdf.PDF_WIDGET_TYPE_SIGNATURE):
+            signed = re.search(r"/M\s*\((D:[^)]*)\)", doc.xref_object(int(doc.xref_get_key(widget.xref, "V")[1].split()[0])))
+            if signed:
+                out.append(Moment(at=_iso(signed[1]), what="It was digitally signed.", source="Digital signature"))
+    except Exception:  # an unusual signature field: the line is left out
+        pass
+    return sorted(out, key=lambda m: (m.at is None, (m.at or "")[:19]))
+
+
 def _base(font: str) -> str:
     name = re.sub(r"^[A-Z]{6}\+", "", font)
     return re.sub(r"[-,\s]?(?:bold|italic|oblique|regular|roman|medium|light|semibold|mt|psmt|ps)+", "", name, flags=re.IGNORECASE).lower().strip("-, ")
@@ -306,7 +404,7 @@ def history(data: bytes, place: Placer) -> tuple[Outcome, tuple[int, int] | None
 
 def producer(doc: pymupdf.Document) -> tuple[dict[str, str], Outcome]:
     meta = doc.metadata or {}
-    facts = {name: str(meta[key])[:120] for name, key in (
+    facts = {name: _plain_date(str(meta[key]))[:120] for name, key in (
         ("Created with", "creator"), ("PDF made by", "producer"), ("Created", "creationDate"), ("Changed", "modDate"),
     ) if meta.get(key)}
     maker = f"{meta.get('creator') or ''} {meta.get('producer') or ''}".strip()

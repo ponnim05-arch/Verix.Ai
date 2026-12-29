@@ -6,3 +6,5 @@ export function checkFile(file: File): string | null {
   if (file.size > MAX_BYTES) return 'File is larger than 15 MB. Choose a smaller file or scan at a lower resolution.'
   return null
 }
+
+export const fileSize = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`)

@@ -1,4 +1,6 @@
-"""No route, setting or code path lets a person review, correct or re-run a field: the agent heals on its own."""
+"""No route, setting or code path lets a person review, correct or re-run a FIELD: the agent heals on its own.
+A person may record a decision about the RESULT of a check (app/review.py). That decision stands beside the automatic
+result and changes neither it nor any value."""
 
 import re
 from pathlib import Path
@@ -32,9 +34,10 @@ def test_recover_route_is_gone(client, body):
     assert response.status_code in (404, 405)
 
 
-def test_openapi_has_no_review_or_recover_path(client):
+def test_only_the_result_can_be_reviewed(client):
     paths = client.get("/openapi.json").json()["paths"]
-    assert paths and not [p for p in paths if "review" in p or "recover" in p]
+    assert not [p for p in paths if "recover" in p]
+    assert {p for p in paths if "review" in p} == {"/api/documents/{doc_id}/review", "/api/documents/{doc_id}/review/request"}
 
 
 def test_event_kind_review_is_gone():
@@ -69,6 +72,6 @@ def test_nothing_under_backend_app_mentions_the_review_workflow():
     assert found == ALLOWED
 
 
-def test_the_review_modules_are_gone():
-    for name in ("review", "suggest", "recovery_run"):
+def test_the_field_review_modules_are_gone():
+    for name in ("suggest", "recovery_run"):
         assert not (APP_DIR / f"{name}.py").exists()

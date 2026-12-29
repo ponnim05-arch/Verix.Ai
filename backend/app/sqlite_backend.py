@@ -66,8 +66,8 @@ LIST_ENTRIES = (
 GET_PROFILE = "SELECT data FROM profiles WHERE workspace = ?"
 PUT_PROFILE = "INSERT INTO profiles (workspace, data) VALUES (?, ?) ON CONFLICT (workspace) DO UPDATE SET data = excluded.data"
 DELETE_PROFILE = "DELETE FROM profiles WHERE workspace = ?"
-# Small encrypted records: kind = "product", "apart", "expense", "vector", "authenticity" (the report) or "evidence" (its
-# pictures); the last three have the document's id.
+# Small encrypted records: kind = "product", "apart", "expense", "vector", "authenticity" (the report) "evidence" (its
+# pictures), "review" or "submission" (who sent it): these have the document's id. Also "audit", "audit_head", "organization", "member".
 GET_RECORD = "SELECT id, data FROM records WHERE workspace = ? AND kind = ? AND id = ?"
 LIST_RECORDS = "SELECT id, data FROM records WHERE workspace = ? AND kind = ? ORDER BY id"
 PUT_RECORD = (
@@ -76,9 +76,11 @@ PUT_RECORD = (
 )
 DELETE_RECORD = "DELETE FROM records WHERE workspace = ? AND kind = ? AND id = ?"
 # Records that belong to one document (id = the document's) and go with it.
-DOCUMENT_RECORDS = ("vector", "authenticity", "evidence")
-DELETE_RECORDS = "DELETE FROM records WHERE workspace = ?"
-MOVE_RECORDS = "UPDATE OR REPLACE records SET workspace = ? WHERE workspace = ?"
+DOCUMENT_RECORDS = ("vector", "authenticity", "evidence", "review", "submission")
+# "Delete all" removes the invoices, not the organization they belonged to, nor the trail that says who deleted them.
+DELETE_RECORDS = "DELETE FROM records WHERE workspace = ? AND kind NOT IN ('organization', 'audit', 'audit_head')"
+# A trail is a chain and cannot be mixed into another one: app.audit adds its lines to the new one instead.
+MOVE_RECORDS = "UPDATE OR REPLACE records SET workspace = ? WHERE workspace = ? AND kind NOT IN ('audit', 'audit_head')"
 INSERT_DOCUMENT = (
     "INSERT INTO documents"
     " (id, workspace, filename, result, image, verified, healed, filled, not_recoverable, processing, facts)"

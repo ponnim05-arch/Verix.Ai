@@ -40,7 +40,7 @@ describe('DownloadLink', () => {
     vi.mocked(api.fetchExport).mockRejectedValue(new api.ApiError('Storage is unavailable. Try again in a moment.', 503))
     render(<DownloadLink format="pdf">Download PDF</DownloadLink>)
     await userEvent.click(screen.getByRole('link', { name: 'Download PDF' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('The PDF report could not be made. Storage is unavailable. Try again in a moment.')
+    expect(await screen.findByRole('alert')).toHaveTextContent('The PDF file could not be made. Storage is unavailable. Try again in a moment.')
   })
 
   it('ignores a second click while the report is being made', async () => {

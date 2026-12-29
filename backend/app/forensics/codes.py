@@ -161,6 +161,20 @@ def _against_page(fields: dict, printed: dict[str, str | None], where: dict) -> 
     return findings, agreed
 
 
+def signature_check(facts: QrFacts) -> Outcome:
+    """The portal's signature as a line of its own, so that "not verified" is never read as part of a pass."""
+    if facts.kind != "e_invoice":
+        return Outcome("qr_signature", "not_applicable", "There is no e-invoice QR code on the page.")
+    if facts.signature == "valid":
+        return Outcome("qr_signature", "passed", "The QR code was signed by the Invoice Registration Portal.")
+    if facts.signature == "invalid":
+        return flagged("qr_signature", "The QR code was not signed by the portal.", [Finding(
+            check="qr_signature", strength="strong", title="The e-invoice QR code was not signed by the portal",
+            detail="Its signature does not match any of the portal keys this server was given. A key newer than those would also fail.",
+        )])
+    return Outcome("qr_signature", "unavailable", "Verification unavailable: this server has no public key of the Invoice Registration Portal, so the signature was not verified.")
+
+
 def check(
     found: list[tuple[str, tuple]], damaged: bool, printed: dict[str, str | None], page_text: str, keys: list, place,
 ) -> tuple[Outcome, QrFacts]:
@@ -188,11 +202,6 @@ def check(
             valid = signed_by(text, keys)
             signature, note = ("valid", "Signed by the Invoice Registration Portal.") if valid else (
                 "invalid", "The signature does not match the configured portal certificates.")
-            if not valid:
-                findings.append(Finding(
-                    check="qr", strength="strong", title="The e-invoice QR code was not signed by the portal",
-                    detail="Its signature does not match any of the portal certificates this server was given. A certificate newer than those would also fail.", **where,
-                ))
         else:
             signature, note = "not_verified", "The portal's signature was not verified: this server has no portal certificate."
         facts = QrFacts(kind="e_invoice", signature=signature, note=note, fields=shown)

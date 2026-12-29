@@ -17,8 +17,12 @@ from app.straighten import straighten
 
 SUPPORTED_SUFFIXES = {".pdf", ".png", ".jpg", ".jpeg"}
 PDF_DPI = 200
-MAX_PIXELS = 16_000_000  # decoding cap; an A4 page at 200 dpi is about 3.9 million
+MAX_PIXELS = 16_000_000  # the most that is worked on at once; an A4 page at 200 dpi is about 3.9 million
+# A larger photo or scan is opened at a smaller size instead of being refused. A JPEG can be decoded at 1/2, 1/4 or 1/8, so it
+# may be large; a PNG has to be unpacked whole first. Above these the file is refused before anything is decoded.
+MAX_JPEG_PIXELS, MAX_PNG_PIXELS = 100_000_000, 40_000_000
 MAX_SIDE = 4000  # a larger accepted page is downscaled to this long side before OCR
+MAX_PHOTO_PIXELS = 8_000_000  # what is read of a photo or scan: A4 at 290 dpi. More only costs memory (a phone photo has 12 million)
 MAX_PAGES = 4  # an A4 page at 200 dpi is 3.9 MP: four fit under MAX_PIXELS
 _PAGES_KEY = "verix-pages"  # PNG text chunk of a stored stacked image: "top:number,...;page_count"
 
@@ -100,13 +104,13 @@ def load_first_page(path: Path) -> LoadedPage:
     return _load_image(path)
 
 
-def _fit(image: np.ndarray) -> np.ndarray:
-    """Downscale so the long side is at most MAX_SIDE. Done before OCR, so every bbox and the stored image agree."""
+def _fit(image: np.ndarray, pixels: int = MAX_PIXELS) -> np.ndarray:
+    """Downscale so the long side is at most MAX_SIDE and the area at most `pixels`. Done before OCR, so every bbox and the
+    stored image agree."""
     height, width = image.shape[:2]
-    longest = max(height, width)
-    if longest <= MAX_SIDE:
+    scale = min(1.0, MAX_SIDE / max(height, width), (pixels / (height * width)) ** 0.5)
+    if scale == 1.0:
         return image
-    scale = MAX_SIDE / longest
     size = (max(1, round(width * scale)), max(1, round(height * scale)))
     return cv2.resize(image, size, interpolation=cv2.INTER_AREA)
 
@@ -119,6 +123,28 @@ def pdf_render_scale(width_pt: float, height_pt: float) -> float:
     return scale * (MAX_SIDE / longest if longest > MAX_SIDE else 1.0)
 
 
+def decode_picture(data: bytes) -> np.ndarray | None:
+    """The pixels of a JPEG or PNG as BGR, at most MAX_PIXELS of them (a larger one is opened smaller). None when it is not a
+    picture. Raises UnsupportedDocument, before decoding, for one that is too large even for that."""
+    try:
+        with Image.open(io.BytesIO(data)) as header:  # reads the header only
+            (width, height), jpeg = header.size, header.format == "JPEG"
+    except Exception as exc:  # not an image Pillow understands, or a decompression bomb
+        raise UnsupportedDocument(f"cannot read image: {exc}") from exc
+    area = width * height
+    if area > (MAX_JPEG_PIXELS if jpeg else MAX_PNG_PIXELS):
+        raise _too_large(width, height)
+    how = cv2.IMREAD_COLOR
+    if jpeg and area > MAX_PIXELS:
+        how = next((f for n, f in ((4, cv2.IMREAD_REDUCED_COLOR_2), (16, cv2.IMREAD_REDUCED_COLOR_4)) if area / n <= MAX_PIXELS),
+                   cv2.IMREAD_REDUCED_COLOR_8)
+    image = cv2.imdecode(np.frombuffer(data, np.uint8), how)
+    if image is None or image.shape[0] * image.shape[1] <= MAX_PIXELS:
+        return image
+    scale = (MAX_PIXELS / area) ** 0.5
+    return cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+
+
 def _too_large(width: float, height: float) -> UnsupportedDocument:
     return UnsupportedDocument(
         f"page is too large to process ({width:.0f} x {height:.0f} pixels)", public=TOO_LARGE_MESSAGE
@@ -127,15 +153,7 @@ def _too_large(width: float, height: float) -> UnsupportedDocument:
 
 def _load_image(path: Path) -> LoadedPage:
     try:
-        with Image.open(path) as header:  # reads the header only
-            width, height = header.size
-    except Exception as exc:  # not an image Pillow understands, or a decompression bomb
-        raise UnsupportedDocument(f"cannot read image: {exc}") from exc
-    if width * height > MAX_PIXELS:
-        raise _too_large(width, height)
-    try:
-        data = np.frombuffer(path.read_bytes(), dtype=np.uint8)
-        image = cv2.imdecode(data, cv2.IMREAD_COLOR)
+        image = decode_picture(path.read_bytes())
     except (OSError, cv2.error) as exc:
         raise UnsupportedDocument(f"cannot read image: {exc}") from exc
     if image is None:
@@ -144,19 +162,24 @@ def _load_image(path: Path) -> LoadedPage:
     if stored:  # our own stacked image: already fitted and straightened, page by page
         tops, numbers, count = stored
         return LoadedPage(image, count, tops, numbers)
-    return LoadedPage(_fit(straighten(_fit(image))), 1)  # fit again: a levelled page is a little larger
+    return LoadedPage(_photo(image), 1)
+
+
+def _photo(image: np.ndarray) -> np.ndarray:
+    return _fit(straighten(_fit(image, MAX_PHOTO_PIXELS)), MAX_PHOTO_PIXELS)  # fit again: a levelled page is a little larger
 
 
 def _render(page) -> np.ndarray:
     scale = PDF_DPI / 72
-    width, height = page.rect.width * scale, page.rect.height * scale
-    if width * height > MAX_PIXELS:
-        raise _too_large(width, height)
-    pix = page.get_pixmap(dpi=PDF_DPI, colorspace=pymupdf.csRGB, alpha=False)
+    if page.rect.width * scale * page.rect.height * scale > MAX_PIXELS:  # a poster: drawn at the size it is read at
+        scale = pdf_render_scale(page.rect.width, page.rect.height)
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), colorspace=pymupdf.csRGB, alpha=False)
+    else:
+        pix = page.get_pixmap(dpi=PDF_DPI, colorspace=pymupdf.csRGB, alpha=False)
     rgb = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3)
     image = _fit(np.ascontiguousarray(rgb[:, :, ::-1]))
     if not page.get_text().strip():  # a scan: no text layer whose word boxes must stay on these pixels
-        image = _fit(straighten(image))
+        image = _photo(image)
     return image
 
 
@@ -174,11 +197,11 @@ def _load_pdf(path: Path) -> LoadedPage:
                 raise UnsupportedDocument("password-protected PDF")
             if doc.page_count == 0:
                 raise UnsupportedDocument("PDF has no pages")
-            pages: list[tuple[int, np.ndarray]] = [(1, _render(doc[0]))]  # too large a first page is refused
+            pages: list[tuple[int, np.ndarray]] = [(1, _render(doc[0]))]
             for index in page_indices(doc.page_count)[1:]:
                 try:
                     pages.append((index + 1, _render(doc[index])))
-                except UnsupportedDocument:  # an oversized later page is left out, and the warning says so
+                except Exception:  # a later page that cannot be drawn is left out, and the warning says so
                     continue
             # keep the whole stack under the pixel cap, dropping from the middle (first page and last matter most)
             while len(pages) > 1 and max(i.shape[1] for _, i in pages) * sum(i.shape[0] for _, i in pages) > MAX_PIXELS:

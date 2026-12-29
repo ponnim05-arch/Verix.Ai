@@ -32,7 +32,7 @@ async function finished(id: string): Promise<'done' | 'failed'> {
 export function BatchProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<BatchItem[]>([])
   const [finishedCount, setFinishedCount] = useState(0)
-  const queue = useRef<{ key: number; file: File; section: Section }[]>([])
+  const queue = useRef<{ key: number; file: File; section?: Section }[]>([])
   const running = useRef(false)
   const nextKey = useRef(1)
 
@@ -54,6 +54,7 @@ export function BatchProvider({ children }: { children: ReactNode }) {
             await pause(Math.max(e.retryAfter, 5) * 1000)
           }
         }
+        mark(key, { id })
         const outcome = await finished(id)
         mark(key, outcome === 'done' ? { state: 'done' } : { state: 'failed', note: 'The document could not be read.' })
       } catch (e) {
@@ -68,7 +69,7 @@ export function BatchProvider({ children }: { children: ReactNode }) {
     running.current = false
   }, [])
 
-  const add = useCallback((files: File[], section: Section) => {
+  const add = useCallback((files: File[], section?: Section) => {
     const added = files.map((file) => ({ file, section, key: nextKey.current++, problem: checkFile(file) }))
     setItems((all) => [
       ...all.filter((i) => i.state === 'waiting' || i.state === 'reading'),
