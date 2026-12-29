@@ -124,17 +124,9 @@ uvicorn app.main:create_app --factory --port 8000
 cd frontend && npm run dev
 ```
 
-Open http://localhost:5173. The menu has three pages:
-
-- **Home** says what VERIX does.
-- **Check Invoice** takes one PDF, JPG or PNG, or a generated example, and shows three steps while it works. The **result**
-  opens by itself: one outcome, the invoice with the suspicious places marked, key findings, evidence, a PDF report and what
-  to do next.
-- **History** lists every checked invoice with its result.
-
-**See full details** at the foot of a result opens all 18 checks, every field with its source, evidence and recovery, and the
-exports. **More tools**, at the foot of every page, leads to the Library, totals, Recovery logs, Reports, the business pages
-and Settings. The theme is light; the dark theme is a switch at the foot of the page.
+Open http://localhost:5173. The table at the top of this file says what each page is for. **See how each value was read**, on a result,
+opens every field with its source, evidence and recovery, and the exports. The theme is light; the dark theme is a switch at the foot of
+the page.
 
 ## Parts that need setup
 
