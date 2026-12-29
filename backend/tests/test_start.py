@@ -108,3 +108,10 @@ def test_packages_are_installed_once_and_again_when_the_list_changes(tmp_path):
     assert len(ran) == 2  # the failed one is tried again, the finished one is not
     listed.write_text("b")
     assert install(True) and len(ran) == 3
+
+
+def test_the_settings_file_is_read_as_plain_names_and_values(tmp_path):
+    file = tmp_path / ".env"
+    assert start.settings(file) == {}
+    file.write_text('\ufeff# a note\nVERIX_PUBLIC_URL=http://localhost:5173\n# VERIX_RULES=date\nEMPTY=\n GST = "a=b" \nrm -rf x\nlower=1\n', encoding="utf-8")
+    assert start.settings(file) == {"VERIX_PUBLIC_URL": "http://localhost:5173", "GST": "a=b"}

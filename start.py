@@ -46,6 +46,14 @@ def close_old() -> None:
                 pass  # it ended by itself, or it belongs to someone else: then its port is simply not used
 
 
+def settings(file: Path) -> dict[str, str]:
+    """The lines NAME=value of backend/.env (see .env.example). Nothing in it is a command, and a wrong line is only skipped."""
+    if not file.is_file():
+        return {}
+    lines = (line.strip().partition("=") for line in file.read_text(encoding="utf-8-sig").splitlines())
+    return {name.strip(): value.strip().strip("'\"") for name, sign, value in lines if sign and re.fullmatch(r"[A-Z][A-Z0-9_]*", name.strip()) and value.strip()}
+
+
 def free_port(wanted: int) -> int:
     """The first port from `wanted` on that nobody uses, on either address of "localhost"."""
     for port in range(wanted, wanted + 200):
@@ -141,7 +149,12 @@ def main() -> int:
     ocr, api, web = free_port(7860), free_port(8000), free_port(5173)
     uvicorn = ("-m", "uvicorn", "--factory", "--log-level", "warning", "--port")
     parts: dict[str, subprocess.Popen] = {}
-    env = {**os.environ, "VERIX_RUN_ID": run, "PYTHONUTF8": "1"}
+    env = {**settings(BACKEND / ".env"), **os.environ, "VERIX_RUN_ID": run, "PYTHONUTF8": "1"}
+    model = BACKEND / "models" / "diffnet.onnx"
+    if model.exists():
+        env.setdefault("VERIX_TAMPER_MODEL", str(model))
+    if not env.get("VERIX_TAMPER_MODEL"):
+        print("The AI model for edited photos is not installed (README, \"The AI model\"). Everything else works.")
     env.setdefault("VERIX_UPLOADS_PER_10MIN", "200")
     env.setdefault("VERIX_UPLOADS_PER_IP_10MIN", "400")
     if ocr_python:
@@ -159,6 +172,8 @@ def main() -> int:
         parts["web page"] = subprocess.Popen([node, "node_modules/vite/bin/vite.js", "--port", str(web), "--strictPort", "--logLevel", "warn"],
                                              cwd=FRONTEND, env={**env, "VERIX_API": f"http://127.0.0.1:{api}"})
         page = f"http://localhost:{web}"
+        if env.get("VERIX_GOOGLE_CLIENT_ID") and env.get("VERIX_PUBLIC_URL", "").rstrip("/") != page:
+            print(f"Sign-in will not work: VERIX_PUBLIC_URL is not {page}, the address of this start.")
         # asked through the page, so this proves the whole way: page -> proxy -> the server of this start
         if not answers(f"{page}/api/health", run, seconds=60, part=parts["web page"]):
             print("The web page did not start. The messages above say why.")

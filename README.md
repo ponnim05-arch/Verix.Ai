@@ -1,10 +1,21 @@
 # VERIX
 
-Autonomous, self-healing document verification. Upload an invoice and VERIX reads it, fills missing details,
-clarifies unclear data, checks its own work and heals its own mistakes. **No person reviews, approves, corrects or
-types anything:** there is no form and no way to enter or change a value. You can upload, look, filter,
-download and delete. VERIX never invents a value: a field is stored only if it passes a verification gate, otherwise it
-ends `not_recoverable` with a plain reason.
+VERIX checks an invoice for signs that it was changed, and shows the evidence. Upload a PDF or a photo; VERIX looks inside the file, at
+the print, and at whether the invoice agrees with itself, and gives one of five results with the reasons, the places on the page, the
+limits of every check and a PDF report. A person can then record a decision beside that result; the decision never changes it.
+
+VERIX also reads the invoice by itself. **Nobody types, corrects or approves a value**, and it never invents one: a value is stored only
+if it passes a verification gate, otherwise it ends `not_recoverable` with a plain reason.
+
+| Page | What it is for |
+|---|---|
+| **Home** | What VERIX does and how |
+| **Check Invoice** | Choose one invoice (or up to 20, each with its own result), then Start Analysis. Six stages, ticked when the server really reaches them |
+| **Result** | The result, why, key findings (failed, suspicious, passed, inconclusive, not available), the page with marked places and zoom, what to do next, ten sections of evidence, your decision, report and evidence files |
+| **Dashboard** | Counts of your own results, a trend, what waits for review, recent activity; filters for date, result, decision, number and file name |
+| **History** | Every invoice, with the same filters, the report and deleting |
+| **Organization** | Sign-in, members, roles (administrator, reviewer, employee) and the audit trail |
+| **More tools** (footer) | The library, recovery logs, business report, assistant and settings |
 
 ## What it does
 
@@ -37,22 +48,18 @@ the first three and the last). Sideways, upside-down, tilted and shadowed images
 
 ## Authenticity check
 
-Every upload is also checked for signs that it was changed after it was made. The check looks at the original file, on its own
-(it never needs a "good copy" to compare with), before that file is deleted. The result is one of four:
+The check looks at the original file, on its own (it never needs a "good copy" to compare with), before that file is deleted.
 
 | Result | When |
 |---|---|
-| **Potentially forged** | A direct trace of a changed value: an older value under a white box, a text note over the total, an earlier version inside the PDF, a broken signature, an e-invoice QR code that disagrees with the page, digits copied from another place |
-| **Suspicious** | Something is hard to explain innocently: sums or the amount in words do not fit, a value in a font of its own, an amount printed differently from its neighbours |
-| **Unverified** | No sign of tampering, but not enough to call it genuine (a poor photo, or nothing on the page that confirms the total) |
-| **Likely genuine** | The checks for editing ran and found nothing, the main fields were read, and something independent agrees with the total |
+| **Edited / Manipulation Detected** | A direct trace of a changed value: an older value under a white box, a text note over the total, an earlier version inside the PDF, a broken signature, an e-invoice QR code that disagrees with the page, digits copied from another place; or two different checks that point to the same value |
+| **Potentially AI-Generated or Reconstructed** | The file itself says so: signed Content Credentials, or the name of an AI picture tool |
+| **Suspicious / Requires Investigation** | Something is hard to explain innocently: sums or the amount in words do not fit, a value in a font of its own, an amount printed differently from its neighbours, an area the AI model marks |
+| **Unverified / Insufficient Evidence** | No sign of tampering, but not enough to call it genuine (a poor photo, nothing on the page that confirms the total, or a photo without the AI model) |
+| **Likely Genuine** | Every check for editing gave an answer and found nothing, the main fields were read, and something independent agrees with the total |
 
-Open an invoice to see what was found, where on the page, the value that stood there before when the file still shows it, every check
-with its result, and a PDF report to download. **Authenticity** in the menu lists every result.
-
-It works well on PDFs and is weak on photos and scans; the measured numbers and all limits are in `docs/forensics.md`. "Likely
-genuine" never proves who issued an invoice. The GSTIN is checked for form and check character only: no official register is
-connected, and VERIX says so.
+It works well on PDFs and is weaker on photos and scans; the measured numbers and all limits are in `docs/forensics.md`. "Likely
+genuine" never proves who issued an invoice. A check that could not run is shown as "Not available", never as passed.
 
 ## Business report
 
@@ -127,6 +134,37 @@ Open http://localhost:5173. The menu has three pages:
 exports. **More tools**, at the foot of every page, leads to the Library, totals, Recovery logs, Reports, the business pages
 and Settings. The theme is light; the dark theme is a switch at the foot of the page.
 
+## Parts that need setup
+
+Everything else works without them, and the pages say which of them this server has (Settings, "Checks that need extra setup").
+`start.py` reads `backend/.env`: copy `backend/.env.example` to that name and fill in what you use. Never commit that file.
+
+**The AI model for edited pictures** (DiffNet, ECCV 2026). Its weights are for **non-commercial use only** (CC BY-NC 4.0), so they are not
+part of this project. Put the file at `backend/models/diffnet.onnx` and start again; `start.py` finds it. To make the file:
+
+```bash
+python -m venv diffnet-env
+diffnet-env/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu     # Windows: diffnet-env\Scripts\pip
+diffnet-env/bin/pip install timm safetensors onnx onnxruntime numpy
+diffnet-env/bin/python backend/scripts/forensics/export_detector.py                    # Windows: diffnet-env\Scripts\python
+```
+
+It downloads 457 MB, needs about 7 GB of free memory once, and writes 230 MB. In use the model takes about 1.2 GB of memory, so it does
+not fit a free 512 MB host.
+
+**Sign in with Google, organizations and roles.** In the Google Cloud console (free, no billing) create an OAuth client of type "Web
+application" with the redirect address `<VERIX_PUBLIC_URL>/api/session/google/callback`, and set `VERIX_GOOGLE_CLIENT_ID`,
+`VERIX_GOOGLE_CLIENT_SECRET` and `VERIX_PUBLIC_URL` (with `start.py` usually `http://localhost:5173`). Then, on the page Organization:
+create it, invite people by their Google address and give each a role. VERIX sends no e-mail: the invited person signs in and accepts.
+Roles are enforced by the server (`backend/app/team.py`), not only hidden on the pages.
+
+**The GST register.** There is no free official service for programs, and VERIX does not get round the GST portal's captcha. With an
+account at an authorised provider, set `VERIX_GST_API_URL` and `VERIX_GST_API_KEY`. Without it only the form and check character of a
+GSTIN are tested, and every report says so.
+
+**The e-invoice portal's key** (`VERIX_IRP_CERTS`) verifies the signature inside an e-invoice QR code; **root certificates**
+(`VERIX_SIGN_ROOTS`) tell who signed a PDF.
+
 ## Settings (environment)
 
 Put these in your environment (never in code, and never commit a key). `backend/.env.example` lists them all.
@@ -154,7 +192,9 @@ Put these in your environment (never in code, and never commit a key). `backend/
 | `VERIX_TRUST_PROXY` | `1` when a trusted proxy (Vercel, nginx) sits in front: the client address is then the last `X-Forwarded-For` entry the proxy appended. Otherwise the socket address is used and the header is ignored. The Docker image sets it to `1` | unset |
 | `VERIX_MAX_DOCS_PER_WORKSPACE` | Stored documents per workspace; at the cap an upload gets 409 "Delete some documents". `0` turns it off | `200` |
 | `VERIX_IRP_CERTS` | Public certificates of the e-invoice portal (a file or a folder); with them the signature of an e-invoice QR code is verified | unset (reported as not verified) |
-| `VERIX_TAMPER_MODEL` | The optional pretrained detector as an ONNX file (`backend/scripts/forensics/export_detector.py`). Nonprofit licence; about 2.3 GB of memory | unset (off) |
+| `VERIX_TAMPER_MODEL` | The AI model for edited pictures as an ONNX file (see above). Non-commercial licence; about 1.2 GB of memory | unset; `start.py` uses `backend/models/diffnet.onnx` when it is there |
+| `VERIX_SIGN_ROOTS` | Root certificates (a file or a folder) of the authorities trusted for PDF signatures | unset (the signer is reported as not checked) |
+| `VERIX_GST_API_URL`, `VERIX_GST_API_KEY` | A GST register service: an https address with `{gstin}` in it, and its key. `VERIX_GST_API_HEADER` names the header (default `Authorization`), `VERIX_GST_API_NOT_FOUND` a text that means "not registered" | unset (registration is reported as not checked) |
 | `VERIX_MAX_OCR_JOBS` | Documents read in parallel server-wide (1 to 16); size it to the container's memory | `2` |
 
 Uploaded originals are deleted when the job ends; only the page image, the result, the authenticity report and its small evidence pictures are kept, encrypted (see Storage below).
@@ -172,7 +212,7 @@ Results and page images are kept in one SQLite file (`VERIX_DB_PATH`, default `d
 - **For any real deployment, set `VERIX_ENCRYPTION_KEY` and `VERIX_REQUIRE_KEY=1`.** A key file next to the database is only for local use: anyone who holds the volume or a backup holds the key too, and on an ephemeral disk both the key file and the database are created fresh on each start, so every restart loses all stored documents.
 - **On Vercel** the SQLite file lives on the instance-local disk (`/data` or the temp directory). It resets whenever the instance is replaced (a new deploy, a scale event or a cold start), so documents saved there are not durable. Use a host with a persistent volume if you need the data to survive.
 - **Losing the key loses the data.** There is no recovery. Back up the key and the `.sqlite3` file (with its `-wal` file, or after a clean shutdown) separately, in different places.
-- **Workspaces:** each browser gets a random token in an HttpOnly, SameSite=Lax cookie `verix_ws` (Secure over HTTPS). Only its SHA-256 is stored. Every read, delete and stat is scoped to it, so on a public link one visitor cannot list or open another's documents. Clearing cookies means losing access to that workspace's documents (they stay encrypted on disk). There are no accounts yet.
+- **Workspaces:** each browser gets a random token in an HttpOnly, SameSite=Lax cookie `verix_ws` (Secure over HTTPS). Only its SHA-256 is stored. Every read, delete and stat is scoped to it, so on a public link one visitor cannot list or open another's documents. Clearing cookies means losing access to that workspace's documents (they stay encrypted on disk), unless you sign in: then they are in your account, or in your organization.
 - **Deleting:** `DELETE /api/documents/{id}` removes one document, `DELETE /api/documents` removes every document in your workspace. `GET /api/stats` returns your totals.
 - **Unrelated to the Settings page key:** the per-user vision key on the Settings page is a browser-held OpenRouter or NVIDIA key and is never stored on the server.
 
@@ -183,17 +223,22 @@ All endpoints are scoped to your workspace cookie. Errors are fixed strings that
 | Endpoint | What it does |
 |---|---|
 | `GET /api/health` | `{"status":"ok"}`, no storage access |
-| `POST /api/documents` | Upload a PDF, JPG or PNG (max 15 MB, rejected by `Content-Length` before it is read). **202** `{"id", "processing": "queued"}`; the agent works in the background. 429 when over the upload limit or the server is busy, 409 when the workspace is full. A page over 16 megapixels is a 422; a smaller page whose long side exceeds 4000 px is downscaled to 4000 px before reading |
+| `POST /api/documents` | Upload a PDF, JPG or PNG (max 15 MB, rejected by `Content-Length` before it is read). **202** `{"id", "processing": "queued"}`; the agent works in the background. 429 when over the upload limit or the server is busy, 409 when the workspace is full. A larger picture is made smaller before reading (JPEG up to 100 megapixels, PNG up to 40); above that it is a 422 |
 | `GET /api/documents/{id}` | The live result. Poll it (the UI does, once a second) until `processing` is `done` or `failed`; `events` grows as the agent works |
 | `GET /api/documents`, `DELETE /api/documents/{id}`, `GET .../image` | Library list (with `created_at` and the counts), delete, page image |
 | `GET /api/documents/{id}/export?format=json\|csv\|pdf` | One document. Read-only: it records nothing |
 | `GET /api/documents/{id}/authenticity`, `GET .../authenticity/report`, `GET .../evidence/{name}` | The authenticity report as JSON and as a PDF, and its evidence pictures. 404 for a document read before this check existed |
-| `GET /api/authenticity` | The result for every checked document |
+| `GET .../authenticity/evidence-pack` | A ZIP: the report, the result, the read values, the pictures, the decisions, and the SHA-256 of every file in it |
+| `GET /api/authenticity` | The result for every checked document, with number, seller, total and the decision |
+| `GET/POST /api/documents/{id}/review`, `POST .../review/request` | A person's decision about the result (accept, reject, ask the seller), kept beside it; sending it to a reviewer |
+| `GET/POST/PUT /api/team`, `/api/team/members`, `/api/team/invitation`, `/api/team/space` | The organization, its members and roles, answering an invitation, choosing the workspace |
+| `GET /api/audit[?format=csv]`, `GET /api/documents/{id}/audit` | The audit trail; every line carries the hash of the one before it |
+| `GET /api/status` | Which of the parts that need setup this server has |
 | `GET /api/export?format=json\|csv\|pdf` | Every document in your workspace |
 | `GET /api/samples`, `POST /api/samples/{name}` | Generated demo invoices (`clean`, `blurred_total`, `wrong_total`, `missing_total`, `bad_gstin`) run through the same path as an upload (202) |
 | `GET /api/stats`, `DELETE /api/documents` | Your totals (`documents, verified, healed, filled, not_recoverable`); delete everything in your workspace |
 
-There are no routes to review, correct or re-run a field. CSV columns: `document_id, filename, field, status, original_value, final_value, verification, confidence_score, confidence_level, recovery_status, validation_result, source_page, method, evidence`. Cells that start with `=`, `+`, `-`, `@`, tab or CR get a leading `'` so a spreadsheet never runs them as formulas. Derived and history values are labelled in JSON, CSV and PDF. The download is always named `verix-export.*` (library) or `verix-report-<id>.pdf`.
+There are no routes to correct or re-run a field. CSV columns: `document_id, filename, field, status, original_value, final_value, verification, confidence_score, confidence_level, recovery_status, validation_result, source_page, method, evidence`. Cells that start with `=`, `+`, `-`, `@`, tab or CR get a leading `'` so a spreadsheet never runs them as formulas. Derived and history values are labelled in JSON, CSV and PDF. The download is always named `verix-export.*` (library) or `verix-report-<id>.pdf`.
 
 Vision headers (`X-Vision-Provider`, `X-Vision-Key`, `X-Vision-Model`) are validated server-side: a key is 8 to 400 visible ASCII characters without spaces, a model matches `[A-Za-z0-9._:/-]{1,100}`, and a key or model without a provider is a 422. The upload limit is in memory per process, so it resets on restart and is per server instance.
 
@@ -276,6 +321,7 @@ cd frontend && npx tsc -b && npm run lint && npm test && npm run build
 
 ## Limitations
 
+- Organizations, roles and sign-in are tested with a stand-in for Google, the GST register with a stand-in server, and the e-invoice key with a made-up key: none of them has run against the real service.
 - The authenticity check gives evidence, not proof: see `docs/forensics.md` for what it misses and how often it is wrong.
 - At most 4 pages of a PDF. Item tables were tried on synthetic invoices only, and a table whose lines do not add up to the invoice is not used. Printed invoices in English only: handwriting and other languages are not supported, and a page with no readable invoice details says so. Real scans are untested.
 - The vision providers have never run live from this workspace; the vision strategy is tested with stubs only.

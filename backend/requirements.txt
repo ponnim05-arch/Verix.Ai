@@ -15,3 +15,5 @@ openpyxl
 defusedxml
 zxing-cpp
 asn1crypto
+c2pa-python
+pyhanko

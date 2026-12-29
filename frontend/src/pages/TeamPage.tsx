@@ -119,7 +119,7 @@ function Members({ team, org, change }: { team: Team; org: NonNullable<Team['org
   }
   return (
     <>
-      <p>You are {team.roles[org.role].toLowerCase()} here. You are working in <strong>{shared ? 'the organization’s workspace' : 'your own workspace'}</strong>.</p>
+      <p>Your role here: <strong>{team.roles[org.role]}</strong>. You are working in <strong>{shared ? 'the organization’s workspace' : 'your own workspace'}</strong>.</p>
       <div className="actions">
         <button type="button" className="btn btn-secondary" onClick={() => void change(() => chooseSpace(shared ? 'personal' : 'organization'), shared ? 'Now in your own workspace.' : `Now in ${org.name}.`)}>
           {shared ? 'Switch to my own workspace' : `Switch to ${org.name}`}

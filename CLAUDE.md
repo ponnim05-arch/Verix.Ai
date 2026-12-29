@@ -2,7 +2,7 @@
 
 VERIX is an autonomous, self-healing document-verification app (invoices first). You upload a document and the
 agent reads it, fills missing details, clarifies unclear data, checks its own work and heals its own mistakes.
-No person reviews, approves, corrects or types a value (the business part takes only a profile, a section and a kind, plus which item names are one product, and expenses). The design is in
+No person reviews, approves, corrects or types a VALUE; a person may record a decision about the RESULT of the authenticity check, which stands beside it and changes nothing (`app/review.py`) (the business part takes only a profile, a section and a kind, plus which item names are one product, and expenses). The design is in
 `docs/superpowers/plans/2026-12-17-autonomous-healing.md`; that plan overrides every older plan and spec that
 sent fields to a person.
 
@@ -141,7 +141,7 @@ derive formulas and never verifies anything.)
   events are appended as the job runs) until `processing` is `done` or `failed`; `GET/DELETE /api/documents`,
   `DELETE /api/documents/{id}`, `GET .../image`, `GET .../export?format=json|csv|pdf`, `GET /api/export?format=...`
   (library), `GET /api/stats` (`documents, verified, healed, filled, not_recoverable`), `GET /api/samples`. There are
-  NO review and NO recover routes (`tests/test_no_review_surface.py` asserts 404/405 and OpenAPI). Uploads: 15 MB
+  NO routes that review or recover a FIELD (`tests/test_no_review_surface.py`); `/api/documents/{id}/review` is about the result. Uploads: 15 MB
   (Content-Length first), 20 per 10 min per workspace (`VERIX_UPLOADS_PER_10MIN`) and 60 per 10 min per client IP
   (`VERIX_UPLOADS_PER_IP_10MIN`; 0 = off; the IP is the last `X-Forwarded-For` entry only with `VERIX_TRUST_PROXY=1`),
   at most 200 documents per workspace (`VERIX_MAX_DOCS_PER_WORKSPACE`, 409), `VERIX_MAX_OCR_JOBS` parallel OCR
@@ -159,12 +159,14 @@ derive formulas and never verifies anything.)
   verification, confidence_score, confidence_level, recovery_status, validation_result, source_page, method,
   evidence`; cells starting with `= + - @` tab or CR get a leading `'`), PDF. Derived and history values are labelled.
 - `frontend/src`: React 19 + Vite + TypeScript, hash router (`router.ts`; any unknown hash, including the removed `#/review`, falls back to Home).
-  The first-time path is `HomePage` -> `UploadPage` -> `ResultPage` (`#/doc/<id>`) -> `HistoryPage`, in plain words and with
-  nothing technical on it; styles in `styles/journey.css`. Keep the menu at those three links: a new tool goes on `MorePage`.
-  `DetailsPage` (`#/doc/<id>/details`) holds everything VERIX did. `lib/plain.ts` turns the authenticity report into the key
-  findings: a check that did not run is never a tick, and a clean photo or scan gets none either. `lib/progress.ts` reads
-  the three progress steps from the job's events; the last one starts on `EDITING_STARTED` in `backend/app/jobs.py`.
-  There is NO review page. `lib/useJob.ts` (polls a document every 1 s while queued/running; stops at done/failed,
+  The main menu is Home, Check Invoice, Dashboard, History and the account; every other tool goes on `MorePage`. Plain words, white pages,
+  thin lines, one navy button per step; styles in `styles/journey.css`. No button without a function, no number that is not counted.
+  `UploadPage` sends nothing before Start Analysis (several files go to `batch.tsx`, each with its own result). `lib/progress.ts` ticks the
+  six stages on the job's own lines: its `STARTED` must equal `STAGES` in `backend/app/jobs.py`. `ResultPage` = verdict, page with marks and
+  zoom, reasons, next steps, `KeyFindings` (five groups from `Check.result`), `EvidenceSections` (ten groups), details, `ReviewPanel`.
+  `DetailsPage` (`#/doc/<id>/details`) shows how each value was read. Dashboard and History count and filter in the browser
+  (`lib/records.ts`) from `GET /api/authenticity`. `account.tsx` holds the session and the organization.
+  `lib/useJob.ts` (polls a document every 1 s while queued/running; stops at done/failed,
   after 5 failed requests in a row or 5 minutes), `components/LiveSteps` (the agent's steps from `events`),
   `StatusChip` (one chip per status), `EvidencePanel` (crop, or formula + inputs, or source-document links;
   before/after for `healed`; every attempt incl. failures via `RecoveryTimeline`), `FieldTable`, `SourceOverlay`,
@@ -175,7 +177,7 @@ derive formulas and never verifies anything.)
 - UI rule: only `verified` is ever green. Auto-healed is teal, Derived teal outline with a "calculated" note,
   Filled from history blue-grey with source-document links, Not recoverable amber with its reason; an outcome of
   Partial is amber, never green. Everything is read-only: the only actions are upload, view, client-side filter,
-  download and delete. No field is editable, nothing offers review or value entry.
+  download, delete and a decision about the result. No field is editable, nothing offers value entry.
 - `docs/superpowers/specs` and `docs/superpowers/plans` are the design history; the autonomous-healing plan wins.
 
 ## Layouts and labels (`extract.py`)
@@ -302,18 +304,23 @@ documents the new one has written (extra fields); nothing is lost, the new code 
 
 ## Authenticity check (`backend/app/forensics`, 2026-12-28; method and numbers in `docs/forensics.md`)
 - Owner's rules: judge ONE invoice on its own; never claim an official check that was not made; a check that fails or cannot run is
-  `not_run`, never passed; no accuracy figure that was not measured; the original upload is still deleted, only evidence is kept.
+  `not_run`, `unavailable` or `inconclusive`, never passed; no accuracy figure that was not measured; the original upload is still deleted, only evidence is kept.
 - `jobs._authenticity` runs after the reading, on the original bytes, before the temp file is deleted. A job resumed from the stored
   page (`original=False`) reports the file checks as `not_run`. Its failure adds a warning to the document and stores no report.
 - `run.analyse` -> `intake`, `pdf_forensics` + `signature`, or `image_forensics` + `detector`, then `content`, `gstin`, `codes` ->
   `fusion.decide`. `model.py` is the contract (mirrored by hand in `frontend/src/apitypes.ts`); `report.py` is the PDF.
-- `fusion`: strong -> Potentially forged; moderate, or weak from two checks -> Suspicious; Likely genuine needs EVERY editing check for
-  that kind of file, the main fields and one agreeing check; else Unverified. Points are not a probability.
+- `fusion`: strong, or two different checks on the same spot -> Edited (stored name `potentially_forged`); the file's own AI label -> `ai_generated`;
+  moderate, or weak from two checks -> Suspicious; Likely genuine needs EVERY editing check for that kind of file (for a photo also the AI model), the
+  main fields and one agreeing check; else Unverified. Points are not a probability and are not shown on the pages.
+- `model.ABOUT` holds each check's group, what it looks at, its reliability and its limit in words; a new check needs an entry there.
+- A sum is only called wrong when its parts were really read: a "tax" above half the subtotal, or a gap of exactly a tax rate, is `inconclusive`.
+- `team.py`/`team_api.py`: organizations, roles and invitations. `team.allowed` denies what `_RULES` does not name: a new endpoint needs a rule
+  (`tests/test_team.py` lists them all). `audit.py`: lines chained by hash, never edited; deleting everything keeps them.
 - Several `%%EOF` markers are normal. Only a printed value that differs between two versions counts (47 genuine PDFs: no false alarm).
 - Stored in `records`: kinds `authenticity` (the report) and `evidence` (JPEGs as base64); `DOCUMENT_RECORDS` go with the document.
 - The limits in `image_forensics` and `detector` were set on public receipts 026-279. Receipts 000-025 and 300-420 are test sets: never
   tune on them. `scripts/forensics/`: `forge.py` (forgeries with a known answer), `dataset.py`, `evaluate.py`, `export_detector.py`.
-- The detector (TruFor) is off by default: NONPROFIT licence, 2.3 GB. Never commit or bundle its weights.
+- The AI model is DiffNet as ONNX (`detector.py`), off until the file is there. Weights CC BY-NC 4.0 (non-commercial): never commit them.
 - "Likely genuine" is teal in the UI, never green.
 
 ## Run and test

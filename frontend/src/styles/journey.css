@@ -230,6 +230,7 @@
 .audit tbody th { font-weight: 500; }
 .more-rows { margin-top: 18px; text-align: center; }
 .trail-state { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; color: var(--muted); }
+.trail-state svg { flex: none; }
 .trail-broken { color: var(--danger); font-weight: 600; }
 
 /* dashboard */
