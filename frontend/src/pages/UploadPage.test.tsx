@@ -1,18 +1,14 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../api'
 import { BatchContext } from '../batch-context'
 import { MAX_BYTES, checkFile } from '../lib/upload'
 import { row } from '../test-authenticity'
-import type { DocumentResult } from '../types'
 import { UploadPage } from './UploadPage'
 
-const job = (id: string, processing: DocumentResult['processing'], over: Partial<DocumentResult> = {}): DocumentResult => ({
-  id, filename: 'a.png', fields: [], rule_results: [], processing, ...over,
-})
 const STARTED = { id: 'abc', processing: 'queued' as const }
 
-vi.mock('../api', async (importOriginal) => ({ ...(await importOriginal<typeof import('../api')>()), sendDocument: vi.fn(), listSamples: vi.fn(), runSample: vi.fn(), getDocument: vi.fn(), listAuthenticity: vi.fn() }))
+vi.mock('../api', async (importOriginal) => ({ ...(await importOriginal<typeof import('../api')>()), sendDocument: vi.fn(), listSamples: vi.fn(), runSample: vi.fn(), listAuthenticity: vi.fn() }))
 
 const SAMPLES = [
   { name: 'clean', title: 'Clean invoice', description: 'Everything verifies.' },
@@ -51,7 +47,6 @@ describe('UploadPage', () => {
 
   it('applies the same checks to a dropped file', async () => {
     vi.mocked(api.sendDocument).mockResolvedValue({ id: 'dropped', processing: 'queued' })
-    vi.mocked(api.getDocument).mockResolvedValue(job('dropped', 'done'))
     const onUploaded = vi.fn()
     render(<UploadPage onUploaded={onUploaded} />)
     const zone = screen.getByText(/drop your invoice here/i).closest('label')!
@@ -74,14 +69,13 @@ describe('UploadPage', () => {
     expect(screen.getByLabelText(/choose invoice/i)).toBeInTheDocument()
   })
 
-  it('shows the share that was really sent, then opens the document when the job is done', async () => {
+  it('shows the share that was really sent, then opens the invoice’s own page, which shows the stages', async () => {
     let finish: (value: never) => void = () => {}
     let report: (share: number) => void = () => {}
     vi.mocked(api.sendDocument).mockImplementation((_file, onProgress) => {
       report = onProgress
       return new Promise((resolve) => (finish = resolve as typeof finish))
     })
-    vi.mocked(api.getDocument).mockResolvedValue(job('abc', 'done'))
     const onUploaded = vi.fn()
     render(<UploadPage onUploaded={onUploaded} />)
     choose(new File(['x'], 'a.png', { type: 'image/png' }))
@@ -115,80 +109,6 @@ describe('UploadPage', () => {
     expect(screen.queryByText('sale.pdf')).not.toBeInTheDocument()
   })
 
-  it('does not run a second job while one is being followed', async () => {
-    vi.mocked(api.sendDocument).mockResolvedValue(STARTED)
-    vi.mocked(api.getDocument).mockResolvedValue(job('abc', 'running'))
-    render(<UploadPage onUploaded={() => {}} />)
-    choose(new File(['x'], 'a.png', { type: 'image/png' }))
-    start()
-    await screen.findByRole('heading', { name: 'Checking your invoice' })
-    expect(screen.queryByLabelText(/choose invoice/i)).not.toBeInTheDocument()
-    expect(screen.queryByRole('button')).not.toBeInTheDocument()
-  })
-
-  describe('following the job', () => {
-    beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }))
-    afterEach(() => vi.useRealTimers())
-
-    it('shows the real stages and no technical log while the job runs, polls every second, then opens the document', async () => {
-      vi.mocked(api.sendDocument).mockResolvedValue(STARTED)
-      vi.mocked(api.getDocument)
-        .mockResolvedValueOnce(job('abc', 'queued'))
-        .mockResolvedValueOnce(job('abc', 'running', { events: [{ at: 't', kind: 'recovery', field: 'total', message: 'Total unclear -> enhanced image -> re-read -> verified' }, { at: 't', kind: 'rule', field: null, message: 'Examining the PDF and image structure' }] }))
-        .mockResolvedValue(job('abc', 'done'))
-      const onUploaded = vi.fn()
-      render(<UploadPage onUploaded={onUploaded} />)
-      choose(new File(['x'], 'a.png', { type: 'image/png' }))
-    start()
-      expect(await screen.findByText('Step 1 of 6: Reading invoice information')).toBeInTheDocument()
-      await act(() => vi.advanceTimersByTimeAsync(1000))
-      expect(await screen.findByText('Step 2 of 6: Examining the PDF and image structure')).toBeInTheDocument()
-      expect(document.body).not.toHaveTextContent(/enhanced image/)
-      expect(onUploaded).not.toHaveBeenCalled()
-      await act(() => vi.advanceTimersByTimeAsync(1000))
-      await waitFor(() => expect(onUploaded).toHaveBeenCalledWith('abc'))
-      expect(onUploaded).toHaveBeenCalledTimes(1)
-      const calls = vi.mocked(api.getDocument).mock.calls.length
-      await act(() => vi.advanceTimersByTimeAsync(10_000))
-      expect(api.getDocument).toHaveBeenCalledTimes(calls)
-    })
-
-    it('stops at a failed job, shows a fixed error and does not open the document', async () => {
-      vi.mocked(api.sendDocument).mockResolvedValue(STARTED)
-      vi.mocked(api.getDocument)
-        .mockResolvedValueOnce(job('abc', 'running'))
-        .mockResolvedValue(job('abc', 'failed', { warnings: ['failed at /srv/uploads/x'] }))
-      const onUploaded = vi.fn()
-      render(<UploadPage onUploaded={onUploaded} />)
-      choose(new File(['x'], 'a.png', { type: 'image/png' }))
-    start()
-      await waitFor(() => expect(api.getDocument).toHaveBeenCalledTimes(1))
-      await act(() => vi.advanceTimersByTimeAsync(1100))
-      const alert = await screen.findByRole('alert')
-      expect(alert).toHaveTextContent('The document could not be processed. Try uploading it again.')
-      expect(alert).not.toHaveTextContent('/srv')
-      expect(onUploaded).not.toHaveBeenCalled()
-      const calls = vi.mocked(api.getDocument).mock.calls.length
-      await act(() => vi.advanceTimersByTimeAsync(10_000))
-      expect(api.getDocument).toHaveBeenCalledTimes(calls)
-      expect(screen.getByRole('button', { name: 'Start Analysis' })).toBeEnabled() // the same file can be tried again
-    })
-
-    it('stops polling when the page is closed', async () => {
-      vi.mocked(api.sendDocument).mockResolvedValue(STARTED)
-      vi.mocked(api.getDocument).mockResolvedValue(job('abc', 'running'))
-      const { unmount } = render(<UploadPage onUploaded={() => {}} />)
-      choose(new File(['x'], 'a.png', { type: 'image/png' }))
-    start()
-      await waitFor(() => expect(api.getDocument).toHaveBeenCalledTimes(1))
-      await act(() => vi.advanceTimersByTimeAsync(2500))
-      unmount()
-      const calls = vi.mocked(api.getDocument).mock.calls.length
-      await act(() => vi.advanceTimersByTimeAsync(10_000))
-      expect(api.getDocument).toHaveBeenCalledTimes(calls)
-    })
-  })
-
   it.each([
     [429, 'Too many uploads. Wait a few minutes and try again.', /wait a few minutes/i],
     [413, 'File is larger than 15 MB.', /under 15 MB/],
@@ -207,7 +127,6 @@ describe('UploadPage', () => {
 
   it('lists samples and runs one', async () => {
     vi.mocked(api.runSample).mockResolvedValue({ id: 's1', processing: 'queued' })
-    vi.mocked(api.getDocument).mockResolvedValue(job('s1', 'done'))
     const onUploaded = vi.fn()
     render(<UploadPage onUploaded={onUploaded} />)
     expect(await screen.findByText('Blurred total')).toBeInTheDocument()

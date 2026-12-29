@@ -126,9 +126,12 @@ describe('ResultPage', () => {
   })
 
   it('shows the progress of a running job and offers a way on after a failed one', async () => {
-    vi.mocked(api.getDocument).mockResolvedValueOnce({ ...doc, processing: 'running' })
+    const events = [{ at: 't', kind: 'recovery' as const, field: 'total', message: 'Total unclear -> enhanced image -> re-read' }, { at: 't', kind: 'rule' as const, field: null, message: 'Examining the PDF and image structure' }]
+    vi.mocked(api.getDocument).mockResolvedValueOnce({ ...doc, processing: 'running', events })
     const first = render(<ResultPage docId="d1" />)
     expect(await screen.findByRole('heading', { name: 'Checking your invoice' })).toBeInTheDocument()
+    expect(screen.getByText('Step 2 of 6: Examining the PDF and image structure')).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent(/enhanced image/)
     first.unmount()
     vi.mocked(api.getDocument).mockResolvedValue({ ...doc, processing: 'failed' })
     render(<ResultPage docId="d1" />)

@@ -4,12 +4,10 @@ import { ApiError, listAuthenticity, listSamples, runSample, sendDocument } from
 import type { Sample, Verdict } from '../apitypes'
 import { useBatch } from '../batch-context'
 import type { BatchItem } from '../batch-context'
-import { AnalysisView } from '../components/AnalysisView'
 import { InfoIcon, LockIcon, PageIcon, UploadIcon } from '../components/Icons'
 import { Link } from '../components/Link'
 import { VerdictChip } from '../components/VerdictChip'
 import { checkFile, fileSize } from '../lib/upload'
-import { isWorking, useJob } from '../lib/useJob'
 import { useWorkspace } from '../workspace-context'
 import type { StartedJob } from '../api'
 
@@ -26,18 +24,14 @@ export function UploadPage({ onUploaded }: { onUploaded: (id: string) => void })
   const { refresh } = useWorkspace()
   const batch = useBatch()
   const [files, setFiles] = useState<File[]>([])
-  const [starting, setStarting] = useState(false)
+  const [busy, setBusy] = useState(false)
   const [sent, setSent] = useState<number | null>(null) // share of the bytes that reached the server
-  const [jobId, setJobId] = useState<string | null>(null)
   const [error, setError] = useState<{ message: string; hint?: string } | null>(null)
   const [dragging, setDragging] = useState(false)
   const [samples, setSamples] = useState<Sample[] | null>(null)
   const [samplesFailed, setSamplesFailed] = useState(false)
   const mounted = useRef(true)
   const input = useRef<HTMLInputElement>(null)
-  const { doc, error: pollError } = useJob(jobId)
-  const busy = starting || (jobId !== null && !pollError && (doc === null || isWorking(doc)))
-  const opened = useRef<string | null>(null)
   const checking = batch.items.filter((i) => i.section === undefined)
 
   useEffect(() => {
@@ -48,27 +42,19 @@ export function UploadPage({ onUploaded }: { onUploaded: (id: string) => void })
     }
   }, [])
 
-  // The document opens once the agent is done; a failed job stays here with a fixed message.
-  useEffect(() => {
-    if (!doc || isWorking(doc) || opened.current === doc.id) return
-    opened.current = doc.id
-    void refresh()
-    if (doc.processing !== 'failed') onUploaded(doc.id)
-  }, [doc, refresh, onUploaded])
-
   async function run(start: () => Promise<StartedJob>) {
     setError(null)
-    setJobId(null)
-    setStarting(true)
+    setBusy(true)
     try {
       const job = await start()
-      if (mounted.current) setJobId(job.id)
+      void refresh()
+      if (mounted.current) onUploaded(job.id) // the invoice's own page shows the stages, then the result, and survives a reload
     } catch (e) {
       const status = e instanceof ApiError ? e.status : 0
       if (mounted.current) setError({ message: e instanceof Error ? e.message : 'Upload failed.', hint: GUIDANCE[status] })
     } finally {
       if (mounted.current) {
-        setStarting(false)
+        setBusy(false)
         setSent(null)
       }
     }
@@ -78,7 +64,6 @@ export function UploadPage({ onUploaded }: { onUploaded: (id: string) => void })
   function choose(list: FileList | null) {
     if (!list || list.length === 0 || busy) return
     const chosen = [...list]
-    setJobId(null)
     if (chosen.length > MAX_FILES) return setError({ message: `Choose at most ${MAX_FILES} invoices at a time.` })
     const problems = chosen.flatMap((f) => { const p = checkFile(f); return p ? [chosen.length > 1 ? `${f.name}: ${p}` : p] : [] })
     if (problems.length > 0) return setError({ message: problems.join(' ') })
@@ -99,7 +84,6 @@ export function UploadPage({ onUploaded }: { onUploaded: (id: string) => void })
   const remove = (file: File) => {
     setFiles((all) => all.filter((f) => f !== file))
     setError(null)
-    setJobId(null)
   }
 
   const onDrop = (e: DragEvent) => {
@@ -107,8 +91,6 @@ export function UploadPage({ onUploaded }: { onUploaded: (id: string) => void })
     setDragging(false)
     choose(e.dataTransfer.files)
   }
-
-  if (jobId !== null && !pollError && doc?.processing !== 'failed') return <AnalysisView doc={doc} />
 
   return (
     <div className="check">
@@ -160,9 +142,7 @@ export function UploadPage({ onUploaded }: { onUploaded: (id: string) => void })
             {files.length > 1 && <p className="muted-text">They are checked one after another. Each invoice gets its own result.</p>}
           </div>
         )}
-        <p className="upload-status" role="status" aria-live="polite">{starting && sent === null && 'Starting the example.'}</p>
-        {doc?.processing === 'failed' && <AnalysisView doc={doc} />}
-        {pollError && <p role="alert" className="form-error upload-error">{pollError}</p>}
+        <p className="upload-status" role="status" aria-live="polite">{busy && sent === null && 'Starting the example.'}</p>
         {error && (
           <div role="alert" className="form-error upload-error">
             <p>{error.message}</p>
