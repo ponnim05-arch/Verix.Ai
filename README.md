@@ -58,7 +58,9 @@ The check looks at the original file, on its own (it never needs a "good copy" t
 | **Unverified / Insufficient Evidence** | No sign of tampering, but not enough to call it genuine (a poor photo, nothing on the page that confirms the total, or a photo without the AI model) |
 | **Likely Genuine** | Every check for editing gave an answer and found nothing, the main fields were read, and something independent agrees with the total |
 
-It works well on PDFs and is weaker on photos and scans; the measured numbers and all limits are in `docs/forensics.md`. "Likely
+Measured on 54 genuine and 54 program-made forged files: with the AI model 43 of 54 forgeries were caught and 4 of 54 genuine files wrongly
+flagged; without it 22 of 54 and 3 of 54 (photos and scans: 29 of 38 with it, 8 of 38 without). No forged file was called "Likely genuine". How far
+these numbers can be trusted, and all limits, are in `docs/forensics.md`. "Likely
 genuine" never proves who issued an invoice. A check that could not run is shown as "Not available", never as passed.
 
 ## Business report
